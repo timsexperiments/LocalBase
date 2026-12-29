@@ -4,14 +4,24 @@
 import { afterEach, expect, jest, mock, test } from "bun:test"
 import { fileURLToPath } from "node:url"
 import { docx, oldContainer, xlsx } from "../../browser/offices.ts"
-import { script } from "./support.ts"
+import { delta, events, script, useGlobals } from "./support.ts"
 
 /** What page n holds. A text that ends in a question mark is one that lost some of itself. */
 type Read = (n: number, room: number) => string | Promise<string>
-let pages: { count: number; read: Read; ticked?: ReadonlyArray<number>; unsure?: boolean } = {
-  count: 0,
-  read: () => ""
+interface Pages {
+  count: number
+  read: Read
+  ticked?: ReadonlyArray<number>
+  unsure?: boolean
+  /** The share of page n that pictures take up, or undefined for a blank page. */
+  covered?: (n: number) => number | undefined
+  /** What else the reader says of every page's pictures. */
+  look?: { undrawn?: number; tooBig?: boolean; wide?: boolean }
+  /** A picture on every page can't be drawn. */
+  lost?: boolean
 }
+let pages: Pages = { count: 0, read: () => "" }
+let drawn = 0
 let password: string | undefined
 let closed = 0
 
@@ -35,10 +45,17 @@ mock.module(fileURLToPath(new URL("../../../assets/web/static/js/document-pdf.js
         Promise.race([
           (async () => {
             const text = await pages.read(n, room)
-            return { text, partial: text.endsWith("?"), ticked: pages.ticked?.includes(n), unsure: pages.unsure }
+            return {
+              ...{ text, partial: text.endsWith("?"), ticked: pages.ticked?.includes(n), unsure: pages.unsure },
+              ...{ covered: pages.covered?.(n) ?? 0, ...pages.look }
+            }
           })(),
           stopped
         ]),
+      draw: async (n: number) => {
+        drawn++
+        return { lost: pages.lost, ...(pages.covered?.(n) !== undefined && { jpeg: n }) }
+      },
       close: () => void closed++
     }
   }
@@ -46,6 +63,9 @@ mock.module(fileURLToPath(new URL("../../../assets/web/static/js/document-pdf.js
 
 // An Office file is read by what its worker runs, without the worker.
 const { openOffice } = await script("office")
+const { readAttachments } = await script("chat-files")
+const { readPicture } = await script("read-picture")
+const globals = useGlobals()
 /** What a sheet's or slide's reader gives in place of a real file's. */
 let sections: any
 mock.module(fileURLToPath(new URL("../../../assets/web/static/js/document-office.js", import.meta.url)), () => ({
@@ -66,7 +86,7 @@ const read = (options: object = {}, given = file()) => readDocument(given, { max
 afterEach(() => {
   password = undefined
   sections = undefined
-  closed = 0
+  closed = drawn = 0
   jest.useRealTimers()
 })
 
@@ -102,6 +122,251 @@ test("pages without text, and pages that fail, are named in the text and in a no
     "Some of the text on page 7 of a.pdf couldn’t be read.",
     "Page 5 of a.pdf couldn’t be read. Only the rest was."
   ])
+})
+
+const sighted = { name: "Seer", read: async (jpeg: number) => ({ text: `words of ${jpeg}`, partial: false }) }
+const unsighted = { advice: "Choose Seer." }
+
+test("a scanned page is read by a model that sees, and says so", async () => {
+  // 1 has words, 2 none, 3 a page number on a scan, 4 a caption beside a small picture, 5 is blank
+  pages = {
+    count: 5,
+    read: (n) => ["text", "", "- 3 -", "Fig. 1", ""][n - 1]!,
+    covered: (n) => [0, 1, 0.9, 0.2][n - 1]
+  }
+  const { text, notes, sections, scanned } = await read({ see: sighted })
+  const mark = "a scan, read by a model that can get words and numbers wrong"
+  expect(text).toBe(
+    [
+      "[Page 1]\n\ntext",
+      `[Page 2: ${mark}]\n\nwords of 2`,
+      `[Page 3: ${mark}]\n\n- 3 -\n\nwords of 3`,
+      "[Page 4]\n\nFig. 1",
+      "[Page 5: no readable text]"
+    ].join("\n\n")
+  )
+  expect(text.slice(sections[1].start, sections[1].end)).toBe("words of 2")
+  expect(scanned).toBe(true)
+  expect(notes[0]).toBe(
+    "Pages 2–3 of a.pdf are scans, read by Seer. It can get words wrong, and above all numbers. Check what matters in the file itself."
+  )
+})
+
+test("without a model that sees, scans are named with what to do", async () => {
+  pages = { count: 3, read: (n) => (n === 1 ? "text" : n === 2 ? "" : "- 3 -"), covered: (n) => (n === 1 ? 0 : 1) }
+  const { text, notes, scanned } = await read({ see: unsighted })
+  expect(text).toContain(
+    "[Page 2: a scan, not read]\n\n[Page 3: a scan, of which only the text typed on it was read]\n\n- 3 -"
+  )
+  expect([scanned, notes]).toEqual([
+    undefined,
+    ["Pages 2–3 of a.pdf are scans, and the words in the pictures weren’t read. Choose Seer."]
+  ])
+  pages = { count: 2000, read: () => "", covered: () => 1 }
+  await expect(read({ see: unsighted, maxBytes: 128 * 1024 })).rejects.toThrow(
+    "a.pdf is a scan, which is pictures of pages. Choose Seer."
+  )
+})
+
+test("ten scanned pages are read, and the rest are named without drawing each", async () => {
+  pages = { count: 40, read: () => "", covered: () => 1 }
+  const { text, notes } = await read({ see: sighted, maxBytes: 10_000 })
+  expect(text).toContain("words of 10\n\n[Page 11: a scan, not read]")
+  const over = "Pages 11–40 of a.pdf are scans, and the words in the pictures weren’t read. LocalBase reads up to 10"
+  expect(notes[1]).toStartWith(over)
+  expect(drawn).toBe(20)
+})
+
+test.each([
+  ["a model that sees", sighted, "11–30"],
+  ["one that doesn't", unsighted, "1–30"]
+])("every stamped scan is checked with %s, and those not read are all named", async (_, see, rest) => {
+  pages = { count: 30, read: (n) => `ACME-${1000 + n}`, covered: () => 1 }
+  const { text, notes } = await read({ see, maxBytes: 10_000 })
+  expect(notes.at(-1)).toStartWith(`Pages ${rest} of a.pdf are scans, and the words in the pictures weren’t read.`)
+  expect(text).toContain("[Page 30: a scan, of which only the text typed on it was read]\n\nACME-1030")
+})
+
+const TITLE = "Our plan for the coming year, in three parts"
+const typed = (length: number) => "typed ".repeat(length).slice(0, length)
+const ALSO = "Page 1 of a.pdf also holds a picture. Words in it that aren’t in the page’s own text weren’t read."
+test.each<[string, string, Partial<Pages>, "read" | "told of" | "all there"]>([
+  ["a stamp over a scan", "Received 4 May", {}, "read"],
+  ["a number out of sight over a scan", "7", { look: { undrawn: 1 } }, "read"],
+  ["a scan's own words out of sight", typed(400), { look: { undrawn: 400 } }, "all there"],
+  ["a few of them", typed(60), { look: { undrawn: 60 } }, "told of"],
+  ["much typed over a scan", typed(220), {}, "told of"],
+  ["a page of text over a picture", typed(900), {}, "told of"],
+  ["a slide's title over its background", TITLE, { look: { wide: true } }, "told of"],
+  ["a stamp over a picture too large to draw", "Received 4 May", { look: { tooBig: true } }, "told of"],
+  ["a stamp over a picture that can't be unpacked", "Received 4 May", { lost: true }, "told of"],
+  ["a caption under a photo", "Fig. 1", { covered: () => 0.4 }, "told of"],
+  ["a caption under a small one", "Fig. 1", { covered: () => 0.1 }, "all there"]
+])("%s is %#", async (_, own, page, want) => {
+  pages = { count: 1, read: () => own, covered: () => 1, ...page }
+  const { text, notes, scanned } = await read({ see: sighted })
+  expect(text).toContain(own)
+  expect([!!scanned, notes.includes(ALSO)]).toEqual([want === "read", want === "told of"])
+  // Search has no model to read with, and says so of each it can't vouch for.
+  expect((await read()).notes).toEqual(want === "all there" ? [] : [ALSO])
+})
+
+test("a picture the model gave nothing for is told of, and one it saw no text in isn't", async () => {
+  pages = { count: 1, read: () => "Received 4 May", covered: () => 1 }
+  const answering = (none: boolean) => read({ see: { name: "Seer", read: async () => ({ text: "", none }) } })
+  expect((await answering(false)).notes).toEqual([ALSO])
+  expect((await answering(true)).notes).toEqual([])
+})
+
+test("a page that fails keeps those already read, and names the rest with the reason", async () => {
+  pages = { count: 8, read: (n) => (n === 8 ? "typed" : ""), covered: (n) => (n === 8 ? 0 : 1) }
+  const asked: Array<number> = []
+  const see = {
+    name: "Seer",
+    read: async (n: number) => {
+      asked.push(n)
+      if (n === 6) throw new Error("The model is busy.")
+      return { text: `words of ${n}` }
+    }
+  }
+  const { text, notes } = await read({ see })
+  expect(text).toContain("words of 5\n\n[Page 6: a scan, not read]\n\n[Page 7: a scan, not read]\n\n[Page 8]\n\ntyped")
+  expect(asked).toEqual([1, 2, 3, 4, 5, 6])
+  expect(notes[1]).toBe(
+    "Pages 6–7 of a.pdf are scans, and the words in the pictures weren’t read. The model is busy. To try again, remove the file and attach it once more."
+  )
+})
+
+test("a page the model takes too long over is stopped, and those read are kept", async () => {
+  hold("", "")
+  pages.covered = () => 1
+  jest.useFakeTimers()
+  const waits = (n: number, signal: AbortSignal) =>
+    n === 1
+      ? Promise.resolve({ text: "one" })
+      : new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(new Error("raw")))
+          jest.advanceTimersByTime(5 * 60_000)
+        })
+  const { text, notes } = await read({ see: { name: "Seer", read: waits } })
+  expect(text).toContain("one\n\n[Page 2: a scan, not read]")
+  expect(notes[1]).toContain("The model took too long over a page.")
+})
+
+test("a scan the model was stopped in, or saw no words in, is told of", async () => {
+  hold("", "")
+  pages.covered = () => 1
+  const see = { name: "Seer", read: async (n: number) => ({ text: n === 1 ? "" : "half", partial: n === 2 }) }
+  const { text, notes } = await read({ see })
+  expect(text).toContain("[Page 1: no readable text]")
+  expect(text).toContain("wrong, some of its text could not be read]\n\nhalf")
+  expect(notes.length).toBe(3)
+})
+
+test("cancelling stops the model, and why the model can't run is what is said", async () => {
+  hold("")
+  pages.covered = () => 1
+  const controller = new AbortController()
+  const waits = (_: unknown, signal: AbortSignal) =>
+    new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("the request was stopped")))
+      controller.abort(new Error("cancelled"))
+    })
+  await expect(read({ signal: controller.signal, see: { name: "Seer", read: waits } })).rejects.toThrow("cancelled")
+  const refuses = () => Promise.reject(Object.assign(new Error("Not enough memory."), { code: "insufficient_memory" }))
+  await expect(read({ see: { name: "Seer", read: refuses } })).rejects.toThrow("Not enough memory.")
+  expect(closed).toBe(2)
+})
+
+test("Chat says which model could read a scan: one that is ready, or the smallest in the catalog", async () => {
+  hold("")
+  pages.covered = () => 1
+  const attach = (models: ReadonlyArray<object> = []) =>
+    readAttachments([new File(["x"], "a.pdf")], { id: "m", name: "Blind", inputs: ["text"] }, [], { models })
+  const inputs = ["text", "image"]
+  await expect(
+    attach([
+      { name: "Away", inputs },
+      { name: "Seer", ready: true, inputs }
+    ])
+  ).rejects.toThrow("Blind can’t see pictures. To have them read, choose Seer for this chat and attach the file again.")
+  const model = (
+    displayName: string,
+    storageEstimateGb: number,
+    inputModalities = inputs,
+    features: Array<string> = []
+  ) => ({
+    catalog: { kind: "llm", displayName, inputModalities, features, memory: { storageEstimateGb } }
+  })
+  const data = [
+    model("Large", 20),
+    model("Small", 4),
+    model("Decider", 2, inputs, ["decision"]),
+    model("Tiny", 1, ["text"])
+  ]
+  globals({ fetch: async () => Response.json({ data }) })
+  await expect(attach()).rejects.toThrow("get one that can under Models, such as Small.")
+})
+
+class Reader {
+  result = "data:image/jpeg;base64,eA=="
+  onload = () => {}
+  readAsDataURL = () => this.onload()
+}
+
+const SENTENCE =
+  "The committee met on the fourth of May and agreed that the harbour wall should be mended before the winter storms arrive, at a cost not above that of last year. "
+const stop = (finish_reason: string) => ({ choices: [{ index: 0, delta: {}, finish_reason }] })
+
+test.each<[string, ReadonlyArray<string>, object, boolean?]>([
+  ["words", ["The ", "mill"], { text: "The mill", partial: false }],
+  ["words in a code block", ["```markdown\n| a |\n```"], { text: "| a |", partial: false }],
+  ["no words", ["NO TEXT."], { text: "", partial: false, none: true }],
+  ["nothing", [], { text: "", partial: false }],
+  ["a line of dots", ["Index ", ".".repeat(200), " 7"], { text: `Index ${".".repeat(200)} 7`, partial: false }],
+  ["a paragraph that is there twice", [SENTENCE, SENTENCE], { text: (SENTENCE + SENTENCE).trim(), partial: false }],
+  [
+    "a long sentence for ever",
+    ["Utah\n", ...Array.from({ length: 50 }, () => SENTENCE)],
+    { text: `Utah\n${SENTENCE}`.trim(), partial: true }
+  ],
+  [
+    "one row for ever",
+    ["Utah.\n", ...Array.from({ length: 300 }, () => ": )\n")],
+    { text: "Utah.\n: )", partial: true }
+  ],
+  ["the first half", ["The mi"], { text: "The mi", partial: true }, true]
+])("what a model writes of a page: %s", async (_, pieces, want, cut = false) => {
+  let sent: any
+  globals({
+    FileReader: Reader,
+    fetch: async (_: string, { body }: { body: string }) => {
+      sent = JSON.parse(body)
+      return events(...pieces.map((content) => delta({ content })), stop(cut ? "length" : "stop"), "[DONE]")
+    }
+  })
+  expect(await readPicture("m", new ArrayBuffer(1))).toEqual({ none: false, ...want })
+  expect(sent.messages[0].content[1].image_url.url).toStartWith("data:image/jpeg;base64,")
+})
+
+test("a model that got stuck tries again, and only then is kept from repeating", async () => {
+  const sent: Array<any> = []
+  const answers = [Array.from({ length: 300 }, () => "- "), ["- - -\nThe rest."]]
+  globals({
+    FileReader: Reader,
+    fetch: async (_: string, { body }: { body: string }) => {
+      sent.push(JSON.parse(body))
+      return events(...answers[sent.length - 1]!.map((content) => delta({ content })), stop("stop"), "[DONE]")
+    }
+  })
+  expect(await readPicture("m", new ArrayBuffer(1))).toEqual({ text: "- - -\nThe rest.", partial: false, none: false })
+  expect(sent.map((body) => "dry_multiplier" in body)).toEqual([false, true])
+})
+
+test("a model with too little room for a page says what to change", async () => {
+  const error = { message: "request (2181 tokens) exceeds the available context size (2048 tokens), try increasing it" }
+  globals({ FileReader: Reader, fetch: async () => Response.json({ error }, { status: 400 }) })
+  await expect(readPicture("m", new ArrayBuffer(1))).rejects.toThrow("raise the context limit")
 })
 
 test("sections say where each page's own words are, even words that look like a mark", async () => {

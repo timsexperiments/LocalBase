@@ -1,7 +1,10 @@
 # file sha256 source
 htmx-2.0.10.min.js 71ea67185bfa8c98c39d31717c6fce5d852370fcdfd129db4543774d3145c0de https://github.com/bigskysoftware/htmx/releases/download/v2.0.10/htmx.min.js
 pdfjs-6.5.438.min.mjs 522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
-pdfjs-worker-6.5.438.min.mjs 71b9c1db5caa221af1466b62224d1de8003f73fe298bd61fb6e99fd37998fd8b https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz changed by scripts/vendor-pdfjs.ts
+pdfjs-worker-6.5.438.min.mjs edbc9a509a2f914117fdb80897e7ab598098caff4513951bd64746ba13c82c81 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz changed by scripts/vendor-pdfjs.ts
 pdfjs-cmaps-6.5.438.gz dfad29bcdfb2adca95290184f06e1ff847a9cb9270dd1fa006e11a757771f184 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
 pdfjs-LICENSE 0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
 pdfjs-cmaps-LICENSE aa92ab5a472974865a96fd4a4e9c13bb41bf6fe1b309cb6b8da48bc9e19839a2 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
+pdfjs-6.5.438/jbig2_nowasm_fallback.js 70150223396487e1ccfef7eac61fc780074ad7fcc9e843b702a8a3bc23107494 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
+pdfjs-6.5.438/openjpeg_nowasm_fallback.js 2855f1590e7fd7abbbf204cd13a5c09d30c92fe2c9313fb72b64aa763fe8b4f3 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
+pdfjs-scans-LICENSE 62530db2f18f08882441278f697d4060867abb98dd88d121e8fd07a8286732d1 https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz

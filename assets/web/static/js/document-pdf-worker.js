@@ -3,7 +3,7 @@
 // each other. This one's questions are { map: name } and { password: again }.
 // serveAsset lets this worker load scripts from here and reach nothing else.
 import "./promise-with-resolvers.js";
-import { getDocument } from "../vendor/pdfjs-6.5.438.min.mjs";
+import { getDocument, OPS } from "../vendor/pdfjs-6.5.438.min.mjs";
 import { WorkerMessageHandler } from "../vendor/pdfjs-worker-6.5.438.min.mjs";
 
 // Where pdf.js looks for its parser before it starts a worker for it.
@@ -21,6 +21,8 @@ let toKeep = 256 * MiB;
 let toUnpack = 1536 * MiB;
 // One stream stays whole while it is read, or while others are put after it.
 const STREAM = 128 * MiB;
+// A picture in a page may have this many pixels: a large sheet at 600 dots an inch has 35 million.
+const PIXELS = 50_000_000;
 
 let refused = false;
 function refuse() {
@@ -54,7 +56,8 @@ const askInTurn = (question) => (asking = asking.then(() => ask(question)));
 addEventListener("message", async ({ data }) => {
   if ("answer" in data) return answer(data.answer);
   try {
-    postMessage({ done: await (data.open ? open(data.open) : read(data.read, data.room)) });
+    const { done, give } = data.draw ? await draw(data.draw) : { done: await (data.open ? open(data.open) : read(data.read, data.room)) };
+    postMessage({ done }, { transfer: give ?? [] });
   } catch (e) {
     postMessage({ failed: e?.code === "tooMuchText" ? e.code : "" });
   }
@@ -67,14 +70,41 @@ class Maps {
   }
 }
 
+// What pdf.js draws on here, where there is no page to make canvases or filters in.
+class Canvases {
+  create(width, height) {
+    const canvas = new OffscreenCanvas(width, height);
+    return { canvas, context: canvas.getContext("2d", { willReadFrequently: true }) };
+  }
+  reset({ canvas }, width, height) {
+    Object.assign(canvas, { width, height });
+  }
+  destroy(made) {
+    this.reset(made, 0, 0);
+    made.canvas = made.context = null;
+  }
+  getNoAlphaContext(canvas) {
+    return canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+  }
+}
+class Filters {}
+for (const name of ["addFilter", "addHCMFilter", "addAlphaFilter", "addLuminosityFilter", "addKnockoutFilter", "addHighlightHCMFilter", "addSelectionHCMFilter", "addSelectionFilter"])
+  Filters.prototype[name] = () => "none";
+Filters.prototype.createSelectionStyle = () => null;
+Filters.prototype.destroy = () => {};
+
 async function open(data) {
   const task = getDocument({
     data,
     verbosity: 0,
     BinaryDataFactory: Maps,
     useWorkerFetch: false,
-    // Nothing is drawn, so nothing that only drawing needs may run.
+    CanvasFactory: Canvases,
+    FilterFactory: Filters,
+    maxImageSize: PIXELS,
+    // Without WebAssembly, which this worker may not run, pdf.js loads what unpacks scans from here.
     useWasm: false,
+    wasmUrl: new URL("../vendor/pdfjs-6.5.438/", import.meta.url).href,
     disableWorkerRendering: true,
     disableFontFace: true,
     useSystemFonts: false,
@@ -106,8 +136,9 @@ function take(count) {
 }
 
 async function read(n, room) {
-  now = { room, full: false, written: [], ticked: false, partial: false, unsure: false };
+  now = { room, full: false, undrawn: 0, covered: 0, tooBig: false, written: [], ticked: false, partial: false, unsure: false };
   const page = await pdf.getPage(n);
+  now.view = page.view;
   const chunks = page.streamTextContent().getReader();
   const lines = textLines();
   for (;;) {
@@ -118,14 +149,66 @@ async function read(n, room) {
   if (!now.full) await page.getAnnotations();
   if (now.full) throw coded("tooMuchText");
   const { text, partial } = readable([lines.text(), ...now.written].filter(Boolean).join("\n\n"));
+  const { width, height } = page.getViewport({ scale: 1 });
   page.cleanup();
-  return { text, partial: partial || now.partial, ticked: now.ticked, unsure: now.unsure };
+  const { undrawn, covered, tooBig, ticked, unsure } = now;
+  return { text, partial: partial || now.partial, ticked, unsure, undrawn, covered: Math.min(1, covered), tooBig, wide: width > height };
+}
+
+// sawPicture gets each thing a page draws that can be a picture, and where the page is drawn to at the
+// time: a picture fills the unit square of that.
+globalThis.sawPicture = (get, [a, b, c, d, e, f]) => {
+  try {
+    const dict = get()?.dict;
+    if ((dict?.get("Subtype")?.name ?? "Image") !== "Image") return;
+    const pixels = dict.get("W", "Width") * dict.get("H", "Height");
+    if (pixels < 100) return; // a plain color
+    const [left, bottom, right, top] = now.view;
+    const across = [e, e + a, e + c, e + a + c], up = [f, f + b, f + d, f + b + d];
+    const width = Math.min(right, Math.max(...across)) - Math.max(left, Math.min(...across));
+    const height = Math.min(top, Math.max(...up)) - Math.max(bottom, Math.min(...up));
+    if (!(width > 0 && height > 0)) return;
+    now.covered += (width * height) / ((right - left) * (top - bottom));
+    if (pixels > PIXELS) now.tooBig = true;
+  } catch {
+    // A picture that is damaged isn't drawn.
+  }
+};
+
+// The steps that draw a picture kept elsewhere, by its name.
+const PICTURES = new Set([OPS.paintImageXObject, OPS.paintImageXObjectRepeat, OPS.paintImageMaskXObject, OPS.paintImageMaskXObjectRepeat]);
+const LONGEST = 1600; // pixels: small print stays sharp, and a small model still has room for the page
+
+/**
+ * Draws a page as a JPEG picture. There is none when the page is blank. `lost` is true when a picture in the
+ * page couldn't be drawn.
+ */
+async function draw(n) {
+  const page = await pdf.getPage(n);
+  const { width, height } = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: LONGEST / Math.max(width, height) });
+  const { canvas, context } = new Canvases().create(Math.ceil(viewport.width), Math.ceil(viewport.height));
+  await page.render({ canvas: null, canvasContext: context, viewport }).promise;
+  // What was drawn, step by step, is only kept inside pdf.js. It goes on without a picture it can't unpack.
+  const lost = [...page._intentStates.values()].some(({ operatorList: steps }) => steps?.fnArray.some((step, i) => {
+    if (!PICTURES.has(step)) return false;
+    const [picture] = steps.argsArray[i], id = picture?.data ?? picture;
+    return typeof id === "string" && !(id.startsWith("g_") ? page.commonObjs : page.objs).get(id);
+  }));
+  page.cleanup();
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  if (data.every((value, i) => Math.abs(value - data[i % 4]) < 8)) return { done: { lost } };
+  const jpeg = await (await canvas.convertToBlob({ type: "image/jpeg", quality: 0.9 })).arrayBuffer();
+  return { done: { jpeg, lost }, give: [jpeg] };
 }
 
 // weighText gets each piece of a page's text before pdf.js puts them together. pdf.js then writes ligatures
 // and Arabic presentation forms out, and one can stand for as many as 18 characters.
-globalThis.weighText = (text) => {
-  take(/[\ufb00-\ufdff\ufe70-\ufeff]/.test(text) ? text.normalize("NFKC").length : text.length);
+// `undrawn` is true of text that isn't seen on the page, as what a scan was read as before is kept.
+globalThis.weighText = (text, undrawn) => {
+  const length = /[\ufb00-\ufdff\ufe70-\ufeff]/.test(text) ? text.normalize("NFKC").length : text.length;
+  take(length);
+  if (undrawn) now.undrawn += length;
   return text;
 };
 

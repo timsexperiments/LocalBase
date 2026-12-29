@@ -21,6 +21,19 @@ precedence = "override"
 SPDX-FileCopyrightText = ["Mozilla Foundation", "Denis Pushkarev", "CoreJS Company"]
 SPDX-License-Identifier = "Apache-2.0 AND MIT"
 
+# What unpacks scans: PDFium's JBIG2 and fax decoder, and OpenJPEG.
+[[annotations]]
+path = "assets/web/static/vendor/pdfjs-6.5.438/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["The PDFium Authors", "Universite catholique de Louvain (UCL), Belgium", "Mozilla Foundation"]
+SPDX-License-Identifier = "BSD-3-Clause AND Apache-2.0 AND BSD-2-Clause"
+
+[[annotations]]
+path = "assets/web/static/vendor/pdfjs-scans-LICENSE"
+precedence = "override"
+SPDX-FileCopyrightText = ["The PDFium Authors", "Universite catholique de Louvain (UCL), Belgium", "Mozilla Foundation"]
+SPDX-License-Identifier = "BSD-3-Clause AND Apache-2.0 AND BSD-2-Clause"
+
 [[annotations]]
 path = "assets/web/static/vendor/pdfjs-cmaps-*"
 precedence = "override"

@@ -297,6 +297,83 @@ export const picturePdf = () =>
     }
   )
 
+/** A page of text, a scan, and a scan with a stamp typed on it, packed the way fax machines and scanners do. */
+export const scanPdf = () => {
+  const resources = "/Font << /F 3 0 R >> /XObject << /P 10 0 R >>"
+  const scan = "q 595 0 0 842 0 0 cm /P Do Q"
+  // Each of the 16 rows is eight white dots, then eight black ones.
+  const bits = "10011000101".repeat(16)
+  const data = Buffer.from(bits.match(/.{8}/g)!.map((byte) => parseInt(byte, 2)))
+  return pdf(
+    [
+      { content: show([literal("The minutes of the meeting.")]), resources },
+      { content: scan, resources },
+      { content: `${scan} ${show([literal("Received 4 May")])}`, resources }
+    ],
+    {
+      more: [
+        {
+          dictionary:
+            "/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K 0 /Columns 16 /Rows 16 /EndOfBlock false >>",
+          data
+        }
+      ]
+    }
+  )
+}
+
+/** Pictures of pages with some text of their own, by what is to become of them. The first page has no picture. */
+export const picturesPdf = () => {
+  const FULL = "q 595 0 0 842 0 0 cm"
+  // Text that runs off the page isn't read.
+  const outOfSight = (text: string) =>
+    `BT 3 Tr /F 8 Tf 10 TL 20 700 Td ${text
+      .match(/.{1,70}/g)!
+      .map((line) => `(${line}) Tj T*`)
+      .join(" ")} ET`
+  const stamp = show([literal("Received 4 May")])
+  const letter = "Typed on the scan of an older letter, which says something else. "
+  const pages = {
+    typed: [show([literal("No picture here.")])],
+    read: [
+      `${FULL} /Mask Do Q ${stamp}`,
+      `${FULL} /Form Do Q ${stamp}`,
+      `${FULL} BI /W 16 /H 16 /CS /G /BPC 8 ID ${"\x20".repeat(128)}${"\xe0".repeat(128)} EI Q ${stamp}`,
+      `${FULL} /Mask Do Q ${outOfSight("7")}`
+    ],
+    toldOf: [
+      `${FULL} /Huge Do Q ${stamp}`,
+      `${FULL} /Damaged Do Q ${stamp}`,
+      `${FULL} /Mask Do Q ${show([literal(letter), literal(letter), literal(letter), literal(letter)])}`
+    ],
+    allThere: [`${FULL} /Mask Do Q ${outOfSight(letter.repeat(4))}`, `q 60 0 0 60 20 20 cm /Mask Do Q ${stamp}`]
+  }
+  const contents = Object.values(pages).flat()
+  const first = 4 + 2 * contents.length
+  const names = ["Mask", "Form", "Huge", "Damaged"].map((name, i) => `/${name} ${first + i} 0 R`).join(" ")
+  const resources = `/Font << /F 3 0 R >> /XObject << ${names} >>`
+  const image = (size: number, more: string) => `/Type /XObject /Subtype /Image /Width ${size} /Height ${size} ${more}`
+  const gray = "/ColorSpace /DeviceGray /BitsPerComponent"
+  const fax = "/Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8000 /Rows 8000 >>"
+  return pdf(
+    contents.map((content) => ({ content, resources })),
+    {
+      more: [
+        {
+          dictionary: image(16, "/ImageMask true /BitsPerComponent 1"),
+          data: Uint8Array.from({ length: 32 }, (_, i) => (i % 4 < 2 ? 0xf0 : 0x0f))
+        },
+        {
+          dictionary: `/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /Mask ${first} 0 R >> >>`,
+          data: latin1("/Mask Do")
+        },
+        { dictionary: image(8000, `${gray} 1 ${fax}`), data: Buffer.alloc(100, 0xff) },
+        { dictionary: image(1000, `${gray} 8 /Filter /JPXDecode`), data: Buffer.alloc(100, 7) }
+      ]
+    }
+  )
+}
+
 /** A line of 300,000 dots, too small to run off the page. */
 export const dotsPdf = () =>
   pdf([{ content: `BT /F 0.001 Tf 50 700 Td (${".".repeat(300_000)}x) Tj ET` }], { compress: true })
