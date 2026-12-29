@@ -106,6 +106,7 @@ export const plantRoot = async (parent: string): Promise<{ r: Root; secret: stri
       cfg.sttHost = "0.0.0.0"
       yield* st.saveConfig(cfg)
       const { key, raw } = yield* st.createAPIKey("kept", ["inference:chat"])
+      yield* st.sql`DELETE FROM api_key_makers`
       yield* st.sql.unsafe("UPDATE api_keys SET id = ? WHERE id = ?", [KEPT_KEY, key.id])
       for (const stmt of [
         `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES ('user-1', 'active', 'x', 'x')`,

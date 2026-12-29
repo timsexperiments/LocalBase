@@ -9,6 +9,7 @@ import { compareBytes } from "../shared/order.ts"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { DEFAULT_KEY_SCOPES } from "../auth/auth.ts"
+import { type KeyMakers, keyMakers, recordKeyMaker } from "../store/keyMakers.ts"
 import * as Store from "../store/store.ts"
 import { exec, isBusy, nullText, openReadOnly, retryBusy, rows, text, withConn } from "./db.ts"
 import { messageOf, refuse, wrap } from "./errors.ts"
@@ -225,7 +226,7 @@ export const compareWithTarget = (
     return yield* withConn(openReadOnly(targetDB, o), ({ sql: cur }) =>
       Effect.gen(function* () {
         const now = yield* readComparedKeys(cur)
-        const compared = yield* compareKeys(staged, now, rep, bringBack)
+        const compared = yield* compareKeys(staged, now, yield* keyMakers(cur), rep, bringBack)
         rep.returningBindings = yield* returningBindings(staged, cur)
         const usersNow = yield* readComparedUsers(cur)
         const usersBacked = yield* readComparedUsers(staged)
@@ -245,9 +246,26 @@ export const compareWithTarget = (
             rep.usersGoingBackToAnOlderStatus++
           }
         }
+        yield* dropUnlinked(staged, cur, usersNow)
         return compared
       })
     )
+  })
+
+/** An account this root no longer links to a person must not come back as theirs. */
+const dropUnlinked = (
+  staged: SqlClient.SqlClient,
+  cur: SqlClient.SqlClient,
+  usersNow: ReadonlyMap<string, ComparedUser>
+) =>
+  Effect.gen(function* () {
+    const linked = `SELECT issuer, subject, user_id FROM auth_identities`
+    const now = new Set((yield* rows(cur, linked)).map((r) => JSON.stringify(r.map(text))))
+    for (const r of yield* rows(staged, linked)) {
+      const [issuer = "", subject = "", user = ""] = r.map(text)
+      if (!usersNow.has(user) || now.has(JSON.stringify([issuer, subject, user]))) continue
+      yield* exec(staged, `DELETE FROM auth_identities WHERE issuer = ? AND subject = ?`, [issuer, subject])
+    }
   })
 
 /**
@@ -257,6 +275,7 @@ export const compareWithTarget = (
 const compareKeys = (
   staged: SqlClient.SqlClient,
   now: ReadonlyMap<string, ComparedKey>,
+  makers: ReadonlyMap<string, KeyMakers>,
   rep: Report,
   bringBack: ReadonlyArray<string>
 ) =>
@@ -282,6 +301,12 @@ const compareKeys = (
         continue
       }
       const why = differences(was, k)
+      if (why.length === 0 || !named.has(id)) {
+        yield* exec(staged, `DELETE FROM api_key_makers WHERE key_id = ?`, [id])
+        const { made, rotated } = makers.get(id) ?? {}
+        if (made !== undefined) yield* recordKeyMaker(staged, id, "made", made)
+        if (rotated !== undefined) yield* recordKeyMaker(staged, id, "rotated", rotated)
+      }
       if (why.length === 0) continue
       if (named.has(id)) {
         used.add(id)

@@ -66,6 +66,65 @@ describe("people and access", () => {
       sends: sends({ action: "invite-user", email: "new@example.com", sendEmail: false }),
       says: ["User invited. Copy the sign-in link.", "https://lb.example.com/app/login</code>"]
     },
+    "removing someone lists their keys, each with a way to end it": {
+      app: {
+        ...app({
+          user: {},
+          keysLeft: { count: 1, keys: [{ id: "key_1", name: "laptop", prefix: "abc" }], unknownMaker: 2 }
+        }),
+        as: ["access:read", "access:manage", "keys:read", "keys:manage"]
+      },
+      post,
+      form: { section: "people", action: "remove-user", email: "friend@example.com" },
+      sends: sends({ action: "remove-user", email: "friend@example.com" }),
+      says: [
+        "friend@example.com removed and signed out.",
+        "API keys keep working until they are revoked",
+        `name="keyId" value="key_1"`,
+        "no record of who made them: 2"
+      ]
+    },
+    "someone who may not see keys is told how many are left": {
+      app: app({ user: {}, keysLeft: { count: 3, unknownMaker: 0 } }),
+      post,
+      form: { section: "people", action: "remove-user", email: "friend@example.com" },
+      sends: sends({ action: "remove-user" }),
+      says: ["friend@example.com left 3 working."]
+    },
+    "revoking one of them shows the rest": {
+      app: {
+        ...app(),
+        as: ["access:read", "access:manage", "keys:read", "keys:manage"],
+        api: {
+          [`GET ${url}`]: access,
+          "GET /_localbase/api-keys": {
+            keys: [
+              { id: "key_1", name: "gone", revokedAt: "x" },
+              { id: "key_2", name: "still theirs" },
+              { id: "key_3", name: "of someone else" }
+            ]
+          },
+          "POST /_localbase/api-keys": { key: { id: "key_1" } }
+        }
+      },
+      post: "/app/admin/keys",
+      form: {
+        section: "people",
+        action: "revoke",
+        keyId: "key_1",
+        email: "friend@example.com",
+        left: ["key_1", "key_2"]
+      },
+      sends: ["POST /_localbase/api-keys", { action: "revoke", keyId: "key_1" }],
+      says: ["API key revoked.", "Revoke still theirs"]
+    },
+    "signing someone out": {
+      app: app({ sessionsEnded: 2 }),
+      post,
+      form: { section: "people", action: "sign-out-user", email: "friend@example.com" },
+      sends: sends({ action: "sign-out-user", email: "friend@example.com" }),
+      says: ["friend@example.com signed out. Sessions ended: 2."]
+    },
     "unticking every role sends none": {
       app: app(),
       post,

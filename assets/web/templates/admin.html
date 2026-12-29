@@ -15,6 +15,24 @@
 <div id="admin-section" class="mt-4 grid gap-4" data-section="{{.Section}}">
   {{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
   {{with .Error}}<p class="notice notice-error" role="alert">{{.}}</p>{{end}}
+  {{with .KeysLeft}}
+  <section class="card grid gap-2 p-4" aria-label="API keys that still work">
+    <p class="font-bold">API keys keep working until they are revoked</p>
+    {{if .Keys}}
+    <p class="text-sm text-muted">{{.Email}} made or rotated these, or they were made with one of those.</p>
+    <form method="post" hx-post="/app/admin/keys" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <input type="hidden" name="section" value="people"><input type="hidden" name="action" value="revoke"><input type="hidden" name="email" value="{{.Email}}">
+      {{range .Keys}}<input type="hidden" name="left" value="{{.ID}}">{{end}}
+      <ul class="grid gap-2">
+        {{range .Keys}}<li class="flex flex-wrap items-center justify-between gap-2"><span class="min-w-0 wrap-anywhere">{{.Name}} <span class="text-sm text-muted">{{.Prefix}}…</span></span>
+          {{if $.CanManageKeys}}<button type="submit" name="keyId" value="{{.ID}}" class="btn btn-danger" aria-label="Revoke {{.Name}}">Revoke</button>{{end}}</li>{{end}}
+      </ul>
+    </form>
+    {{else if .Count}}<p class="text-sm text-muted">{{.Email}} left {{.Count}} working. Someone with keys:read can see which.</p>
+    {{else}}<p class="text-sm text-muted">None is recorded as made by {{.Email}}.</p>{{end}}
+    {{if .Unknown}}<p class="text-sm text-muted">Working keys with no record of who made them: {{.Unknown}}. Check them under API keys.</p>{{end}}
+  </section>
+  {{end}}
   {{if and .Secret $.CanManageKeys}}
   <section class="card grid gap-2 border-accent p-4" aria-label="New API key secret" hx-history="false">
     <p class="font-bold">Copy this secret now</p>
@@ -137,7 +155,8 @@
           <div class="flex flex-wrap gap-2">
             {{if eq .Status "disabled"}}<button type="submit" name="action" value="enable-user" class="btn btn-quiet">Enable access</button>
             {{else}}<button type="submit" name="action" value="disable-user" class="btn btn-quiet" {{if .Self}}disabled{{end}}>Disable access</button>{{end}}
-            {{if not .Self}}{{template "confirm" (dict "Label" "Forget record" "Action" "remove-user" "Confirm" "Confirm forget" "Text" "Forget this user and linked identity? This is not revocation: they may regain access through a default role or another policy binding. Use Disable to block access.")}}{{end}}
+            <button type="submit" name="action" value="sign-out-user" class="btn btn-quiet">Sign out everywhere</button>
+            {{if not .Self}}{{template "confirm" (dict "Label" "Forget record" "Action" "remove-user" "Confirm" "Confirm forget" "Text" "This signs them out, and they stay out until you invite them again. API keys they made keep working until you revoke them: the ones known to be theirs are listed next.")}}{{end}}
           </div>
           {{if .Self}}<p class="text-sm text-muted">You can’t disable or forget your own account, and must keep a role with access:manage.</p>{{end}}
         </form>
@@ -382,6 +401,7 @@
         <input type="hidden" name="keyId" value="{{$k.ID}}">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div class="min-w-0"><p class="font-semibold wrap-anywhere">{{$k.Name}}</p><p class="text-sm text-muted">{{$k.Prefix}}…{{with .Created}} · Created {{.}}{{end}}{{if .Expires}} · {{if eq .Status "Expired"}}Expired{{else}}Expires{{end}} {{.Expires}}{{else}} · No expiry{{end}}</p>
+            {{if or $k.MadeBy $k.RotatedBy}}<p class="text-sm text-muted wrap-anywhere">{{with $k.MadeBy}}Made by {{.}}{{end}}{{if and $k.MadeBy $k.RotatedBy}} · {{end}}{{with $k.RotatedBy}}Rotated by {{.}}{{end}}</p>{{end}}
             {{with .LastUse}}<p class="text-sm text-muted">{{.}}</p>{{end}}</div>
           <span class="badge {{if $active}}badge-ok{{end}}">{{.Status}}</span>
         </div>

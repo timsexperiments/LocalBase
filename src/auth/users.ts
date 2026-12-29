@@ -129,8 +129,42 @@ const validRoles = (roles: ReadonlyArray<string>): boolean => {
 }
 
 /**
- * Creates (or re-invites a removed) managed user as pending. Only a sign-in through issuer can claim
- * the record; with none, nothing can until one is named.
+ * Ends a person's sessions and unused email link, and says how many sessions. Theirs are those of an account
+ * linked to them (userId), of their email links, and of any account with their address that isn't someone else's.
+ */
+const endSessions = Effect.fnUntraced(function* (sql: Sql, userId: string, email: string) {
+  yield* exec(sql, `DELETE FROM auth_magic_link_tokens WHERE user_id = ?`, userId)
+  // SQLite's LOWER is toLower: A to Z only.
+  return yield* exec(
+    sql,
+    `DELETE FROM auth_browser_sessions AS s WHERE s.subject = ?1
+		OR EXISTS (SELECT 1 FROM auth_identities i WHERE i.issuer = s.issuer AND i.subject = s.subject AND i.user_id = ?1)
+		OR LOWER(s.verified_email) = ?2 AND NOT EXISTS (SELECT 1 FROM auth_identities i JOIN auth_users u ON u.id = i.user_id
+			WHERE i.issuer = s.issuer AND i.subject = s.subject AND u.status <> 'removed')`,
+    userId,
+    email
+  )
+})
+
+/** Signs out everyone who signed in as this address, with a record here or without. */
+export const signOutPerson = Effect.fnUntraced(function* (db: Db, rawEmail: string) {
+  const email = validEmail(rawEmail)
+  if (email === "") return yield* new UserValidationError()
+  const sql = db.sql
+  return yield* transaction(
+    sql,
+    Effect.gen(function* () {
+      const known = yield* query(sql, `SELECT 1 FROM auth_user_emails WHERE email = ?`, email)
+      const user = known.length === 0 ? undefined : yield* userByEmail(sql, email)
+      return { ended: yield* endSessions(sql, user?.id ?? "", email), user }
+    })
+  )
+})
+
+/**
+ * Creates a managed user as pending. Only a sign-in through issuer can claim the record; with none, nothing can
+ * until one is named. An address that was removed gets a new record, so nothing of the old one comes with it. The
+ * old one stays without its address: accounts linked to it stay out unless they claim the new invitation.
  */
 export const inviteUser = Effect.fnUntraced(function* (
   db: Db,
@@ -152,28 +186,27 @@ export const inviteUser = Effect.fnUntraced(function* (
         email
       ))[0]
       const ts = now()
-      let userId: string
-      if (found !== undefined) {
-        userId = yield* scanString(found, "user_id", 0)
+      const userId = uuid()
+      yield* exec(
+        sql,
+        `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES (?, 'pending', ?, ?)`,
+        userId,
+        ts,
+        ts
+      )
+      if (found === undefined) {
+        yield* exec(sql, `INSERT INTO auth_user_emails (user_id, email) VALUES (?, ?)`, userId, email)
+      } else {
+        const removed = yield* scanString(found, "user_id", 0)
         if ((yield* scanString(found, "status", 1)) !== "removed") {
           return yield* new AccessError({
             code: "managed-user-exists",
             message: `Managed user ${email} already exists.`
           })
         }
-        yield* exec(sql, `UPDATE auth_users SET status = 'pending', updated_at = ? WHERE id = ?`, ts, userId)
-        yield* exec(sql, `DELETE FROM auth_user_roles WHERE user_id = ?`, userId)
-        yield* exec(sql, `DELETE FROM invitation_issuers WHERE user_id = ?`, userId)
-      } else {
-        userId = uuid()
-        yield* exec(
-          sql,
-          `INSERT INTO auth_users (id, status, created_at, updated_at) VALUES (?, 'pending', ?, ?)`,
-          userId,
-          ts,
-          ts
-        )
-        yield* exec(sql, `INSERT INTO auth_user_emails (user_id, email) VALUES (?, ?)`, userId, email)
+        // A sign-in that was under way when they were removed can have left one.
+        yield* endSessions(sql, removed, email)
+        yield* exec(sql, `UPDATE auth_user_emails SET user_id = ? WHERE user_id = ?`, userId, removed)
       }
       for (const r of roles) {
         yield* exec(sql, `INSERT INTO auth_user_roles (user_id, role_id) VALUES (?, ?)`, userId, ids.get(r))
@@ -219,8 +252,8 @@ export const replaceUserRoles = Effect.fnUntraced(function* (db: Db, rawEmail: s
 })
 
 /**
- * Enables (active) or disables a managed user. changed says whether its status was another; when it
- * wasn't, nothing is written (updatedAt stays).
+ * Enables (active) or disables a managed user. Either signs them out. changed says whether its status was
+ * another; when it wasn't, nothing is written (updatedAt stays).
  */
 export const setUserStatus = Effect.fnUntraced(function* (db: Db, rawEmail: string, status: string) {
   const email = validEmail(rawEmail)
@@ -233,12 +266,16 @@ export const setUserStatus = Effect.fnUntraced(function* (db: Db, rawEmail: stri
       if (u.status === "removed") return yield* notFound(email)
       if (u.status === status) return { user: u, changed: false }
       yield* exec(sql, `UPDATE auth_users SET status = ?, updated_at = ? WHERE id = ?`, status, now(), u.id)
+      yield* endSessions(sql, u.id, email)
       return { user: yield* userByEmail(sql, email), changed: true }
     })
   )
 })
 
-/** Marks a user removed and drops its roles, magic link and tool servers. It returns the user as it was before. */
+/**
+ * Marks a user removed, signs them out, and drops their roles and tool servers. The accounts linked to them stay
+ * linked, which is what keeps those out. It returns the user as it was before.
+ */
 export const removeUser = Effect.fnUntraced(function* (db: Db, rawEmail: string) {
   const email = validEmail(rawEmail)
   if (email === "") return yield* new UserValidationError()
@@ -249,13 +286,13 @@ export const removeUser = Effect.fnUntraced(function* (db: Db, rawEmail: string)
       const u = yield* userByEmail(sql, email)
       if (u.status === "removed") return yield* notFound(email)
       for (const q of [
-        `DELETE FROM auth_magic_link_tokens WHERE user_id = ?`,
         `DELETE FROM auth_user_roles WHERE user_id = ?`,
         `DELETE FROM invitation_issuers WHERE user_id = ?`
       ]) {
         yield* exec(sql, q, u.id)
       }
       yield* exec(sql, `UPDATE auth_users SET status = 'removed', updated_at = ? WHERE id = ?`, now(), u.id)
+      yield* endSessions(sql, u.id, email)
       yield* dropOrphans(sql)
       return u
     })

@@ -251,6 +251,38 @@ say which one the person will use. Disable a user to deny every browser
 permission, including default, email, and email-domain roles. Enable or remove
 users with `access users enable`, `access users disable`, and `access users remove`.
 
+LocalBase compares addresses without regard to capitals from A to Z. Any other
+letter must be exactly the one you entered.
+
+### When someone leaves
+
+```bash
+local-base access users remove --email person@example.com
+```
+
+This ends every session they have and any unused email link, and deletes their
+tool servers. They stay out, whatever a binding or the default role says, until
+you invite them again. A new invitation starts over, with only the roles it
+names, and can only be claimed through the provider it names. Runs, files and
+usage belong to the account someone signs in with, so they are there again only
+if the same account at the provider claims it. With email links they aren't.
+
+**API keys keep working when the person who made them is removed,** because
+applications may depend on them. The command names the working keys this person
+made or rotated, and those made with one of these keys, each with the command
+that revokes it. Admin shows the same with a button. A key made by a version
+that didn't record this is only counted: look through `local-base keys list`.
+Someone may also have seen a key that another person made.
+
+To end someone's sessions without removing them, for example after they lost a
+device, use `access users sign-out --email person@example.com`, or "Sign out
+everywhere" in Admin. It also works for someone who was never invited and signs
+in through a binding or the default role. They can sign in again. Disabling
+someone ends their sessions too.
+
+With Cloudflare Access the session is Cloudflare's, so revoke it there as well.
+LocalBase refuses a removed or disabled person at once in any case.
+
 A binding or invitation made before any provider was configured names none, and
 grants nothing until it does. With one provider configured, the next start gives
 it to them. With several, LocalBase doesn't guess: the gateway starts, `local-base doctor`,
@@ -285,6 +317,10 @@ local-base --non-interactive --json keys scopes key_ID \
 local-base --non-interactive --json keys rotate key_ID
 local-base --non-interactive --json keys revoke key_ID
 ```
+
+The list says who made each key and who last rotated it: a person, another key,
+or someone at this computer. Over the API and in Admin, a person's address is
+shown only to callers with `access:read`.
 
 Scope changes, rotation, and revocation apply to the next request without a
 restart. Provider and access-policy changes require a restart.
@@ -373,7 +409,7 @@ Direct provider management uses `upsert-oidc` and
 `remove-registration`. Reads return every registration with client secrets
 redacted, along with managed users and the configured role summaries. Managed
 user mutations use `invite-user`, `replace-user-roles`, `enable-user`,
-`disable-user`, and `remove-user`. Invitations return the `/app/login` URL and
+`disable-user`, `remove-user`, and `sign-out-user`. Invitations return the `/app/login` URL and
 can send it through configured SMTP by setting `sendEmail` to `true`. They do
 not mint a login token.
 

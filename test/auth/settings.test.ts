@@ -22,7 +22,7 @@ import { publicKey, validScopes } from "../../src/auth/keys.ts"
 import { normalizePolicy, type Policy, starterPolicy, validEmail } from "../../src/auth/policy.ts"
 import { preparePolicy, testPolicy } from "../../src/auth/policyPlans.ts"
 import { applyPolicy } from "../../src/auth/policyStore.ts"
-import { equalFold } from "../../src/auth/web.ts"
+import { sameAddress } from "../../src/auth/web.ts"
 import { run, tempDir } from "../store/helpers.ts"
 import {
   byEmail,
@@ -275,20 +275,22 @@ describe("addresses", () => {
     ["a@[fe80::1%en0]", ""],
     ["a@[1.2.3.4]", "a@[1.2.3.4]"],
     ["A@[::FFFF:1.2.3.4]", "a@[::ffff:1.2.3.4]"],
-    ["İ@x.com", "i@x.com"],
-    ["AΣ@x.com", "aσ@x.com"],
-    ["K@x.com", "k@x.com"]
+    ["AÉ@X.com", "aÉ@x.com"],
+    ["\u0130@x.com", "\u0130@x.com"],
+    // The Kelvin sign, which is not a K.
+    ["\u212A@x.com", "\u212A@x.com"]
   ])("%p is bound as %p", (address, want) => {
     expect(validEmail(address)).toBe(want)
   })
 
   test.each([
     ["Bob@X.com", "bob@x.com", true],
-    ["ſ", "S", true],
-    ["K", "k", true],
-    ["İ", "i", false],
+    ["é@x.com", "é@X.com", true],
+    ["\u017F", "S", false],
+    ["\u212A", "k", false],
+    ["\u0130", "i", false],
     ["a", "ab", false]
   ])("%p and %p are the same address: %p", (x, y, want) => {
-    expect(equalFold(x, y)).toBe(want)
+    expect(sameAddress(x, y)).toBe(want)
   })
 })

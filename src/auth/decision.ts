@@ -6,7 +6,7 @@ import { transaction } from "../store/transactions.ts"
 import { uuid } from "../store/keys.ts"
 import { canonical } from "./auth.ts"
 import { now } from "./policy.ts"
-import { type Db, exec, query, scanNullString, scanString } from "./sqlscan.ts"
+import { type Db, exec, query, scanInt, scanNullString, scanString } from "./sqlscan.ts"
 import { toLower } from "./web.ts"
 import { compareBytes } from "../shared/order.ts"
 
@@ -35,7 +35,6 @@ const empty = (): Decision => ({ matchedRoles: [], permissions: [] })
 interface StoredIdentity {
   userId: string
   status: string
-  email: string | undefined
 }
 
 /**
@@ -53,8 +52,7 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
     const lookup = Effect.gen(function* () {
       const rows = yield* query(
         sql,
-        `SELECT i.user_id AS user_id, u.status AS status, e.email AS email FROM auth_identities i
-			JOIN auth_users u ON i.user_id = u.id LEFT JOIN auth_user_emails e ON i.user_id = e.user_id
+        `SELECT i.user_id AS user_id, u.status AS status FROM auth_identities i JOIN auth_users u ON i.user_id = u.id
 			WHERE i.issuer = ? AND i.subject = ?`,
         id.issuer,
         id.subject
@@ -63,17 +61,20 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
       if (r === undefined) return undefined
       const s: StoredIdentity = {
         userId: yield* scanString(r, "user_id", 0),
-        status: yield* scanString(r, "status", 1),
-        email: scanNullString(r, "email")
+        status: yield* scanString(r, "status", 1)
       }
       return s
     })
     let si = yield* lookup
-    if (si === undefined && email !== "") {
+    // An account linked to a removed person stays out, but can claim a new invitation as any other account can.
+    if (email !== "" && (si === undefined || si.status === "removed" || si.status === "pending")) {
       const rows = yield* query(
         sql,
-        `SELECT e.user_id AS user_id, u.status AS status, i.issuer AS issuer FROM auth_user_emails e JOIN auth_users u ON e.user_id = u.id
+        `SELECT e.user_id AS user_id, u.status AS status, i.issuer AS issuer,
+			EXISTS (SELECT 1 FROM auth_users o WHERE o.id = ? AND o.id <> e.user_id) AS another
+			FROM auth_user_emails e JOIN auth_users u ON e.user_id = u.id
 			LEFT JOIN invitation_issuers i ON i.user_id = e.user_id WHERE e.email = ?`,
+        id.subject,
         email
       )
       const r = rows[0]
@@ -83,14 +84,18 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
         const invitedBy = scanNullString(r, "issuer")
         // A disabled or removed address stays out, whichever provider vouches for it.
         if (status !== "active" && status !== "pending") return empty()
-        // Only the provider a person was invited through can claim their record.
-        if (claim && invitedBy !== undefined && invitedBy === id.issuer) {
+        // Only the provider a person was invited through can claim their record. An email link's subject is the
+        // record it was sent for, so one for another record can't.
+        const another = (yield* scanInt(r, "another", 3)) === 1
+        const open = si === undefined || status === "pending"
+        if (claim && open && !another && invitedBy !== undefined && invitedBy === id.issuer) {
           if (readOnly) return yield* new PolicyWritesError()
           const ts = now()
           yield* exec(
             sql,
             `INSERT INTO auth_identities (id, user_id, issuer, subject, verified_email, created_at, last_seen_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+				VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (issuer, subject) DO UPDATE SET user_id = excluded.user_id,
+				verified_email = excluded.verified_email, created_at = excluded.created_at, last_seen_at = excluded.last_seen_at`,
             uuid(),
             invited,
             id.issuer,
@@ -107,11 +112,6 @@ export const evaluatePolicy = (db: Db, id: Identity, claim: boolean, readOnly: b
           }
         }
       }
-    }
-    if (si !== undefined && si.status === "pending" && claim && si.email !== undefined && email === si.email) {
-      if (readOnly) return yield* new PolicyWritesError()
-      yield* exec(sql, `UPDATE auth_users SET status = 'active', updated_at = ? WHERE id = ?`, now(), si.userId)
-      si.status = "active"
     }
     if (si !== undefined && si.status !== "active") return empty()
     const roleIds = new Set<string>()

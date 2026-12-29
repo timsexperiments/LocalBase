@@ -19,6 +19,7 @@ import type { Report } from "../../src/backup/report.ts"
 import { grantLines, ownSettingLines, signInLines } from "../../src/backup/reportText.ts"
 import { readEveryone, SIGN_IN_CHANGED_CAUTION, SIGN_IN_UNKNOWN_CAUTION } from "../../src/backup/signin.ts"
 import { SPEECH_MARKING_KEY, speechMarking } from "../../src/runtime/speech.ts"
+import { keyMakers } from "../../src/store/keyMakers.ts"
 import { makeClient } from "../../src/store/sqlite.ts"
 import type { Store } from "../../src/store/store.ts"
 import { Checker } from "../../src/upgrade/check.ts"
@@ -28,6 +29,7 @@ import {
   entryOf,
   fail,
   ISSUER_A,
+  KEPT_KEY,
   ok,
   reportOf,
   restored,
@@ -114,7 +116,20 @@ describe("who has which role", () => {
       ],
       [`anyone at example.com, signing in through ${ISSUER_A}`]
     ],
-    ["someone who has signed in", [...user("u", "active"), signedIn("u")], [`subject them at ${ISSUER_A}`]],
+    [
+      "someone who has signed in, whose address another account at that provider may have next,",
+      [
+        ...user("u", "active"),
+        signedIn("u"),
+        `INSERT INTO invitation_issuers (user_id, issuer) VALUES ('u', '${ISSUER_A}')`
+      ],
+      [`subject them at ${ISSUER_A}`, `u@example.com, invited, signing in through ${ISSUER_A}`]
+    ],
+    [
+      "someone who signed in to an older version",
+      [...user("u", "active"), signedIn("u")],
+      [`subject them at ${ISSUER_A}`, `u@example.com, invited, signing in through ${ISSUER_A}`]
+    ],
     [
       "someone invited",
       [...user("u", "pending"), `INSERT INTO invitation_issuers (user_id, issuer) VALUES ('u', '${ISSUER_A}')`],
@@ -194,6 +209,23 @@ What each role gives, and who has it:
     subject the-owner at ${ISSUER_A}`
     }
   })
+})
+
+test("what this root recorded of its people and keys wins over the file", async () => {
+  const link = (id: string, subject: string) =>
+    `INSERT INTO auth_identities VALUES ('${id}', 'u', '${ISSUER_A}', '${subject}', NULL, 'x', 'x')`
+  const madeBy = (email: string) =>
+    `INSERT OR REPLACE INTO api_key_makers VALUES ('${KEPT_KEY}', 'made', 'person', '', '${ISSUER_A}', 's', '${email}')`
+  const { db } = await restored({
+    both: [...OWNED, ...user("u", "active"), link("1", "now"), madeBy("real@example.com")],
+    file: [link("2", "no longer"), madeBy("other@example.com")]
+  })
+  await withStore(db, (st) =>
+    Effect.gen(function* () {
+      expect(yield* st.sql`SELECT subject FROM auth_identities`.values).toEqual([["now"]])
+      expect((yield* keyMakers(st.sql)).get(KEPT_KEY)?.made?.email).toBe("real@example.com")
+    })
+  )
 })
 
 const signInWith = (from: string, to: string) => rewriteEntry("ui-access.json", (s) => s.replaceAll(from, to))

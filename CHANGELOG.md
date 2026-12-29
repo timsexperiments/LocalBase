@@ -56,6 +56,9 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Settings has the context size,** for all chat models: automatic, or fixed. It was on each model's page before, though it always changed every model. Over the API it is `PUT /_localbase/context-size`.
 - **Search in Studio** takes several text files at once, and "Show in text" opens a passage where it stands in its file.
 - **Hugging Face results can be sorted by the latest change.** Over the API: `"sort": "updated"` in a `search` for `POST /_localbase/model-discovery`.
+- **Sign one person out everywhere,** with "Sign out everywhere" in Admin or `local-base access users sign-out`. Over the API: `sign-out-user` on `/_localbase/access-management`.
+- **API keys say who made them** and who last rotated them, from now on. Only people who may see who has access are shown an address. Over the API: `createdBy` and `rotatedBy`.
+- **Removing someone names the API keys they leave.** Keys keep working when the person who made them is removed. The command and Admin now say so, and list that person's keys with a way to revoke each. See [when someone leaves](docs/authentication.md#when-someone-leaves).
 
 ### Security
 
@@ -63,6 +66,9 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Backups can have a password.** `local-base backup` asks for one, and then encrypts the whole file with your secrets in it, so that it restores on another computer. A forgotten password can't be recovered. For scripts there is `--password-file`. See [backup](docs/backup.md).
 - **`local-base secrets status` and `secrets forget`** say which stored secrets can't be read, and clear them if the key is lost.
 - **The image and speech backends require a key on macOS and Linux.** Before, a web page open on the same computer could use them.
+- **Inviting a removed person's address again starts over.** An old session or an account linked before no longer gets the new roles: only a sign-in the new invitation names does. Removing or disabling someone now ends their sessions. This version also cleans up after earlier invitations of this kind, and everyone who signs in through a provider or an email link has to sign in once more.
+- **Addresses are compared by their exact letters,** apart from capitals from A to Z. Some special letters counted as the ordinary letter they resemble.
+- **A restore's report names everyone's address,** also of people who have signed in before, since another account can use it.
 
 ### Changed
 

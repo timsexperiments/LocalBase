@@ -19,7 +19,7 @@ import { AccessError, type Binding, bindingKey, clonePolicy, type Policy } from 
 import { loadPolicy } from "./policyStore.ts"
 import { type Db, query, scanString } from "./sqlscan.ts"
 import { listUsers } from "./users.ts"
-import { equalFold, toLower } from "./web.ts"
+import { sameAddress, toLower } from "./web.ts"
 import { parseRFC3339 } from "../shared/time.ts"
 
 /** A managed user with the identities linked to it. */
@@ -116,7 +116,7 @@ export class Guard {
   /** The managed user with an email (case-insensitive), or undefined. */
   user(email: string): GuardUser | undefined {
     const e = toLower(email)
-    return this.users.find((u) => u.email === e)
+    return e === "" ? undefined : this.users.find((u) => u.email === e)
   }
 
   private role(name: string): ReadonlyArray<string> | undefined {
@@ -134,18 +134,16 @@ export class Guard {
 
   /**
    * The managed user an identity signs in as: the one it is linked to, else an invitation for its
-   * verified email from the provider it was made for. A refused address counts whichever provider
-   * vouches for it.
+   * verified email from the provider it was made for, which a removed account can claim too. A refused
+   * address counts whichever provider vouches for it.
    */
   private linked(id: Pick<Identity, "issuer" | "subject" | "verifiedEmail">): GuardUser | undefined {
-    for (const u of this.users) {
-      if (u.identities.some(([i, s]) => i === id.issuer && s === id.subject)) return u
-    }
-    if (id.verifiedEmail !== "") {
-      const u = this.user(id.verifiedEmail)
-      if (u !== undefined && (refusedStatus(u.status) || u.issuer === id.issuer)) return u
-    }
-    return undefined
+    const own = this.users.find((u) => u.identities.some(([i, s]) => i === id.issuer && s === id.subject))
+    if (own !== undefined && own.status !== "removed") return own
+    const u = this.user(id.verifiedEmail)
+    // An email link's subject is the record it was sent for, and never another's.
+    if (own !== undefined) return own.id !== id.subject && u?.status === "pending" && u.issuer === id.issuer ? u : own
+    return u !== undefined && (refusedStatus(u.status) || u.issuer === id.issuer) ? u : undefined
   }
 
   /** Whether an identity would have access:manage, resolved as resolvePolicy resolves it. */
@@ -226,7 +224,7 @@ export class Guard {
     if (u === undefined) return false
     const l = this.linked(caller)
     if (l !== undefined && l.id === u.id) return true
-    return caller.verifiedEmail !== "" && equalFold(caller.verifiedEmail, email)
+    return caller.verifiedEmail !== "" && sameAddress(caller.verifiedEmail, email)
   }
 
   /**
@@ -315,6 +313,12 @@ export class Guard {
     return undefined
   }
 
+  /** Judges signing out an address, whether or not it has a record. */
+  checkSignOut(holds: ReadonlyArray<string>, email: string): AccessError | undefined {
+    const u = this.user(email) ?? guardUser({ email: toLower(email) })
+    return missing(holds, this.userReach(u)).length > 0 ? ERR_WIDER_USER : undefined
+  }
+
   /** Judges inviting a removed person back, which returns every binding and the default role to them. */
   checkRestore(holds: ReadonlyArray<string>, email: string): AccessError | undefined {
     const u = this.user(email)
@@ -385,5 +389,18 @@ export const loadGuard = Effect.fnUntraced(function* (db: Db, cfg: BrowserAccess
     }
     g.users.push(gu)
   }
+  // Records whose address was invited again: the accounts linked to them stay out.
+  const released = new Map<string, GuardUser>()
+  for (const r of yield* query(
+    db.sql,
+    `SELECT i.user_id AS user_id, i.issuer AS issuer, i.subject AS subject FROM auth_identities i JOIN auth_users u ON u.id = i.user_id
+		WHERE u.status = 'removed' AND NOT EXISTS (SELECT 1 FROM auth_user_emails e WHERE e.user_id = u.id)`
+  )) {
+    const id = yield* scanString(r, "user_id", 0)
+    const u = released.get(id) ?? guardUser({ id, status: "removed" })
+    released.set(id, u)
+    u.identities.push([yield* scanString(r, "issuer", 1), yield* scanString(r, "subject", 2)])
+  }
+  g.users.push(...released.values())
   return g
 })

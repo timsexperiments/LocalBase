@@ -198,8 +198,8 @@ test("a key's secret is shown once, and the list has no hash", async () => {
   expect(
     list.json.keys.map((k: object) => Object.keys(k)).sort((a: object[], b: object[]) => a.length - b.length)
   ).toEqual([
-    ["createdAt", "id", "lastRotatedAt", "name", "prefix", "scopes"],
-    ["createdAt", "expiresAt", "id", "lastRotatedAt", "name", "prefix", "scopes"]
+    ["createdAt", "createdBy", "id", "lastRotatedAt", "name", "prefix", "scopes"],
+    ["createdAt", "createdBy", "expiresAt", "id", "lastRotatedAt", "name", "prefix", "scopes"]
   ])
   expect(list.body).not.toContain(made.json.secret)
   expect(list.body).not.toContain(hashKey(made.json.secret))

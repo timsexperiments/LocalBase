@@ -3,6 +3,7 @@
 /** Who a policy lets do what: bindings, invitations, the providers they trust, and the store behind them. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
+import { join } from "node:path"
 import { PERMISSIONS } from "../../src/auth/auth.ts"
 import type { Identity } from "../../src/auth/decision.ts"
 import {
@@ -24,6 +25,7 @@ import {
   starterPolicy
 } from "../../src/auth/policy.ts"
 import { applyPolicy, clearPolicy, loadPolicy } from "../../src/auth/policyStore.ts"
+import { loadGuard } from "../../src/auth/guard.ts"
 import { nameBindingIssuers } from "../../src/auth/start.ts"
 import {
   inviteUser,
@@ -35,7 +37,8 @@ import {
 } from "../../src/auth/users.ts"
 import type { Store } from "../../src/store/handle.ts"
 import { addToolServer } from "../../src/store/tools.ts"
-import { run } from "../store/helpers.ts"
+import { createDatabase } from "../../src/store/store.ts"
+import { close, open, run, tempDir } from "../store/helpers.ts"
 import {
   attempt,
   byDomain,
@@ -158,6 +161,117 @@ describe("invitations", () => {
     await run(inviteUser(st, email, ["chat"], B))
     expect(await permissionsOf(st, identity(A, "a", email))).toEqual([])
     expect(await permissionsOf(st, identity(B, "b", email))).toEqual(["inference:chat"])
+  })
+
+  test.each([
+    [
+      "disabled and enabled before",
+      async (st: Store, email: string) => {
+        await run(setUserStatus(st, email, "disabled"))
+        await run(setUserStatus(st, email, "active"))
+      }
+    ],
+    ["never disabled", async () => {}]
+  ])("a new invitation has nothing of the removed person's (%s)", async (_, before) => {
+    const st = await storeWith(chatAndBoss())
+    const email = "again@example.com"
+    const link = magicIssuer(TEST_ORIGIN)
+    await run(inviteUser(st, email, ["chat"], link))
+    const first = (await run(userByEmail(st.sql, email))).id
+    const old = identity(link, first, email)
+    await permissionsOf(st, old)
+    await before(st, email)
+    await run(removeUser(st, email))
+    await run(inviteUser(st, email, ["boss"], link))
+    const second = (await run(userByEmail(st.sql, email))).id
+    // An email link's subject owns chats, files and usage, so it must be another.
+    expect(second).not.toBe(first)
+    for (const claim of [false, true]) expect(await permissionsOf(st, old, claim)).toEqual([])
+    const g = await run(loadGuard(st, direct([], magicReg())))
+    expect([g.canManage(old), g.canManage(identity(link, second, email))]).toEqual([false, true])
+    expect(await permissionsOf(st, identity(link, second, email))).toEqual(["access:manage"])
+    expect(await permissionsOf(st, old)).toEqual([])
+  })
+
+  test("an account linked to a removed person stays out, unless it claims the new invitation itself", async () => {
+    const st = await storeWith({ ...chatAndBoss(), defaultRole: "chat" })
+    const email = "again@example.com"
+    await run(inviteUser(st, email, ["chat"], A))
+    await permissionsOf(st, identity(A, "same", email))
+    await run(removeUser(st, email))
+    await run(inviteUser(st, email, ["boss"], A))
+    // Their provider has given the account another address since.
+    expect(await permissionsOf(st, identity(A, "same", "new@example.com"))).toEqual([])
+    const g = await run(loadGuard(st, through(A)))
+    expect(g.canManage(identity(A, "same", "new@example.com"))).toBe(false)
+    expect(await permissionsOf(st, identity(A, "same", email))).toEqual(["inference:chat", "access:manage"])
+    expect(await count(st, `SELECT COUNT(*) FROM auth_identities`)).toBe(1)
+  })
+
+  test("upgrading undoes what an older version's new invitation kept", async () => {
+    const path = join(tempDir(), "local-base.db")
+    createDatabase(path, 4)
+    const db = new Database(path)
+    const [t1, t2, t3] = [1, 2, 3].map((d) => `2026-01-0${d}T00:00:00.000Z`)
+    const person = (id: string, status: string, updated: string, issuer: string) => {
+      db.run(`INSERT INTO auth_users VALUES (?, ?, ?, ?)`, [id, status, t1!, updated])
+      db.run(`INSERT INTO auth_user_emails VALUES (?, ?)`, [id, `${id}@example.com`])
+      db.run(`INSERT INTO auth_user_roles VALUES (?, 'r')`, [id])
+      db.run(`INSERT INTO invitation_issuers VALUES (?, ?)`, [id, issuer])
+    }
+    const linked = (user: string, issuer: string, subject: string, at: string) =>
+      db.run(`INSERT INTO auth_identities VALUES (?, ?, ?, ?, ?, ?, ?)`, [
+        subject,
+        user,
+        issuer,
+        subject,
+        `${user}@example.com`,
+        at,
+        at
+      ])
+    db.run(`INSERT INTO auth_roles VALUES ('r', 'chat', '', 'x', 'x')`)
+    db.run(`INSERT INTO auth_role_permissions VALUES ('r', 'inference:chat')`)
+    db.run(`INSERT INTO auth_settings VALUES ('default', NULL, 'x')`)
+    // Invited again and not back yet; back through another provider; and through the same one with another account.
+    person("waiting", "pending", t2!, B)
+    linked("waiting", A, "waiting-old", t1!)
+    person("moved", "active", t3!, B)
+    linked("moved", A, "moved-old", t1!)
+    linked("moved", B, "moved-new", t3!)
+    person("switched", "active", t3!, A)
+    linked("switched", A, "switched-old", t1!)
+    linked("switched", A, "switched-new", t3!)
+    // Someone whose roles changed since they signed in, and who has another address at their provider now.
+    person("ordinary", "active", t3!, A)
+    linked("ordinary", A, "ordinary", t1!)
+    db.close()
+    const st = await open(path)
+    try {
+      const who = (issuer: string, subject: string, name: string) =>
+        permissionsOf(st, identity(issuer, subject, `${name}@example.com`), false)
+      expect(await run(st.sql`SELECT subject FROM auth_identities ORDER BY subject`.values)).toEqual([
+        ["moved-new"],
+        ["ordinary"],
+        ["switched-new"],
+        ["waiting-old"]
+      ])
+      expect(await run(userByEmail(st.sql, "waiting@example.com"))).toMatchObject({
+        id: "waiting-2",
+        status: "pending",
+        roles: ["chat"],
+        issuer: B
+      })
+      for (const claim of [false, true])
+        expect(await permissionsOf(st, identity(A, "waiting-old", "waiting@example.com"), claim)).toEqual([])
+      expect(await who(A, "moved-old", "moved")).toEqual([])
+      const chat = ["inference:chat"]
+      expect(await permissionsOf(st, identity(B, "them", "waiting@example.com"))).toEqual(chat)
+      expect(await who(B, "moved-new", "moved")).toEqual(chat)
+      expect(await who(A, "switched-new", "switched")).toEqual(chat)
+      expect(await who(A, "ordinary", "renamed")).toEqual(chat)
+    } finally {
+      await close(st)
+    }
   })
 
   test("removing someone drops the tool servers of whoever that keeps out, however they sign in", async () => {

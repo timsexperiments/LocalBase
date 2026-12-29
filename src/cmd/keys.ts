@@ -5,6 +5,8 @@ import { DEFAULT_KEY_SCOPES } from "../auth/auth.ts"
 import { publicKey } from "../auth/keys.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import { defaultConfig, publicConfig } from "../conf/conf.ts"
+import { type KeyMaker, keyMakers } from "../store/keyMakers.ts"
+import { printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, memoryGB, save, storeOf } from "./env.ts"
 import { permissionsOption, required } from "./options.ts"
@@ -24,6 +26,12 @@ export const initCommand = (): Cmd => ({
     })
   )
 })
+
+const makerWords = (m: KeyMaker): string => {
+  if (m.kind === "person") return printableASCII(m.email !== "" ? m.email : `${m.subject} at ${m.issuer}`)
+  if (m.kind === "api-key") return m.keyId
+  return m.kind === "computer" ? "this computer" : "the environment's key"
+}
 
 /** Creates and audits the key --name, --scopes and --expires-days ask for. */
 export const createKey = (
@@ -52,14 +60,18 @@ export const keysCommand = (): Cmd => ({
       run: withEnv((c, e) =>
         Effect.gen(function* () {
           const keys = yield* storeOf(e).listAPIKeys()
+          const makers = yield* keyMakers(storeOf(e).sql)
           const out: Array<Record<string, unknown>> = []
           if (keys.length === 0) c.info`No API keys found. Create one with: local-base keys create --name default`
           for (const k of keys) {
             let line = `${k.id} | ${k.name} | prefix=${k.prefix} | scopes=${k.scopes.join(",")} | created=${k.createdAt} | rotated=${k.lastRotatedAt}`
             if (k.expiresAt !== undefined) line += ` | expires=${k.expiresAt}`
             if (k.revokedAt !== undefined) line += ` | revoked=${k.revokedAt}`
+            const { made, rotated } = makers.get(k.id) ?? {}
+            line += ` | made by=${made === undefined ? "not recorded" : makerWords(made)}`
+            if (rotated !== undefined) line += ` | rotated by=${makerWords(rotated)}`
             c.info`${line}`
-            out.push(publicKey(k))
+            out.push(publicKey(k, makers.get(k.id), true))
           }
           return { keys: out }
         })

@@ -31,7 +31,7 @@ import type { ApiError } from "./api.ts"
 import { CONNECT_PRESETS } from "./connect.ts"
 import type { Data as PageData, UI } from "./core.ts"
 import { type Req, type Res, httpError } from "./http.ts"
-import { parseInteger, parseJSON, record, records, str } from "./json.ts"
+import { num, parseInteger, parseJSON, record, records, str } from "./json.ts"
 
 export { addedText }
 
@@ -105,7 +105,7 @@ const keyUse = Effect.fnUntraced(function* (u: UI, r: Req) {
 })
 
 const keyData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
-  const keys = yield* u.api(r, "GET", KEYS, undefined, (v) => records(record(v).keys).map(keyOf))
+  const keys = yield* getKeys(u, r)
   data.Presets = PRESETS
   const use = keys.length === 0 ? undefined : yield* keyUse(u, r)
   data.ShowsKeyUse = use !== undefined
@@ -278,7 +278,28 @@ const ACCESS_CHANGES: Readonly<Record<string, (form: Form) => Change>> = {
   "replace-user-roles": userChange((email) => "Roles saved for " + email + "."),
   "enable-user": userChange((email) => email + " enabled."),
   "disable-user": userChange((email) => email + " disabled."),
-  "remove-user": userChange((email) => email + " removed."),
+  "remove-user": (form) => {
+    const email = form.f("email")
+    return Effect.map(post(form, { action: "remove-user", email }, record), (answer) => {
+      const left = record(answer.keysLeft)
+      return {
+        Notice: email + " removed and signed out.",
+        KeysLeft: {
+          Email: email,
+          Keys: records(left.keys).map(keyOf),
+          Count: num(left.count),
+          Unknown: num(left.unknownMaker)
+        }
+      }
+    })
+  },
+  "sign-out-user": (form) => {
+    const email = form.f("email")
+    return Effect.map(post(form, { action: "sign-out-user", email }, record), (answer) => {
+      const n = num(answer.sessionsEnded)
+      return { Notice: n === 0 ? email + " wasn’t signed in." : `${email} signed out. Sessions ended: ${n}.` }
+    })
+  },
   "create-role": (form) => {
     const role = roleForm(form, form.f("name").trim())
     return withPolicy(form, "Role " + role.name + " created.", (p) => void p.roles.push(role))
@@ -353,16 +374,29 @@ const keyChange = ({ r, f }: Form): Effect.Effect<PageData, Refused> => {
   return Effect.succeed({ ...body, expiresDays })
 }
 
+const getKeys = (u: UI, r: Req) => u.api(r, "GET", KEYS, undefined, (v) => records(record(v).keys).map(keyOf))
+
+/** The keys a removed person left, once one of them is revoked: the form names them all. */
+const stillLeft = (u: UI, r: Req) =>
+  Effect.map(getKeys(u, r), (keys) => {
+    const named = r.postFormValues("left")
+    const Keys = keys.filter((k) => named.includes(k.ID) && keyStatus(k) === "Active")
+    return { Email: r.postFormValue("email"), Keys, Count: Keys.length, Unknown: 0 }
+  })
+
 /** Creates, rotates, revokes or rescopes an API key. */
 export const adminKeys = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const f = (name: string) => r.postFormValue(name)
   if (!Object.hasOwn(KEY_NOTICES, f("action"))) return httpError(w, "Bad Request", 400)
+  const section = f("action") === "revoke" && f("section") === "people" ? "people" : "keys"
   const change = Effect.gen(function* () {
     const body = yield* keyChange({ u, r, f })
     const answer = yield* u.api(r, "POST", KEYS, body, record)
     const secret = str(answer.secret)
+    const Notice = KEY_NOTICES[f("action")]
+    if (section === "people") return { Notice, KeysLeft: yield* stillLeft(u, r) }
     // The secret is shown once, in this response only.
-    return { Notice: KEY_NOTICES[f("action")], ...(secret === "" ? {} : { Secret: secret }) }
+    return { Notice, ...(secret === "" ? {} : { Secret: secret }) }
   })
-  yield* apply(u, r, w, "keys", change)
+  yield* apply(u, r, w, section, change)
 })
