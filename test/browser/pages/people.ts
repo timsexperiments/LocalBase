@@ -338,6 +338,7 @@ export const withPeople = async <A>(lab: Lab, use: (people: People, gateway: Gat
   try {
     const gateway = await lab.startGateway("people", {
       env: { NODE_EXTRA_CA_CERTS: provider.certificate },
+      withoutVideo: true,
       prepareRoot: configureSignIn(provider)
     })
     provider.gateway = gateway.base

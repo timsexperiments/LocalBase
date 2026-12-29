@@ -177,24 +177,20 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
   {
     name: "with a model that can't use tools, the sheet and the reply name one that can",
     run: async ({ tab, web, checks }) => {
-      // The installed models all use tools: the page is told that the chosen one doesn't.
+      // The installed models all use tools, and Linux lists only one: the page is told of one that doesn't and one that does.
       const { identifier } = await tab.send("Page.addScriptToEvaluateOnNewDocument", {
         source: `document.addEventListener("readystatechange", () => {
           const data = document.querySelector("#chat-models");
           if (document.readyState !== "interactive" || !data) return;
           const models = JSON.parse(data.textContent);
-          models[0].tools = false;
-          models[1].ready = models[1].tools = true;
-          data.textContent = JSON.stringify(models);
+          const able = { ...models[0], id: "able", name: "Able 4B", ready: true, tools: true };
+          data.textContent = JSON.stringify([{ ...models[0], tools: false }, able]);
         })`
       })
       try {
         await openNewChat(tab)
         await tab.evaluate(`localStorage.setItem(${SEARCH_KEY}, "auto")`)
         await openNewChat(tab)
-        const able: string = await tab.evaluate(
-          `JSON.parse(document.querySelector("#chat-models").textContent)[1].name`
-        )
         const from = web.searches.length
         const requests = await seen(tab, async () => {
           await sendMessage(tab, "fake:reply From memory.")
@@ -203,11 +199,11 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
         need(!requests.join().includes("search_web"), "a model without tools was offered search")
         need(web.searches.length === from, "something was searched for")
         const warned: string = await tab.evaluate(`document.querySelector("[data-error-box]").textContent`)
-        need(warned.includes(`such as ${able}`), `the reply says ${warned}`)
+        need(warned.includes("such as Able 4B."), `the reply says ${warned}`)
         await tab.evaluate(click(GLOBE))
         await tab.until("the sheet", `!!${SHEET}`)
         const says: string = await tab.evaluate(`${SHEET}.querySelector(".notice").textContent`)
-        need(says.includes(`such as ${able}`), `the sheet says ${says}`)
+        need(says.includes("such as Able 4B."), `the sheet says ${says}`)
         await checks.noteViolations("web search without tools", 390)
         await inEachTheme(tab, "web-no-tools")
         await tab.press("Escape")
