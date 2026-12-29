@@ -169,3 +169,6 @@ export const PHONE_LAYOUT = `(() => {
   }
   return problems;
 })()`
+
+/** A change of theme fades each color, and a picture taken during that shows neither theme. */
+export const END_TRANSITIONS = `for (const animation of document.getAnimations()) if (animation instanceof CSSTransition) animation.finish()`
