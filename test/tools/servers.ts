@@ -42,7 +42,7 @@ export interface Spec {
   readonly token?: string
   readonly call?: (name: string, args: any) => unknown
   /** Answers instead of the server; undefined leaves it to the server. */
-  instead?: (a: Asked, r: Request) => Response | undefined | Promise<Response | undefined>
+  instead?: ((a: Asked, r: Request) => Response | undefined | Promise<Response | undefined>) | undefined
 }
 
 export const makeServers = () => {

@@ -3316,7 +3316,7 @@
             "$ref": "#/components/responses/MethodNotAllowed"
           },
           "422": {
-            "description": "The address is on your own network, and `own_network` isn't set (`tool_server_own_network`). Only a caller with `system:manage` is told.",
+            "description": "The address is on your own network, and that wasn't chosen (`tool_server_own_network`). Only a caller with `system:manage` is told.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3521,7 +3521,7 @@
             "$ref": "#/components/responses/MethodNotAllowed"
           },
           "422": {
-            "description": "The address is on your own network, and `own_network` isn't set (`tool_server_own_network`). Only a caller with `system:manage` is told.",
+            "description": "The address is on your own network, and that wasn't chosen (`tool_server_own_network`). Only a caller with `system:manage` is told.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6261,6 +6261,19 @@
           "voice_not_supported",
           "web_page_blocked",
           "web_page_failed",
+          "tool_changed",
+          "tool_gone",
+          "tool_needs_approval",
+          "tool_off",
+          "tool_server_busy",
+          "tool_server_failed",
+          "tool_server_not_found",
+          "tool_server_own_network",
+          "tool_server_refused",
+          "tool_server_sign_in",
+          "tool_server_slow",
+          "tool_server_unreachable",
+          "tools_busy",
           "web_page_not_a_result",
           "web_page_not_text",
           "web_search_busy",

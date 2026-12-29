@@ -53,6 +53,16 @@ function webNote(chat) {
   return text;
 }
 
+/** Whether this chat uses the person's own tools, and where they are added. */
+function ownNote(chat) {
+  const state = document.querySelector("#composer").dataset.own;
+  if (state === "ready") return [note(`${chat.own ? `${chat.own.length} of your own tools ${chat.own.length === 1 ? "is" : "are"}` : "None of your own tools is"} on in this chat. The wrench beside the message box changes it.`)];
+  if (state !== "none") return [];
+  const text = note("Chat models can also use tools of your own. ");
+  text.append(Object.assign(make("a", "text-link", "Add a tool server"), { href: "/app/tools" }));
+  return [text];
+}
+
 /** Opens the sheet for a chat; changed(field) keeps what was set. */
 export function openSettings({ chat, catalog, permissions, changed }) {
   const own = instructions("Instructions for this chat", chat.instructions ?? "", defaultInstructions() || "For example: answer in short, plain sentences.",
@@ -97,7 +107,7 @@ export function openSettings({ chat, catalog, permissions, changed }) {
       }
     }
   }
-  parts.push(webNote(chat));
+  parts.push(webNote(chat), ...ownNote(chat));
   sheet.querySelector("[data-generation-body]").replaceChildren(...parts);
   sheet.showModal();
 }

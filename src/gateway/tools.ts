@@ -263,6 +263,7 @@ export class Tools {
   )
 
   private fresh(owner: string, manages: boolean, server: StoredServer) {
+    if (server.ownNetwork && !manages) return Effect.fail(notAllowedHere())
     const age = Date.now() - Date.parse(server.checkedAt)
     return age >= 0 && age < FRESH_MS ? Effect.succeed(server) : this.refreshed(owner, manages, server)
   }
@@ -405,7 +406,6 @@ export class Tools {
       const { owner, manages } = yield* this.who()
       const known = yield* this.server(owner, idOf(yield* HttpServerRequest.HttpServerRequest))
       const { tool: name, digest: saw, arguments: args, approved } = yield* readCall
-      if (known.ownNetwork && !manages) return yield* notAllowedHere()
       const server = yield* this.fresh(owner, manages, known)
       const tool = yield* this.tool(server, name, saw)
       if (!tool.on) return yield* refuse(409, "tool_off", "This tool is turned off.")

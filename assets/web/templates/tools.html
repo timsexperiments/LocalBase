@@ -1,0 +1,123 @@
+{{define "title"}}Tools · LocalBase{{end}}
+{{define "main"}}
+<section aria-labelledby="tools-title">
+  <div class="flex items-center justify-between gap-3">
+    <h1 id="tools-title" class="page-title">Tools</h1>
+    <button type="button" class="btn btn-primary size-11 rounded-full p-0" data-open-sheet="tool-add" aria-haspopup="dialog" aria-label="Add a tool server">{{template "icon-plus"}}</button>
+  </div>
+  <p class="page-lead">What chat models can use for you, from servers you choose. Only you see and use what you add. <button type="button" class="text-link inline-flex min-h-11 items-center" data-open-sheet="tool-help" aria-haspopup="dialog">How tools work</button></p>
+  <dialog id="tool-help" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="tool-help-title">
+    {{template "sheet-head" (dict "ID" "tool-help-title" "Title" "How tools work")}}
+    <div class="grid gap-3 overflow-y-auto px-4 pb-3 text-muted">
+      <p>A tool server is a program that offers tools over the Model Context Protocol (MCP), such as looking something up or adding to a list. LocalBase calls it at its web address, and never runs a program on this computer for it.</p>
+      <p>Choose which tools a chat may use with the wrench beside the message box. The model asks you before each use and shows what it sends. You can let a tool run without asking. One that its server marks as changing things always asks.</p>
+      <p>Names and descriptions are the server’s own words, and prove nothing. Add only servers you trust: a tool gets what the model sends it, which can repeat something from your chat.</p>
+    </div>
+  </dialog>
+  {{template "tools-body" .}}
+</section>
+{{end}}
+
+{{define "tools-body"}}
+<div id="tools-body" class="mt-5 grid gap-5">
+  {{with .Notice}}<p class="notice {{if $.Failed}}notice-error{{end}}" role="{{if $.Failed}}alert{{else}}status{{end}}" tabindex="-1">{{.}}</p>{{end}}
+  {{with .Error}}<p class="notice notice-error" role="alert">{{.}}</p>{{end}}
+  {{if and (not .Servers) (not .Error)}}
+  <div class="empty-state">
+    <h2 class="text-lg font-bold">No tools yet</h2>
+    <p class="mt-1 text-muted">Add a tool server, and chat models can use its tools when you let them.</p>
+    <button type="button" class="btn btn-primary mt-4" data-open-sheet="tool-add" aria-haspopup="dialog">Add a tool server</button>
+  </div>
+  {{end}}
+  {{range .Servers}}{{template "tool-server" .}}{{end}}
+  <dialog id="tool-add" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="tool-add-title">
+    {{template "sheet-head" (dict "ID" "tool-add-title" "Title" "Add a tool server")}}
+    <div class="overflow-y-auto px-4 pb-3">{{template "tool-form" .Add}}</div>
+  </dialog>
+</div>
+{{end}}
+
+{{define "tool-server"}}
+<section aria-labelledby="server-{{.ID}}">
+  <div class="flex items-center gap-2 pb-2">
+    <div class="min-w-0 flex-1 px-1">
+      <h2 id="server-{{.ID}}" class="font-bold wrap-anywhere">{{.Name}}</h2>
+      <p class="text-sm text-muted wrap-anywhere">{{.Address}}</p>
+    </div>
+    <button type="button" class="icon-btn" data-open-sheet="tool-server-{{.ID}}" aria-haspopup="dialog" aria-label="Options for {{.Name}}">{{template "icon-more"}}</button>
+  </div>
+  <dialog id="tool-server-{{.ID}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="tool-server-{{.ID}}-title">
+    {{template "sheet-head" (dict "ID" (printf "tool-server-%s-title" .ID) "Title" .Name)}}
+    <div class="grid gap-4 overflow-y-auto px-4 pb-3">
+      <form method="post" hx-post="/app/tools/{{.ID}}/refresh" hx-target="#tools-body" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <button type="submit" class="btn btn-quiet w-full">Check for new tools</button>
+      </form>
+      {{template "tool-form" .Form}}
+      <form method="post" hx-post="/app/tools/{{.ID}}/remove" hx-target="#tools-body" hx-swap="outerHTML">
+        {{template "confirm" (dict "Label" "Remove server" "Action" "remove" "Confirm" "Remove" "Text" "Its tools, its secret and what you allowed are removed. Chats keep what they already did.")}}
+      </form>
+    </div>
+  </dialog>
+  {{if .Tools}}
+  <ul class="list-group" aria-label="Tools of {{.Name}}">
+    {{$id := .ID}}
+    {{range .Tools}}
+    <li class="px-4 py-3">
+      <form method="post" hx-post="/app/tools/{{$id}}/tool" hx-trigger="change" hx-target="#tools-body" hx-swap="outerHTML">
+        <input type="hidden" name="tool" value="{{.Name}}"><input type="hidden" name="digest" value="{{.Digest}}">
+        <label class="flex min-h-11 cursor-pointer items-center gap-3">
+          <span class="min-w-0 flex-1"><span class="font-semibold wrap-anywhere">{{.Title}}</span>
+            {{if .New}}<span class="pill">New</span>{{end}}{{if .Changed}}<span class="pill">Changed</span>{{end}}{{if .Allowed}}<span class="pill">Runs without asking</span>{{end}}</span>
+          <input type="checkbox" class="switch" id="tool-{{$id}}-{{.At}}" name="on" value="on" {{if .On}}checked{{end}}>
+        </label>
+      </form>
+      <p class="text-sm whitespace-pre-line text-muted wrap-anywhere">{{with .Description}}{{.}}{{else}}Its server doesn’t describe it.{{end}}</p>
+      {{if .Changed}}<p class="mt-1 text-sm">Its description or inputs have changed since you last agreed to it, so it asks again.</p>{{end}}
+      <details class="reasoning mt-1">
+        <summary>What it takes</summary>
+        {{if .Inputs}}<ul class="mt-1 grid gap-1 text-sm">{{range .Inputs}}<li class="wrap-anywhere"><code>{{.Name}}</code>{{with .Type}} · {{.}}{{end}}{{if not .Required}} · optional{{end}}{{with .About}}<span class="block text-muted">{{.}}</span>{{end}}</li>{{end}}</ul>{{else}}<p class="mt-1 text-sm">No inputs.</p>{{end}}
+        <p class="mt-2 text-sm text-muted">{{if eq .Marked "changes"}}Its server says it changes things, so it always asks.{{else if eq .Marked "reads"}}Its server says it only reads. That is its word, not a check.{{else}}Its server doesn’t say whether it changes things.{{end}}</p>
+      </details>
+      {{if .Allowed}}
+      <form method="post" class="mt-2" hx-post="/app/tools/{{$id}}/tool" hx-target="#tools-body" hx-swap="outerHTML">
+        <input type="hidden" name="tool" value="{{.Name}}"><input type="hidden" name="digest" value="{{.Digest}}"><input type="hidden" name="ask" value="on">
+        <button type="submit" class="btn btn-quiet">Ask me before it runs<span class="sr-only">: {{.Title}}</span></button>
+      </form>
+      {{end}}
+    </li>
+    {{end}}
+  </ul>
+  {{else}}<p class="notice">This server offers no tools LocalBase can use.</p>{{end}}
+  {{if .LeftOut}}<p class="mt-2 px-1 text-sm text-muted">{{if eq .LeftOut 1}}1 tool is{{else}}{{.LeftOut}} tools are{{end}} left out: described in a way LocalBase can’t use, or past the first 100.</p>{{end}}
+</section>
+{{end}}
+
+{{define "tool-form"}}
+<form id="tool-form-{{with .ID}}{{.}}{{else}}add{{end}}" method="post" class="grid gap-3" hx-post="/app/tools{{with .ID}}/{{.}}/edit{{end}}" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
+  {{with .Error}}<p class="notice notice-error" role="alert">{{.}}</p>{{end}}
+  <label class="grid gap-1"><span class="field-label">Name</span>
+    <input class="input" name="name" required maxlength="40" value="{{.Name}}" autocomplete="off" placeholder="Notes"></label>
+  <label class="grid gap-1"><span class="field-label">Address</span>
+    <input class="input" type="url" name="address" required maxlength="2000" value="{{.Address}}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://tools.example/mcp"></label>
+  {{if .MayOwnNetwork}}
+  <label class="flex min-h-11 cursor-pointer items-center gap-3"><input type="checkbox" class="tick" name="own_network" value="on" {{if .OnOwnNetwork}}checked{{end}}>
+    <span>On my own network<span class="block text-sm text-muted">This computer, or one near it. Only for people who manage this LocalBase.</span></span></label>
+  <input type="hidden" name="may_own_network" value="on">
+  {{else}}<p class="text-sm text-muted">It has to be on the internet, with https. Someone who manages this LocalBase can add one on its own network.</p>{{end}}
+  <details class="reasoning" {{if or .HasSecret .Header .Error}}open{{end}}>
+    <summary>Secret, if it needs one</summary>
+    <div class="mt-2 grid gap-3">
+      <label class="grid gap-1"><span class="field-label">Token or key</span>
+        <input class="input" type="password" name="secret" maxlength="4096" autocomplete="off" {{if .HasSecret}}placeholder="Saved. Leave empty to keep it."{{end}}></label>
+      <label class="grid gap-1"><span class="field-label">Header it goes in</span>
+        <input class="input" name="header" maxlength="128" value="{{.Header}}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Authorization: Bearer"></label>
+      <p class="text-sm text-muted">Leave the header empty for a bearer token. The secret goes only to this server and is never shown again.</p>
+      {{if .HasSecret}}<input type="hidden" name="had_secret" value="on">
+      <label class="flex min-h-11 cursor-pointer items-center gap-3"><input type="checkbox" class="tick" name="forget" value="on"><span>Remove the saved secret</span></label>{{end}}
+    </div>
+  </details>
+  <button type="submit" class="btn btn-primary w-full">{{if .ID}}Save{{else}}Add{{end}}</button>
+  <p class="text-sm text-muted">LocalBase asks the server for its tools now, which can take a few seconds.</p>
+</form>
+{{end}}
+

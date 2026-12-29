@@ -95,6 +95,9 @@ export const toolServers = Effect.fnUntraced(function* (sql: Sql, owner: string,
   }))
 })
 
+export const hasToolServers = (sql: Sql, owner: string) =>
+  Effect.map(sql`SELECT id FROM tool_servers WHERE owner = ${owner} LIMIT 1`, (rows) => rows.length > 0)
+
 /** Keeps what a server offers. A tool that wasn't there before is off until its owner turns it on. */
 const writeOffered = Effect.fnUntraced(function* (sql: Sql, id: string, offered: Offered, first: boolean) {
   yield* sql`UPDATE tool_servers SET left_out = ${offered.leftOut}, checked_at = ${now()} WHERE id = ${id}`

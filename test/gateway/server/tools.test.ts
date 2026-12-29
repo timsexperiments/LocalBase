@@ -234,12 +234,18 @@ test("neither inputs, results, names, addresses nor secrets are logged, audited,
     }
   })
   const s = serve({ token: SECRET })
-  const server = await add(g, s.address, { name: "planted-name", secret: SECRET })
-  await call(g, server, { approved: true, arguments: { text: "planted-input" } })
+  // Only a request over HTTP is traced.
+  const token = await g.key(...MANAGES)
+  const ask = (method: string, path: string, body: object) => g.send(method, PATH + path, { token, body })
+  const { json: server } = await ask("POST", "", { name: "planted-name", address: s.address, secret: SECRET })
+  const { digest } = toolOf(server)
+  const call = () =>
+    ask("POST", `/${server.id}/call`, { tool: "echo", digest, approved: true, arguments: { text: "planted-input" } })
+  expect((await call()).json.text).toBe("planted-input")
   s.spec.instead = () => new Response("planted-failure", { status: 500 })
-  await call(g, server, { approved: true, arguments: { text: "planted-input" } })
-  await ask(g, owner, "PATCH", `/${server.id}/tool`, { tool: "planted-tool", digest: "x", on: true })
-  await ask(g, owner, "DELETE", `/${server.id}`)
+  await call()
+  await ask("PATCH", `/${server.id}/tool`, { tool: "planted-tool", digest: "x", on: true })
+  await ask("DELETE", `/${server.id}`, {})
   const usage = JSON.stringify(await Effect.runPromise(g.store.sql`SELECT * FROM usage_hourly`))
   expect(spans.length).toBeGreaterThan(0)
   for (const kept of [g.logged(), spans.join("\n"), usage])

@@ -10,7 +10,7 @@ const JOB = "/v1/videos/00000000-0000-0000-0000-000000000000"
 const MODEL = `/_localbase/models/${CHAT_MODEL}`
 const VOICE = "/_localbase/voices/voice-000000000000"
 const RUNS = "/_localbase/runs"
-const TOOL_SERVER = "/_localbase/tools/x"
+const TOOL_SERVER = "/_localbase/tools/ID"
 
 const TAKES: Readonly<Record<string, ReadonlyArray<string>>> = {
   "GET, HEAD": ["/health", "/health/ready", "/openapi.json", "/metrics", "/", "/app"],

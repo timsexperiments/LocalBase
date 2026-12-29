@@ -54,6 +54,7 @@ async function refreshDefault() {
 // Conversations whose model the person chose in the picker (not saved).
 const picked = new Set();
 const webButton = $("[data-web-search]");
+const ownButton = $("[data-own-tools]");
 let webView; // chat-web-view.js, once a chat has something from the web
 const loadWebView = async () => (webView ??= await import("./chat-web-view.js"));
 const fresh = (id = uuid()) => ({ id, title: "New chat", model: defaultModelId(), updated: Date.now(), search: webButton ? store.defaultSearch() : undefined, all: [], messages: [] });
@@ -747,18 +748,29 @@ function setBusy() {
 }
 
 function renderWeb() {
-  if (!webButton) return;
-  const on = !!active.search;
-  webButton.classList.toggle("text-accent", on);
-  webButton.classList.toggle("bg-accent-soft", on);
-  webButton.setAttribute("aria-label", `Web search: ${on ? "on" : "off"}`);
-  $("[data-stays]")?.toggleAttribute("hidden", on);
+  const show = (at, on, label) => {
+    at?.classList.toggle("text-accent", on);
+    at?.classList.toggle("bg-accent-soft", on);
+    at?.setAttribute("aria-label", label);
+  };
+  const { search, own } = active;
+  show(webButton, !!search, `Web search: ${search ? "on" : "off"}`);
+  show(ownButton, !!own, `Your tools: ${own ? `${own.length} on` : "off"}`);
+  $("[data-stays]")?.toggleAttribute("hidden", !!(search || own));
 }
 webButton?.addEventListener("click", async () => (await loadWebView()).openWeb({
   chat: active, model: models.find((m) => m.id === active.model), standard: store.defaultSearch(),
   changed() {
     renderWeb();
     save(active, "search");
+  },
+}));
+
+ownButton?.addEventListener("click", async () => (await import("./chat-own-view.js")).openOwn({
+  chat: active, model: models.find((m) => m.id === active.model), storage,
+  changed() {
+    renderWeb();
+    save(active, "own");
   },
 }));
 
@@ -1130,7 +1142,7 @@ async function reply(conversation, model, instead) {
     // The gateway's metadata for this model (tool calling); without it the
     // reply is plain text.
     const full = catalog.find((m) => m.id === model.id) ?? { id: model.id, catalog: { features: [], capabilityResolution: null } };
-    const web = conversation.search && (await loadWebView()).webOrWhy({
+    const web = (conversation.search || conversation.own) && await (await loadWebView()).webOrWhy({
       chat: conversation, answer, model, storage, announce, ready: webButton, instructions: instructionsOf(conversation), signal: controller.signal,
       warn: (why) => fail(conversation, () => warn(why)),
       changed(working) {

@@ -1941,7 +1941,7 @@ A server that speaks the Model Context Protocol over Streamable HTTP. It is aske
 - `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
-- `422`: The address is on your own network, and `own_network` isn't set (`tool_server_own_network`). Only a caller with `system:manage` is told.
+- `422`: The address is on your own network, and that wasn't chosen (`tool_server_own_network`). Only a caller with `system:manage` is told.
 - `429`: Too many of your tools are being used at once (`tools_busy`).
 - `502`: The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
@@ -2002,7 +2002,7 @@ What is left out stays. Anything but the name asks the server for its tools agai
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `404`: None of your tool servers has that id (`tool_server_not_found`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
-- `422`: The address is on your own network, and `own_network` isn't set (`tool_server_own_network`). Only a caller with `system:manage` is told.
+- `422`: The address is on your own network, and that wasn't chosen (`tool_server_own_network`). Only a caller with `system:manage` is told.
 - `429`: Too many of your tools are being used at once (`tools_busy`).
 - `502`: The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
@@ -2315,6 +2315,19 @@ Every code this gateway's own routes answer with. `error.code` can also hold a c
 - `structured_output_validation_failed`
 - `too_busy`
 - `too_many_runs`
+- `tool_changed`
+- `tool_gone`
+- `tool_needs_approval`
+- `tool_off`
+- `tool_server_busy`
+- `tool_server_failed`
+- `tool_server_not_found`
+- `tool_server_own_network`
+- `tool_server_refused`
+- `tool_server_sign_in`
+- `tool_server_slow`
+- `tool_server_unreachable`
+- `tools_busy`
 - `ui_access_denied`
 - `unsafe_path`
 - `unsupported_audio_format`

@@ -69,7 +69,7 @@
       <button type="button" class="chip absolute bottom-3 left-1/2 -translate-x-1/2 gap-1 shadow-md" data-jump hidden aria-label="Jump to latest message">{{template "icon-down"}}<span aria-hidden="true">Latest</span></button>
     </main>
 
-    <form id="composer" data-web="{{.Web}}" aria-label="Message composer" data-docked class="chat-composer bg-canvas px-[max(0.75rem,env(safe-area-inset-left))] pt-2" novalidate>
+    <form id="composer" data-web="{{.Web}}" data-own="{{.OwnTools}}" aria-label="Message composer" data-docked class="chat-composer bg-canvas px-[max(0.75rem,env(safe-area-inset-left))] pt-2" novalidate>
       <div class="mx-auto max-w-3xl">
         <div data-error-box></div>
         <p class="composer-editing" data-editing hidden><span>Editing your message. The original and what followed stay as an earlier version.</span> <button type="button" class="md-copy" data-cancel-edit>Cancel</button></p>
@@ -87,6 +87,7 @@
             </button>
             {{end}}
             {{if eq .Web "ready"}}<button type="button" class="icon-btn" data-web-search aria-haspopup="dialog" aria-label="Web search" title="Web search" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>{{template "icon-globe"}}</button>{{end}}
+            {{if eq .OwnTools "ready"}}<button type="button" class="icon-btn" data-own-tools aria-haspopup="dialog" aria-label="Your tools" title="Your tools" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>{{template "icon-wrench"}}</button>{{end}}
             <button type="button" class="icon-btn composer-spare" data-open-generation aria-haspopup="dialog" aria-label="Chat settings" title="Chat settings" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>{{template "icon-sliders"}}</button>
             <button type="button" class="chat-model" data-open-picker aria-haspopup="dialog" aria-label="Choose a model"><span class="truncate" data-model-name>Choose a model</span><span aria-hidden="true">▾</span></button>
             <button type="button" class="btn btn-quiet shrink-0 text-base" data-dictate-discard hidden>Discard</button>
