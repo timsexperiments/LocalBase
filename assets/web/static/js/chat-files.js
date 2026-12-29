@@ -48,72 +48,84 @@ async function transcriber(id) {
 const isRecording = (file, extension) => /^(audio|video)\//.test(file.type) || recordingExtensions.includes(extension);
 
 /**
- * Reads chosen files into attachments, or throws the reason they can't be used. `retained` is what the
+ * Reads chosen files into attachments, or throws the reason when none can be used. `retained` is what the
  * chat's earlier messages hold. `hears` is the id of the transcription model, and `chat` what read-recording.js
- * fits a transcript in. Notes say what isn't in an attachment, and are to be shown.
+ * fits a transcript in. Notes say what isn't in an attachment, and which files couldn't be used and why, and are
+ * to be shown.
  */
-export async function readAttachments(files, model, existing, { retained = [], models = [], hears, chat, signal, onProgress } = {}) {
+export async function readAttachments(files, model, existing, { retained = [], ...options } = {}) {
   if (files.length + existing.length > attachmentLimits.count) throw new Error("Attach up to 4 files per message.");
-  const added = [], notes = [];
+  const added = [], notes = [], failed = [];
   for (const file of files) {
-    const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
-    const image = imageTypes.includes(file.type) || ["png", "jpg", "jpeg", "webp"].includes(extension);
-    const kind = image ? "image" : "text";
-    const identity = { id: crypto.randomUUID(), name: file.name, kind };
-    if (!supports(model, kind)) throw new Error(`This model does not support ${kind} inputs.`);
-    if (!image && isDocument(file)) {
-      const read = await readDocument(file, {
-        maxBytes: attachmentLimits.textBytes,
-        see: extension === "pdf" || file.type === "application/pdf" ? await reading(model, models) : undefined,
-        signal,
-        onProgress: (...at) => onProgress?.(file.name, ...at),
-      });
+    try {
+      const read = await readFile(file, model, [...existing, ...added], options);
+      const now = [...existing, ...added, read.attachment];
+      const error = attachmentError(now, model) ?? attachmentStorageError([...retained, ...now]);
+      if (error) throw new Error(error);
+      added.push(read.attachment);
       notes.push(...read.notes);
-      // Said in the name, which stays with the file, that a model read it.
-      const name = read.scanned ? `${file.name} (read from a scan)` : file.name;
-      added.push({ ...identity, name, size: encodedBytes(read.text), text: read.text });
-    } else if (!image && !textExtensions.includes(extension) && isRecording(file, extension)) {
-      const id = await transcriber(hears);
-      const { readRecording } = await import("./read-recording.js");
-      const read = await readRecording(file, {
-        model: id,
-        maxBytes: attachmentLimits.textBytes,
-        chat: { ...chat, model },
-        beside: [...existing, ...added].flatMap((a) => a.text ?? []),
-        signal,
-        onProgress: (at, length, hint) => onProgress?.(file.name, at, length, "", { doing: "Writing out", hint }),
-      });
-      notes.push(...read.notes);
-      added.push({ ...identity, name: `${file.name} (transcript)`, size: encodedBytes(read.text), text: read.text });
-    } else {
-      if (!image && !textExtensions.includes(extension))
-        throw new Error("Choose a PDF, a Word, Excel or PowerPoint file, a recording, or a UTF-8 text or code file.");
-      const limit = image ? attachmentLimits.imageBytes : attachmentLimits.textBytes;
-      if (file.size === 0 || file.size > limit) throw new Error(`${file.name}: choose a nonempty file under ${image ? "5 MiB" : "128 KiB"}.`);
-      const bytes = new Uint8Array(await bytesOf(file));
-      if (image) {
-        const mime = imageMime(bytes);
-        if (!mime) throw new Error(`${file.name}: choose a PNG, JPEG, or WebP image.`);
-        let binary = "";
-        for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
-        added.push({ ...identity, size: file.size, url: `data:${mime};base64,${btoa(binary)}` });
-      } else {
-        let text;
-        try {
-          text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        } catch {
-          throw new Error(`${file.name}: the file must contain UTF-8 text.`);
-        }
-        if (text.includes("\0")) throw new Error(`${file.name}: binary files are not supported.`);
-        added.push({ ...identity, size: file.size, text });
-      }
+    } catch (e) {
+      options.signal?.throwIfAborted();
+      failed.push({ name: file.name, why: e instanceof Error ? e.message : "It could not be read. Choose it again.", e });
     }
-    const error = attachmentError([...existing, ...added], model);
-    if (error) throw new Error(error);
-    const retainedError = attachmentStorageError([...retained, ...existing, ...added]);
-    if (retainedError) throw new Error(retainedError);
   }
-  return { added, notes };
+  if (!added.length && failed.length === 1) throw failed[0].e;
+  const reasons = failed.map(({ name, why }) => `${name} wasn’t attached. ${why}`);
+  if (!added.length && failed.length) throw new Error(reasons.join(" "));
+  return { added, notes: [...reasons, ...notes] };
+}
+
+/** One file as { attachment, notes }. `beside` are the message's other attachments. */
+async function readFile(file, model, beside, { models = [], hears, chat, signal, onProgress }) {
+  const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
+  const image = imageTypes.includes(file.type) || ["png", "jpg", "jpeg", "webp"].includes(extension);
+  const kind = image ? "image" : "text";
+  const identity = { id: crypto.randomUUID(), name: file.name, kind };
+  if (!supports(model, kind)) throw new Error(`This model does not support ${kind} inputs.`);
+  if (!image && isDocument(file)) {
+    const { text, scanned, notes } = await readDocument(file, {
+      maxBytes: attachmentLimits.textBytes,
+      see: extension === "pdf" || file.type === "application/pdf" ? await reading(model, models) : undefined,
+      signal,
+      onProgress: (...at) => onProgress?.(file.name, ...at),
+    });
+    // Said in the name, which stays with the file, that a model read it.
+    const name = scanned ? `${file.name} (read from a scan)` : file.name;
+    return { attachment: { ...identity, name, size: encodedBytes(text), text }, notes };
+  }
+  if (!image && !textExtensions.includes(extension) && isRecording(file, extension)) {
+    const id = await transcriber(hears);
+    const { readRecording } = await import("./read-recording.js");
+    const { text, notes } = await readRecording(file, {
+      model: id,
+      maxBytes: attachmentLimits.textBytes,
+      chat: { ...chat, model },
+      beside: beside.flatMap((a) => a.text ?? []),
+      signal,
+      onProgress: (at, length, hint) => onProgress?.(file.name, at, length, "", { doing: "Writing out", hint }),
+    });
+    return { attachment: { ...identity, name: `${file.name} (transcript)`, size: encodedBytes(text), text }, notes };
+  }
+  if (!image && !textExtensions.includes(extension))
+    throw new Error("Choose a PDF, a Word, Excel or PowerPoint file, a recording, or a UTF-8 text or code file.");
+  const limit = image ? attachmentLimits.imageBytes : attachmentLimits.textBytes;
+  if (file.size === 0 || file.size > limit) throw new Error(`${file.name}: choose a nonempty file under ${image ? "5 MiB" : "128 KiB"}.`);
+  const bytes = new Uint8Array(await bytesOf(file));
+  if (image) {
+    const mime = imageMime(bytes);
+    if (!mime) throw new Error(`${file.name}: choose a PNG, JPEG, or WebP image.`);
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+    return { attachment: { ...identity, size: file.size, url: `data:${mime};base64,${btoa(binary)}` }, notes: [] };
+  }
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(`${file.name}: the file must contain UTF-8 text.`);
+  }
+  if (text.includes("\0")) throw new Error(`${file.name}: binary files are not supported.`);
+  return { attachment: { ...identity, size: file.size, text }, notes: [] };
 }
 
 /** Shows in `place`, a status line, which document is being read and how far, with Cancel. */

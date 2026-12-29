@@ -1080,8 +1080,9 @@ async function attach(files) {
     });
     if (mine !== reading) return;
     draft = [...draft, ...added];
-    announce(`Attached ${added.map((a) => a.name).join(", ")}`);
     for (const note of notes) warn(note);
+    // Last and as one, because an announcement takes the place of the one before.
+    announce([`Attached ${added.map((a) => a.name).join(", ")}.`, ...notes].join(" "));
   } catch (e) {
     if (!mine.signal.aborted) showError(e instanceof Error ? e.message : "Could not read the files. Choose them again.");
   } finally {

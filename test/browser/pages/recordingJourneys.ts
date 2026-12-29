@@ -7,7 +7,10 @@ import { ATTACHED, attached, chooser, ERRORS, NOTE, sendAndSee } from "./pdfJour
 
 const HARBOR = "The harbor was quiet this morning. A few gulls circled above the boats. Nobody seemed in a hurry."
 
-/** Drops a second of sound as this browser records it, which doesn't say how long it is. */
+/**
+ * Drops a second of sound as this browser records it, which doesn't say how long it is. It passes for a file of
+ * 21 MiB, which is only taken when the browser finds out the length.
+ */
 const dropRecorded = `(async () => {
   const context = new AudioContext();
   const tone = context.createOscillator();
@@ -22,10 +25,17 @@ const dropRecorded = `(async () => {
   setTimeout(() => recorder.stop(), 1000);
   await stopped;
   await context.close();
-  const data = new DataTransfer();
-  data.items.add(new File(chunks, "memo.webm", { type: "audio/webm" }));
-  document.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+  const memo = Object.defineProperty(new File(chunks, "memo.webm", { type: "audio/webm" }), "size", { value: 21 * 1024 * 1024 });
+  const drop = new Event("drop", { bubbles: true, cancelable: true });
+  document.dispatchEvent(Object.assign(drop, { dataTransfer: { files: [memo], types: ["Files"] } }));
 })()`
+
+const dropTwo = `{
+  const data = new DataTransfer();
+  data.items.add(new File(["no sound at all"], "broken.mp3", { type: "audio/mpeg" }));
+  data.items.add(new File(["plain words"], "plain.txt", { type: "text/plain" }));
+  document.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+}`
 
 export const RECORDING_JOURNEYS: ReadonlyArray<Journey> = [
   {
@@ -89,11 +99,17 @@ export const RECORDING_JOURNEYS: ReadonlyArray<Journey> = [
       const choose = chooser(tab, dir, "[data-attach-input]")
       await choose("broken.mp3", new TextEncoder().encode("no sound at all"))
       await tab.until("why", `${ERRORS}.includes("This browser can’t read the sound in broken.mp3.")`)
+      // Chosen with one that can be read, it doesn't cost that one, and both are announced.
+      await tab.evaluate(dropTwo)
+      await tab.until("the one that can be read", `${ATTACHED}.length === 2`)
+      const both =
+        /^Attached plain\.txt\. broken\.mp3 wasn’t attached\. This browser can’t read the sound in broken\.mp3\./
+      await tab.until("both to be announced", `${both}.test(document.querySelector("#chat-status").textContent)`)
       // As the page is where no transcription model is installed.
       await tab.evaluate(`document.querySelector("[data-dictate]").dataset.model = ""`)
       await choose("walk.wav", wav(2))
       await tab.until("what to do", `/none is ready here. Get one under Models, such as Whisper/.test(${ERRORS})`)
-      need(await tab.evaluate(`${ATTACHED}.length === 1`), "a recording that wasn't read was attached")
+      need(await tab.evaluate(`${ATTACHED}.length === 2`), "a recording that wasn't read was attached")
     }
   }
 ]

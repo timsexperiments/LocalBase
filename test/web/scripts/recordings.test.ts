@@ -4,11 +4,12 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import { MemoryStorage, script, useGlobals } from "./support.ts"
 
-const { clock, linesOf, pauseIn, quietest, stuckIn } = await script("read-recording")
+const { clock, linesOf, loses, pauseIn, quietest } = await script("read-recording")
 const { readAttachments } = await script("chat-files")
 const globals = useGlobals()
 
 const RATE = 16_000
+const realTimeout = setTimeout
 type Segment = { start: number; end: number; text: string }
 const said = (start: number, end: number, text: string): Segment => ({ start, end, text })
 
@@ -18,21 +19,34 @@ const channel = (seconds: number, side = 0) =>
 
 let seconds: number
 let stated: number
+/** What the file says once the player has jumped to its end. */
+let atEnd: number | undefined
+/** The waits that were asked for. They pass at once. */
+let waits: Array<number | undefined>
 let channels: Array<Float32Array> | undefined
 let pieces: Array<[from: number, seconds: number]>
 /** What the model says of the sound between two times. */
 let hears: (from: number, to: number) => ReadonlyArray<Segment> | Error
 
 beforeEach(() => {
-  ;[seconds, stated, channels, pieces, hears] = [100, 100, undefined, [], () => []]
+  ;[seconds, stated, atEnd, waits, channels, pieces, hears] = [100, 100, undefined, [], undefined, [], () => []]
   globals({
     Audio: class {
       duration = stated
-      onloadedmetadata = () => {}
+      onloadedmetadata = (_: { type: string }) => {}
+      ondurationchange = (_: { type: string }) => {}
       removeAttribute() {}
       set src(_: string) {
-        queueMicrotask(() => this.onloadedmetadata())
+        queueMicrotask(() => this.onloadedmetadata({ type: "loadedmetadata" }))
       }
+      set currentTime(_: number) {
+        if (atEnd !== undefined) this.duration = atEnd
+        queueMicrotask(() => this.ondurationchange({ type: "durationchange" }))
+      }
+    },
+    setTimeout: (done: () => void, ms?: number) => {
+      waits.push(ms)
+      return realTimeout(done, 1)
     },
     OfflineAudioContext: class {
       async decodeAudioData() {
@@ -60,7 +74,8 @@ beforeEach(() => {
       const length = (samples.byteLength - 44) / 2 / RATE
       pieces.push([from, Math.round(length)])
       const heard = hears(from, from + length)
-      if (heard instanceof Error) return Response.json({ error: { message: heard.message } }, { status: 503 })
+      if (heard instanceof Error)
+        return Response.json({ error: { message: heard.message } }, { status: Number(heard.cause ?? 500) })
       return Response.json({ segments: heard.map((s) => ({ ...s, start: s.start - from, end: s.end - from })) })
     }
   })
@@ -69,7 +84,7 @@ beforeEach(() => {
 /** A model that hears a sentence every ten seconds. */
 const steady = (from: number, to: number) => {
   const heard: Array<Segment> = []
-  for (let at = Math.ceil(from / 10) * 10; at < to; at += 10) heard.push(said(at, at + 8, `Said at ${at}, and more.`))
+  for (let at = Math.ceil(from / 10) * 10; at < to; at += 10) heard.push(said(at, at + 4, `Said at ${at}, and more.`))
   return heard
 }
 
@@ -124,16 +139,50 @@ test("a sentence that got the time from before a pause is heard again without th
   expect(added[0].text).toEndWith("\n\n[0:01] Before.\n[0:50] After it.")
 })
 
-test("a part in which the model got stuck on a sentence is heard again in shorter ones", async () => {
+test("a sentence said again and again is heard once, and stays", async () => {
   seconds = 50
-  const stuck = [1, 2, 3].map((n) => said(n * 2, n * 2 + 2, "How much is it?"))
-  hears = (from, to) => (to - from > 40 ? stuck : steady(from, to))
-  const { added } = await attach()
-  expect(added[0].text).not.toContain("How much is it?")
-  expect(added[0].text).toContain("[0:40] Said at 40")
-  // Something that is really said again and again stays.
-  hears = () => stuck
-  expect((await attach()).added[0].text).toContain("How much is it? How much is it?")
+  hears = () => [1, 2, 3, 4].map((n) => said(n * 2, n * 2 + 2, "How much is it?"))
+  expect((await attach()).added[0].text).toEndWith("How much is it? How much is it? How much is it? How much is it?")
+  expect(pieces.length).toBe(1)
+})
+
+describe("hearing a part again never costs words without a word about it", () => {
+  // Heard as a whole, all is there, with a pause inside. Heard in pieces, the second one comes to nothing or little.
+  const whole = said(1, 40, "Carry me home. The winter took the letters.")
+  test.each<[string, string, string]>([
+    ["what was heard first stays", "", "Carry me home. The winter took the letters."],
+    ["also when the pieces hold more words, but fewer different ones", "home home home home home home", whole.text],
+    [
+      "and the second when it holds more",
+      "Nobody came to see our boat today at all.",
+      "Carry me home. Nobody came to see our boat today at all."
+    ]
+  ])("%s", async (_, later, kept) => {
+    seconds = 45
+    hears = (from, to) =>
+      to - from > 40
+        ? [whole, said(41, 44, "We listened again.")]
+        : from < 1
+          ? [said(1, 3, "Carry me home.")]
+          : later
+            ? [said(from + 1, from + 6, later)]
+            : []
+    const { added, notes } = await attach()
+    const text = added[0].text.split("\n\n")[1].replaceAll(/\n\[\d+:\d\d\] /g, " ")
+    expect(text).toStartWith(`[0:01] (words and times are uncertain until 0:45) ${kept}`)
+    expect(notes[1]).toStartWith("What is written from 0:01 to 0:45 of talk.m4a is uncertain:")
+  })
+
+  test("a word heard differently is no loss, and one that is gone is", () => {
+    const words = (text: string) => text.split(" ")
+    const heard = words("the flour is here no no no")
+    expect(loses(heard, words("the flower is here no no no"))).toBe(false)
+    expect(loses(heard, words("and the flour is here no no no"))).toBe(false)
+    expect(loses(heard, words("the flour is here no no"))).toBe(true)
+    expect(loses(heard, words("the is here no no no"))).toBe(true)
+    expect(loses(heard, words("we all went home by bus no no no"))).toBe(true)
+    expect(loses(heard, [])).toBe(true)
+  })
 })
 
 test("a part that fails keeps what was written, and says from where it is missing", async () => {
@@ -145,6 +194,77 @@ test("a part that fails keeps what was written, and says from where it is missin
   )
   hears = () => new Error("The model is busy.")
   await expect(attach()).rejects.toThrow("The model is busy.")
+  expect(pieces.length).toBe(3)
+})
+
+test.each([429, 502, 503])(
+  "a part that fails with %d, which passes, is asked for once more after a few seconds",
+  async (cause) => {
+    let failures = 1
+    hears = (from, to) => (from && failures-- > 0 ? new Error("Restarting.", { cause }) : steady(from, to))
+    expect((await attach()).added[0].text).toContain("[1:30] Said at 90")
+    expect(pieces.map(([from]) => from)).toEqual([0, 45, 45])
+    expect(waits.filter((ms) => ms === 5000).slice(1)).toEqual([5000]) // the first is for the length
+    failures = 2
+    expect((await attach()).notes[1]).toContain("Only the first 0:45 of talk.m4a was written out, of 1:40. Restarting.")
+  }
+)
+
+test("Cancel also ends the wait before the second try", async () => {
+  const controller = new AbortController()
+  hears = () => {
+    queueMicrotask(() => realTimeout(() => controller.abort(new Error("cancelled")), 5))
+    return new Error("Restarting.", { cause: 503 })
+  }
+  globals({ setTimeout: (done: () => void, ms?: number) => realTimeout(done, ms) })
+  await expect(attach({ signal: controller.signal })).rejects.toThrow("cancelled")
+  expect(pieces.length).toBe(1)
+})
+
+describe("several files at once", () => {
+  const broken = () => file("broken.xyz")
+  test("one that can't be used doesn't cost the others, and is named with the reason", async () => {
+    hears = steady
+    const files = [file(), broken(), new File(["plain"], "notes.txt")]
+    const { added, notes } = await readAttachments(files, model, [], { hears: "ears", chat })
+    expect(added.map((a: { name: string }) => a.name)).toEqual(["talk.m4a (transcript)", "notes.txt"])
+    expect(notes[0]).toStartWith("broken.xyz wasn’t attached. Choose a PDF,")
+    expect(notes[1]).toStartWith("talk.m4a was written out")
+  })
+
+  test("when none can be used, each reason is said", async () => {
+    await expect(readAttachments([broken(), new File([], "empty.txt")], model, [])).rejects.toThrow(
+      /^broken\.xyz wasn’t attached\. .* empty\.txt wasn’t attached\. empty\.txt: choose a nonempty file/
+    )
+  })
+
+  test("Cancel attaches none of them", async () => {
+    const controller = new AbortController()
+    hears = () => {
+      controller.abort(new Error("cancelled"))
+      return []
+    }
+    const files = [new File(["plain"], "notes.txt"), file()]
+    const reading = readAttachments(files, model, [], { hears: "ears", chat, signal: controller.signal })
+    await expect(reading).rejects.toThrow("cancelled")
+  })
+})
+
+describe("a file that doesn't say how long it is", () => {
+  const large = () => Object.defineProperty(file("memo.webm"), "size", { value: 21 * 1024 * 1024 })
+  test.each([Infinity, Number.NaN, 0])("(%d) is asked by a jump to its end", async (unknown) => {
+    ;[stated, atEnd] = [unknown, 3 * 3600]
+    globals({ OfflineAudioContext: undefined }) // it is not unpacked
+    await expect(attach({}, large())).rejects.toThrow("memo.webm is 3:00:00 long.")
+  })
+
+  test("and still doesn't then, is unpacked only when it is small", async () => {
+    stated = Infinity
+    hears = steady
+    await expect(attach({}, large())).rejects.toThrow("can’t tell how long memo.webm is without unpacking all of it")
+    expect(pieces).toEqual([])
+    expect((await attach({}, file("memo.webm"))).added.length).toBe(1)
+  })
 })
 
 describe("a recording with more words than there is room for", () => {
@@ -223,14 +343,14 @@ test("a recording is known by its name or its type, and a TypeScript file isn't 
 })
 
 test("lines begin after a pause and about every 15 seconds, and long silences are told of", () => {
-  const sentences = [0, 5, 10, 15].map((at) => said(at, at + 5, `At ${at}.`))
+  const sentences = [0, 5, 10, 15].map((at) => said(at, at + 5, `At ${at}, words that fill five seconds.`))
   const { text, silent } = linesOf(
     [...sentences, said(23, 25, "Late."), said(100, 101, "On."), said(101, 102, "On")],
     3700
   )
   expect(text.split("\n")).toEqual([
-    "[0:00] At 0. At 5. At 10.",
-    "[0:15] At 15.",
+    "[0:00] At 0, words that fill five seconds. At 5, words that fill five seconds. At 10, words that fill five seconds.",
+    "[0:15] At 15, words that fill five seconds.",
     "[0:23] Late.",
     "[0:25] (no speech heard until 1:40)",
     "[1:40] On. On",
@@ -242,14 +362,19 @@ test("lines begin after a pause and about every 15 seconds, and long silences ar
   ])
 })
 
-test("where to cut: a long pause inside a segment, a repeated sentence, and the quietest place", () => {
-  expect(pauseIn([said(0, 12, "Words that are said rather slowly")])).toBeUndefined()
-  const { from, to } = pauseIn([said(0, 80, "Before. After it.")])
+test("a segment that lasts longer than its words hides a pause, so the next one begins a line", () => {
+  const { text } = linesOf([said(0, 5, "Yes."), said(5, 7, "Fine."), said(7, 9, "Good.")], 9)
+  expect(text).toBe("[0:00] Yes.\n[0:05] Fine. Good.")
+})
+
+test("where to cut: a long pause inside a segment, and the quietest place", () => {
+  expect(pauseIn(said(0, 7, "Words that are said rather slowly"))).toBeUndefined()
+  const { from, to } = pauseIn(said(0, 80, "Before. After it."))
   expect([from > 2, to < 78, from < to]).toEqual([true, true, true])
-  expect(pauseIn([said(0, 12, "港は静かでした。港は静かでした。港は静かでした。")])).toBeUndefined()
-  const again = [said(0, 1, "So."), said(1, 2, "So."), said(2, 3, "So.")]
-  expect([stuckIn(again.slice(1), 0, 60), stuckIn(again, 0, 15)]).toEqual([undefined, undefined])
-  expect(stuckIn(again, 10, 60)).toEqual({ from: 30, to: 40 })
+  // Chinese and Japanese take longer to say than they look, and so do numbers.
+  for (const slow of ["港は静かでした。港は静かでした。", "0644 127 799"])
+    expect(pauseIn(said(0, 7, slow))).toBeUndefined()
+  expect(pauseIn(said(0, 5, "Yes."))).toBeDefined()
   const loud = Float32Array.from({ length: RATE * 4 }, (_, i) => (i > RATE * 2.5 && i < RATE * 3 ? 0.01 : 0.5))
   expect(quietest(loud)).toBeCloseTo(2.75, 0)
   expect([clock(59.9), clock(3600)]).toEqual(["0:59", "1:00:00"])
