@@ -17,15 +17,16 @@ const dataUrl = (jpeg) => new Promise((resolve, reject) => {
 // A small model can get stuck on a row of marks and repeat it until it is stopped. This much of the same is
 // more than a line of dots or an empty table has.
 const SAME = 400;
+const LONGEST = 1000; // of what is repeated
 const stuck = Symbol();
 
-/** The text without the repeats it ends in, or undefined when it doesn't end in that many. */
+/** The text without the repeats it ends in, or undefined when it doesn't end in that many. A line or more has to be there four times. */
 function unstuck(text) {
   if (text.length < SAME) return;
-  for (let size = 1; size <= SAME / 4; size++) {
+  for (let size = 1; size <= LONGEST; size++) {
     let at = text.length - 1;
     while (at >= size && text[at] === text[at - size]) at--;
-    if (text.length - at > SAME) return text.slice(0, at + 1);
+    if (text.length - at > Math.max(SAME, 3 * size)) return text.slice(0, at + 1);
   }
 }
 
@@ -33,17 +34,18 @@ function unstuck(text) {
 // long number or a line that is on the page twice.
 const VARIED = { dry_multiplier: 0.5, dry_allowed_length: 30, dry_penalty_last_n: 1024 };
 
-/** Gives { text, partial }: partial when the model stopped before the end of the page. */
+/** Gives { text, partial, none }: partial when the model stopped before the end of the page, none when it saw no text on it. */
 export async function readPicture(model, jpeg, signal) {
   const url = await dataUrl(jpeg);
   const first = await write({}, model, url, signal);
   const { text, partial } = first.stuck ? await write(VARIED, model, url, signal) : first;
   const words = text.trim().replace(/^```\w*\n([^]*?)\n?(```)?$/, "$1").trim(); // some models put it in a code block
-  return { text: /^\W*no text\W*$/i.test(words) ? "" : words, partial };
+  const none = /^\W*no text\W*$/i.test(words);
+  return { text: none ? "" : words, partial, none };
 }
 
 async function write(sampling, model, url, signal) {
-  let text = "", pieces = 0, read;
+  let text = "", ended, read;
   const response = await api("/v1/chat/completions", jsonRequest({
     model,
     stream: true,
@@ -58,12 +60,11 @@ async function write(sampling, model, url, signal) {
   });
   await streamText(response, (piece) => {
     text += piece;
-    pieces++;
     read = unstuck(text);
     if (read !== undefined) throw stuck; // which ends the request too
-  }).catch((e) => {
+  }, undefined, (why) => (ended = why)).catch((e) => {
     if (e !== stuck) throw e;
     text = read;
   });
-  return { text, stuck: read !== undefined, partial: read !== undefined || pieces >= TOKENS - 1 };
+  return { text, stuck: read !== undefined, partial: ended !== "stop" };
 }

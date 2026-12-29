@@ -272,9 +272,9 @@ export const streamFinishGraceMs = 2000;
 /**
  * Reads an OpenAI chat-completions event stream: content
  * and reasoning go to the callbacks; an error event throws its message.
- * Tool-call deltas are collected and returned.
+ * Tool-call deltas are collected and returned. ended gets why the model stopped.
  */
-export async function streamText(response, append, reasoning) {
+export async function streamText(response, append, reasoning, ended) {
   if (!response.body) throw new Error("The gateway returned an empty response.");
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -298,7 +298,10 @@ export async function streamText(response, append, reasoning) {
     if (isObject(value?.error) && isString(value.error.message)) throw Object.assign(new Error(value.error.message), { code: value.error.code });
     for (const choice of value.choices ?? []) {
       if (choice.index !== undefined && choice.index !== 0) continue;
-      if (choice.finish_reason) finished = true;
+      if (choice.finish_reason) {
+        finished = true;
+        ended?.(choice.finish_reason);
+      }
       if (!choice.delta) continue;
       const thought = deltaReasoning(choice.delta);
       if (thought) reasoning?.(thought);

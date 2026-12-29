@@ -519,11 +519,12 @@ function chips(attachments, remove) {
     info.className = "grid min-w-0";
     const name = document.createElement("span");
     name.className = "truncate font-semibold";
-    name.textContent = a.name;
+    const [, file, how] = /^(.*?)(?: \((read from a scan)\))?$/s.exec(a.name); // chat-files.js adds it
+    name.textContent = file;
     name.title = a.name;
     const size = document.createElement("span");
     size.className = "text-xs text-muted";
-    size.textContent = a.gone ? "Not kept" : `${Math.max(1, Math.ceil(a.size / 1024))} KB`;
+    size.textContent = [how, a.gone ? "Not kept" : `${Math.max(1, Math.ceil(a.size / 1024))} KB`].filter(Boolean).join(" · ");
     info.append(name, size);
     li.append(info);
     if (remove) li.append(button("✕", "btn btn-quiet size-10 shrink-0 border-0 p-0", () => remove(a), { "aria-label": `Remove ${a.name}` }));

@@ -12,8 +12,8 @@
  * their names. They are the ones without WebAssembly, which the page's policy doesn't allow.
  *
  * The parser is changed where it makes data out of the file, so that a small file can't have it make
- * gigabytes unasked: CHANGES has each place. What they call is in
- * assets/web/static/js/document-pdf-worker.js.
+ * gigabytes unasked, and where reading text passes over pictures and text that isn't drawn: CHANGES has
+ * each place. What they call is in assets/web/static/js/document-pdf-worker.js.
  *
  * For another version, change VERSION and SHA256, run it, put the digests it prints in vendor/PINS, and
  * rename the files in src/web/assets.ts and assets/web/static/js/document-pdf*.js.
@@ -31,7 +31,7 @@ const VENDOR = resolve(import.meta.dir, "../assets/web/static/vendor")
 
 const NOTICE = `/*
  * Changed by LocalBase: unpacking streams, storing character maps and putting text together are counted
- * first, and a page's annotations are read by LocalBase. See CHANGES in scripts/vendor-pdfjs.ts.
+ * first, a page's annotations are read by LocalBase, and pictures and undrawn text are told of. See CHANGES in scripts/vendor-pdfjs.ts.
  */
 `
 /** What is in the parser, and what takes its place. */
@@ -44,7 +44,14 @@ const CHANGES = [
   ["let e=new Int8Array(16384);r.push(e);", "globalThis.unpack(a+16384,a);let e=new Int8Array(16384);r.push(e);"],
   // Every character map is filled here, and each font has its own.
   ["set(e,t){this.#V=null;", "set(e,t){globalThis.keep(32+2*(t?.length??0));this.#V=null;"],
-  ["u||m.str.push(d)", "u||m.str.push(globalThis.weighText(d))"],
+  ["u||m.str.push(d)", "u||m.str.push(globalThis.weighText(d,_.undrawn))"],
+  // Reading text passes over the way it is drawn (operator 38), pictures inside the page's own steps (65)
+  // and other pictures.
+  [
+    "case Fr:flushTextContentItem();",
+    "case 38:_.undrawn=3===y[0]||7===y[0];break;case 65:globalThis.sawPicture(()=>y[0],a.state.ctm);break;case Fr:flushTextContentItem();"
+  ],
+  ["if(k&&x.getByName(j))break;next(", "globalThis.sawPicture(()=>A.get(j),a.state.ctm);if(k&&x.getByName(j))break;next("],
   [
     `util_shadow(this,"annotations",Array.isArray(e)?e:[])`,
     `util_shadow(this,"annotations",globalThis.readAnnotations(e,this.xref,stringToPDFString))`
