@@ -170,11 +170,12 @@ const edits = () => [...document.querySelectorAll("[data-transcript-edit] textar
 const unsaved = () => edits().some((area) => area.value !== area.defaultValue);
 
 // Each line's field is as tall as its words. All heights are read before any is set, so a long
-// transcript is laid out once.
+// transcript is laid out once. The margin keeps the page from getting shorter meanwhile.
 function fitLines(lines) {
-  lines.forEach((area) => (area.style.height = "auto"));
+  const before = lines.map((area) => area.offsetHeight);
+  lines.forEach(({ style }, i) => Object.assign(style, { height: "auto", marginBottom: `${before[i]}px` }));
   const heights = lines.map((area) => area.scrollHeight);
-  lines.forEach((area, i) => (area.style.height = `${heights[i] + 2}px`));
+  lines.forEach(({ style }, i) => Object.assign(style, { height: `${heights[i] + 2}px`, marginBottom: "" }));
 }
 const lineFields = () => edits().filter((area) => area.hasAttribute("data-line"));
 let fittedTo = window.innerWidth;

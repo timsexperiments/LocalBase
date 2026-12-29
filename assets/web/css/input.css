@@ -47,18 +47,18 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
-    /* Focus and find-in-page scroll targets clear the tab bar and keyboard. */
-    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-kb) + 1rem);
+    /* Focus and find-in-page scroll targets clear the tab bar. */
+    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + 1rem);
   }
   @media (min-width: 768px) {
     html {
       scroll-padding-bottom: 1rem;
     }
   }
-  /* A tool page's prompt is docked over the foot of the page (fixed on phones and tablets,
-     sticky on desktops), so they clear it too. shell.js measures it as --lb-dock-h. */
+  /* A tool page's prompt is docked over the foot of the page (fixed on phones, sticky
+     from 768px), so they clear it too. shell.js measures it as --lb-dock-h. */
   html:has(.lab-dock) {
-    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-kb) + var(--lb-dock-h, 10rem) + 1rem);
+    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-dock-h, 10rem) + 1rem);
   }
   @media (min-width: 768px) {
     html:has(.lab-dock) {
@@ -337,15 +337,27 @@
    the pill's bar when it is up. */
 @layer base {
   html:has([data-docked]) {
-    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-kb) + var(--lb-dock-h, 10rem) + 1rem);
+    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-dock-h, 10rem) + 1rem);
   }
-  html:has([data-docked]):has(.run-pill-dock [data-run-pill]:not([hidden])) {
-    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-kb) + var(--lb-dock-h, 10rem) + 4.5rem);
+  html:not([data-typing]):has([data-docked]):has(.run-pill-dock [data-run-pill]:not([hidden])) {
+    scroll-padding-bottom: calc(var(--lb-tabbar-h) + env(safe-area-inset-bottom) + var(--lb-dock-h, 10rem) + 4.5rem);
   }
   @media (min-width: 768px) {
     html:has([data-docked]) {
       scroll-padding-bottom: calc(var(--lb-dock-h, 10rem) + 1rem);
     }
+  }
+  /* The tab bar is away while typing. iOS keeps the caret clear of this padding on every key, and
+     clears its keyboard by itself, so padding that a docked field is always inside of moves the page
+     as you type. */
+  html[data-typing] {
+    scroll-padding-bottom: 1rem;
+  }
+  html[data-typing]:has([data-docked]) {
+    scroll-padding-bottom: calc(var(--lb-dock-h, 10rem) + 1rem);
+  }
+  html[data-typing]:has([data-fits-viewport], [data-docked] :focus) {
+    scroll-padding-bottom: 0;
   }
 }
 

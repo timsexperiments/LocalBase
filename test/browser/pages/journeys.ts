@@ -134,10 +134,10 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
   {
     name: "on a phone, typing hides the tab bar and keeps the field in view",
     run: async ({ tab }) => {
-      for (const [path, field] of [
-        ["/app/chat", "#chat-input"],
-        ["/app/studio/image", "#lab-prompt"],
-        ["/app/studio/decisions", "#lab-prompt"]
+      for (const [path, field, docked] of [
+        ["/app/chat", "#chat-input", true],
+        ["/app/studio/image", "#lab-prompt", true],
+        ["/app/studio/decisions", "#decide-situation", false]
       ] as const) {
         await tab.setScreen(390)
         await tab.open(path)
@@ -145,14 +145,39 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
         const keyboardOpen = { width: 390, height: 460, deviceScaleFactor: 2, mobile: true }
         await tab.send("Emulation.setDeviceMetricsOverride", keyboardOpen)
         await tab.until(
-          `${field} in view on ${path}, with no tab bar`,
+          `all of ${field} in view on ${path}, with no tab bar`,
           `(() => {
             const box = document.querySelector("${field}").getBoundingClientRect();
-            return getComputedStyle(document.querySelector("nav.tabbar")).display === "none" && box.top >= 0 && box.top <= innerHeight - 44;
+            return getComputedStyle(document.querySelector("nav.tabbar")).display === "none" && box.top >= 0 && box.bottom <= (${docked} ? innerHeight : document.querySelector("[data-docked]").getBoundingClientRect().top);
           })()`
         )
+        // Padding under a docked field makes iOS move the page on every key, which this browser can't show.
+        const padding = await tab.evaluate(`getComputedStyle(document.documentElement).scrollPaddingBottom`)
+        need(!docked || padding === "0px", `${path} asks for ${padding} below the caret while typing`)
       }
       await tab.setScreen(390)
+    }
+  },
+  {
+    name: "a box that grows with its text is as small again as soon as the text is gone",
+    run: async ({ tab }) => {
+      for (const [path, field] of [
+        ["/app/chat", "#chat-input"],
+        ["/app/studio/image", "#lab-prompt"],
+        ["/app/studio/decisions", "#lab-prompt"]
+      ] as const) {
+        await tab.open(path)
+        const heights = await tab.evaluate(`(() => {
+          const area = document.querySelector("${field}");
+          return ["a", "a\\n".repeat(6), "a"].map((text) => {
+            area.value = text;
+            area.dispatchEvent(new Event("input", { bubbles: true }));
+            return area.offsetHeight;
+          });
+        })()`)
+        const [one, many, again] = heights as [number, number, number]
+        need(many > one && again === one, `${field} on ${path} went ${JSON.stringify(heights)}`)
+      }
     }
   },
   {
