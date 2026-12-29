@@ -81,7 +81,7 @@ function syncKeyboard() {
     const fits = document.querySelector("[data-fits-viewport]");
     const covered = fits
       ? fits.getBoundingClientRect().height + parseFloat(getComputedStyle(root).getPropertyValue("--lb-kb")) - vv.height
-      : window.innerHeight - vv.height - vv.offsetTop;
+      : root.clientHeight - vv.height - vv.offsetTop;
     inset = Math.max(0, Math.round(covered));
     if (fits && (window.scrollY > 0 || vv.offsetTop > 0)) window.scrollTo(0, 0);
   }
@@ -120,9 +120,7 @@ vv?.addEventListener("resize", () => {
   syncKeyboard();
   if (root.hasAttribute("data-typing")) reveal(document.activeElement);
 });
-vv?.addEventListener("scroll", () => {
-  if (document.querySelector("[data-fits-viewport]")) syncKeyboard();
-});
+vv?.addEventListener("scroll", syncKeyboard); // a pan moves what the keyboard covers
 document.addEventListener("htmx:afterSettle", syncKeyboard);
 
 // --- generated pictures -------------------------------------------------------------

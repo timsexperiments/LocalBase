@@ -62,7 +62,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Fixed
 
-- **Chat stays still while you type on an iPhone.** The message box could jump to the top of the screen and back on every key. Boxes that grow with their text no longer move what is around them.
+- **Chat stays still while you type on an iPhone.** The message box could jump to the top of the screen and back on every key. In Decisions, the question could scroll out of view, and the bar with Decide could sit in the middle of the page instead of above the keyboard. Boxes that grow with their text no longer move what is around them.
 - **A chat that had a file works after a reload.** If the file wasn't kept, Chat sends your words and says that the model can't see the file.
 - **Turning off saved chats asks first**, because it removes them.
 - **Silence no longer becomes words.** Transcripts of silence or noise had "[BLANK_AUDIO]" or made-up words such as "Thank you." Pages now say that no speech was heard. Very quiet or whispered words can be missed, and music or an alert sound can still leave a stray word.
