@@ -11,6 +11,7 @@ import { loadWithFormer } from "../../catalog/former.ts"
 import { CHAT } from "../gateway.ts"
 import { type Hub, startHub } from "../hub.ts"
 import { FINDINGS, type Lab, PASSED } from "../lab.ts"
+import { docx, oldContainer, xlsx } from "../offices.ts"
 import { shiftJisPdf, textPdf } from "../pdfs.ts"
 import { wav } from "../wav.ts"
 import { overflow } from "./inPage.ts"
@@ -29,7 +30,7 @@ import {
 import { newLoginLink } from "./journeys.ts"
 import { Ledger, type Matrix } from "./ledger.ts"
 import { PageChecks } from "./matrix.ts"
-import { attached, chooser } from "./pdfJourneys.ts"
+import { attached, chooser, ERRORS } from "./pdfJourneys.ts"
 import { withPeople } from "./people.ts"
 import { ask, paste } from "./searchJourneys.ts"
 import { openBrowser, type Tab } from "./tab.ts"
@@ -132,6 +133,40 @@ const searchPdf = async ({ tab, dir }: Scene) => {
   await ask(tab, "When does the office open?")
 }
 
+const timetable = xlsx([
+  {
+    name: "Timetable",
+    data: [
+      ["Ferry", "Leaves", "Seats"],
+      ["Osprey", "08:15 from the north pier", 48],
+      ["Heron", "09:40 from the harbor", 120]
+    ]
+  },
+  { name: "Fares 2027", state: "hidden", data: [["Adult", 7.5]] }
+])
+
+const attachOffice = async ({ tab, dir }: Scene) => {
+  await openNewChat(tab)
+  const choose = chooser(tab, dir, "[data-attach-input]")
+  await choose("harbor-rules.docx", docx("The path floods twice a day."))
+  await tab.until("the document", attached("harbor-rules.docx"))
+  await choose("ferry-timetable.xlsx", timetable)
+  await tab.until("the workbook", attached("ferry-timetable.xlsx"))
+}
+
+const refuseOffice = async ({ tab, dir }: Scene) => {
+  await openNewChat(tab)
+  await chooser(tab, dir, "[data-attach-input]")("harbor-accounts.xlsx", oldContainer("EncryptedPackage"))
+  await tab.until("the refusal", `${ERRORS}.includes("protected")`)
+}
+
+const searchOffice = async ({ tab, dir }: Scene) => {
+  await tab.open("/app/studio/search")
+  await chooser(tab, dir, "[data-text-file]")("ferry-timetable.xlsx", timetable)
+  await tab.until("the text to be read", `/2 passages/.test(document.querySelector("[data-text-chip]").textContent)`)
+  await ask(tab, "When does the Osprey leave the north pier?")
+}
+
 const decide = async ({ tab }: Scene) => {
   await tab.open("/app/studio/decisions")
   await tab.evaluate(click("[data-open-sheet=decide-template]"))
@@ -219,6 +254,8 @@ const INSTALLED: ReadonlyArray<State> = [
     arrange: (scene) => readingPdf(scene, "/app/chat?new=1", "[data-attach-input]", "[data-composer-note]")
   },
   { name: "chat-pdf-password", arrange: askForPassword },
+  { name: "chat-office", arrange: attachOffice },
+  { name: "chat-office-refused", arrange: refuseOffice },
   {
     name: "chat-streaming",
     arrange: async ({ tab }) => {
@@ -318,6 +355,7 @@ const INSTALLED: ReadonlyArray<State> = [
   { name: "decisions-answer", arrange: decide },
   { name: "search-results", arrange: searchPassages },
   { name: "search-pdf", arrange: searchPdf },
+  { name: "search-office", arrange: searchOffice },
   {
     name: "search-pdf-reading",
     arrange: (scene) => readingPdf(scene, "/app/studio/search", "[data-text-file]", "[data-reading]")
