@@ -76,12 +76,14 @@ jobs:
         run: |
           scripts/runtimes/linux/run.sh debian-vulkan bun run scripts/runtimes/smoke-server.ts tts-server build-tts-server/tts-server
           scripts/runtimes/linux/run.sh ubuntu-vulkan bun run scripts/runtimes/smoke-server.ts tts-server build-tts-server/tts-server
+          scripts/runtimes/linux/run.sh ubuntu-vulkan bun run scripts/runtimes/smoke-server.ts tts-server build-tts-server/tts-server --vulkan
       - name: Package and qualify canonical archive
         run: |
           cp build-tts-server/SOURCE.tts-server.json SOURCE.tts-server.json
           tar -czf tts-server-linux-x64.tar.gz -C build-tts-server \
             tts-server SOURCE.tts-server.json \
-            LICENSE.llama.cpp.txt LICENSE.cpp-httplib.txt LICENSE.nlohmann-json.txt LICENSE.rotate-bits.txt
+            LICENSE.llama.cpp.txt LICENSE.cpp-httplib.txt LICENSE.nlohmann-json.txt \
+            LICENSE.llamafile.txt LICENSE.rotate-bits.txt
           mkdir -p "$RUNNER_TEMP/tts-linux-x64"
           bun run scripts/runtimes/tts-release.ts qualify-archive \
             --target linux-x64 --archive tts-server-linux-x64.tar.gz \
@@ -130,7 +132,8 @@ jobs:
           cd build-tts-server
           zip -j ../tts-server-macos-arm64.zip \
             tts-server SOURCE.tts-server.json \
-            LICENSE.llama.cpp.txt LICENSE.cpp-httplib.txt LICENSE.nlohmann-json.txt LICENSE.rotate-bits.txt
+            LICENSE.llama.cpp.txt LICENSE.cpp-httplib.txt LICENSE.nlohmann-json.txt \
+            LICENSE.llamafile.txt LICENSE.rotate-bits.txt
       - name: Qualify canonical archive
         if: github.event_name != 'workflow_dispatch'
         run: |

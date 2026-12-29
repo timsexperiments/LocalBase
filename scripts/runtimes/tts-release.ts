@@ -19,6 +19,7 @@ export type TtsTarget = z.infer<typeof ttsTargetSchema>
 const licenseFiles = [
   "LICENSE.cpp-httplib.txt",
   "LICENSE.llama.cpp.txt",
+  "LICENSE.llamafile.txt",
   "LICENSE.nlohmann-json.txt",
   "LICENSE.rotate-bits.txt"
 ] as const
@@ -28,7 +29,7 @@ export function validateTtsArchiveEntries(target: TtsTarget, entries: ArchiveEnt
   const names = entries.map((entry) => entry.name).sort()
   if (JSON.stringify(names) !== JSON.stringify(expected)) {
     throw new Error(
-      `${target} archive must contain only tts-server, source provenance, and the three required license files.`
+      `${target} archive must contain only tts-server, source provenance, and the ${licenseFiles.length} required license files.`
     )
   }
   for (const entry of entries) {

@@ -314,6 +314,7 @@ int main(int argc, char ** argv) {
 
     mtmd_context_params mparams = mtmd_context_params_default();
     mparams.use_gpu = params.mmproj_use_gpu;
+    mparams.device  = params.mmproj_device; // MTMD_BACKEND_DEVICE, else the library takes the first GPU
     rt->mctx.reset(mtmd_init_from_file(params.mmproj.path.c_str(), rt->model, mparams));
     if (!rt->mctx) {
         LOG_ERR("failed to load mmproj %s\n", params.mmproj.path.c_str());

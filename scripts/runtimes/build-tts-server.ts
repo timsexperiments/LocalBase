@@ -31,6 +31,15 @@ export function registerTtsServerTool(cmakeLists: string): string {
   return cmakeLists.replace(anchor, `${anchor}    add_subdirectory(tts-server)\n`)
 }
 
+/** The notice at the top of ggml's llamafile/sgemm.cpp, which has no license file of its own. */
+export function llamafileNotice(source: string): string {
+  const notice = source.slice(0, source.indexOf("\n\n")).replace(/^\/\/ ?/gm, "")
+  if (!notice.startsWith("Copyright") || !notice.includes("Permission is hereby granted")) {
+    throw new Error("llama.cpp's llamafile/sgemm.cpp must begin with its license.")
+  }
+  return `${notice}\n`
+}
+
 async function main() {
   const workspace = process.env.GITHUB_WORKSPACE
   if (process.env.GITHUB_ACTIONS !== "true" || !workspace) {
@@ -93,6 +102,8 @@ async function main() {
   for (const [input, output] of licenses) {
     await Bun.write(join(root, output), Bun.file(input))
   }
+  const sgemm = await Bun.file(join(sourcePath, "ggml/src/ggml-cpu/llamafile/sgemm.cpp")).text()
+  await Bun.write(join(root, "LICENSE.llamafile.txt"), llamafileNotice(sgemm))
   await Bun.write(
     join(root, "SOURCE.tts-server.json"),
     `${JSON.stringify(
