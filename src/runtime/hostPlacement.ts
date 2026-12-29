@@ -39,6 +39,23 @@ export const helpText = (bin: string): string => {
   return `${r.stdout ?? ""}${r.stderr ?? ""}`
 }
 
+/** The installed llama-server: `own` when it names one; undefined when there is none. */
+const installedLlamaServer = (runtimesDir: string, own: string): string | undefined => {
+  const bin = own !== "" ? own : resolveBinary(runtimesDir, "llama-server")
+  return typeof bin === "string" ? bin : undefined
+}
+
+/** The GPU models would be planned for, when the installed llama-server can't use it. */
+export const unusableGpu = Effect.fnUntraced(function* (
+  engine: Pick<HostPlacementOptions, "runtimesDir" | "llamaServer">,
+  gpus: ReadonlyArray<GPUMemory>
+) {
+  const gpu = plannedGpu(gpus)
+  const bin = installedLlamaServer(engine.runtimesDir, engine.llamaServer)
+  if (gpu === undefined || bin === undefined) return undefined
+  return (yield* seesGpu(bin, gpus, gpu)) === false ? gpu : undefined
+})
+
 export const hostPlacement = (
   o: HostPlacementOptions
 ): Effect.Effect<PlacementSource, never, ChildProcessSpawner.ChildProcessSpawner> =>
@@ -63,9 +80,7 @@ export const hostPlacement = (
     const listsGpus = (t: Target | undefined): string | undefined => {
       if (t !== undefined && (t.backend.adapter !== "llama-server/v1" || gpuAccelerator(t) !== "vulkan"))
         return undefined
-      const own = t?.backend.launch?.command || o.llamaServer
-      const bin = own !== "" ? own : resolveBinary(o.runtimesDir, "llama-server")
-      return typeof bin === "string" ? bin : undefined
+      return installedLlamaServer(o.runtimesDir, t?.backend.launch?.command || o.llamaServer)
     }
     let told = false
     const unusable = Effect.fnUntraced(function* (t: Target | undefined, gpu: GPUMemory) {
@@ -75,7 +90,7 @@ export const hostPlacement = (
       if (!told) {
         told = true
         yield* Effect.logWarning(
-          `${gpu.name} can't be used for chat and embedding models, so they run on the CPU. Install NVIDIA's Vulkan driver to use it.`
+          `${gpu.name} can't be used for chat and embedding models, so they run on the CPU. To use it, install NVIDIA's Vulkan driver, then restart LocalBase.`
         ).pipe(Effect.annotateLogs({ event: "runtime.gpu-not-usable", gpu_index: gpu.index }))
       }
       return true

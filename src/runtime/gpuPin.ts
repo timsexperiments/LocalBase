@@ -63,7 +63,8 @@ const onListedDevice = Effect.fnUntraced(function* (
   const twins = twinsOf(gpus, gpu)
   const device = deviceName(listing, gpu, twins)
   if (device === undefined) {
-    if (!needed) return command
+    // Left to itself the engine takes any other GPU it finds, whose memory nobody planned with.
+    if (!needed) return { ...command, args: [...command.args, "--device", "none"] }
     return yield* new LaunchError({
       code: "backend_unavailable",
       message: `${command.name} can't use ${gpu.name}, the GPU this model was planned for. ${installDriver}${command.name === "llama-server" ? ", or choose CPU-only placement for a chat model" : ""}.`
@@ -94,7 +95,7 @@ const byPciAddress = Effect.fnUntraced(function* (command: LaunchCommand, gpu: G
 
 /**
  * The command, held to the planned GPU. `needed` is false for a model kept off the GPU, which runs
- * without one too. A target of undefined is the managed llama-server.
+ * on the CPU when the engine can't use that GPU. A target of undefined is the managed llama-server.
  */
 export const onPlannedGpu = Effect.fnUntraced(function* (
   gpus: ReadonlyArray<GPUMemory>,

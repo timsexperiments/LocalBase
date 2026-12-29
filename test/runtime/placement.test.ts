@@ -3,12 +3,15 @@
 // A load's CPU/GPU placement, its check against the backend's startup lines, and its memory figure.
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
+import { TestClock } from "effect/testing"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { primary } from "../../src/catalog/spec.ts"
 import { AdmissionError } from "../../src/memory/admission.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import { GPUPool } from "../../src/memory/gpupool.ts"
 import type { HostProvider } from "../../src/memory/host.ts"
+import type { GPUMemory } from "../../src/memory/specs.ts"
 import {
   AUTO,
   CPU_ONLY,
@@ -25,6 +28,7 @@ import type { LLM } from "../../src/runtime/llm.ts"
 import { planArgs } from "../../src/runtime/plan.ts"
 import { setEnv } from "../effects.ts"
 import { ensureFakeBackend } from "../fixture.ts"
+import { tempDir } from "../tempDirs.ts"
 import { nvidiaGpu, vulkanGpus } from "../memory/gpus.ts"
 import { writeMoEGGUF } from "../placement/placementtest.ts"
 import { controller, failureOf, MODEL_A, MODEL_B, newTestLLM, NO_ENGINE, run, StepHost, use } from "./llmtest.ts"
@@ -133,11 +137,18 @@ test("--bypass-memory-check loads a model larger than the memory without a GPU",
   expect(await use(m, MODEL_B)).toBeUndefined()
 }, 30_000)
 
+/** A computer with an NVIDIA GPU and its driver, or not. */
+const beside = (gpu: GPUMemory, availableGiB = 50, capacityGiB = 64) => {
+  const gpus = Effect.succeed([gpu])
+  const host = Object.assign(new StepHost(availableGiB), { gpus })
+  host.topology = () => ({ unified: false, systemCapacity: capacityGiB * GIB, gpuWorkingSetBytes: 0 })
+  return { gpus, host }
+}
+const DRIVER = "install NVIDIA's Vulkan driver, then restart LocalBase"
+
 test("an NVIDIA GPU the engine can't use leaves the CPU, and says what is missing", async () => {
   const gpu = nvidiaGpu(0)
-  const gpus = Effect.succeed([gpu])
-  const host = Object.assign(new StepHost(50), { gpus })
-  host.topology = () => ({ unified: false, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 0 })
+  const { gpus, host } = beside(gpu)
   const on = async (listed: string) => {
     const memory = controller(host)
     setEnv({ GGML_FAKE_GPUS: listed })
@@ -153,14 +164,64 @@ test("an NVIDIA GPU the engine can't use leaves the CPU, and says what is missin
   for (const model of [MODEL_A, MODEL_B]) expect(await use(without, model)).toBeUndefined()
   const { placement } = without.running().plan!
   expect(placement).toMatchObject({ platform: CPU_ONLY, gpuLayers: 0, args: ["-ngl", "0"] })
-  expect(placement!.note).toContain(`can't use ${gpu.name}. To run models on it, install NVIDIA's Vulkan driver`)
+  expect(placement!.note).toContain(`can't use ${gpu.name}. To run models on it, ${DRIVER}`)
   const refused = await failureOf(without.previewPlacement(MODEL_B, { mode: GPU }))
-  expect(refused!.message).toContain("install NVIDIA's Vulkan driver")
+  expect(refused!.message).toContain(DRIVER)
 
   const listed = await on(vulkanGpus(gpu))
   expect(await use(listed, MODEL_B)).toBeUndefined()
   expect(listed.running().plan!.placement).toMatchObject({ platform: DISCRETE, gpuLayers: placement!.totalLayers })
 }, 30_000)
+
+test("beside an NVIDIA GPU the engine is installed before a load is planned with it", async () => {
+  const { gpus, host } = beside(nvidiaGpu(0))
+  const file = join(tempDir(), "file")
+  writeFileSync(file, "")
+  // No engine can be installed below a file.
+  const { m } = await newTestLLM(controller(host), { gpus, binary: "", runtimesDir: join(file, "runtimes") })
+  let planned = false
+  const device = () => Effect.sync((): Device => ((planned = true), { platform: CPU_ONLY }))
+  m.setPlacementSource({ request: () => Effect.succeed({ mode: AUTO }), device })
+  expect(await use(m, MODEL_A)).toBeDefined()
+  expect(planned).toBe(false)
+})
+
+test("an NVIDIA GPU the engine can't use is asked about again after a minute", async () => {
+  const gpu = nvidiaGpu(0)
+  const engine = { runtimesDir: "", llamaServer: ensureFakeBackend() }
+  const asked = Effect.gen(function* () {
+    const memory = controller(beside(gpu).host)
+    const source = yield* hostPlacement({ store: undefined, deviceId: "", platform: DISCRETE, memory, ...engine })
+    const platform = Effect.map(source.device(undefined), (d) => d.platform)
+    setEnv({ GGML_FAKE_GPUS: "" })
+    const seen = [yield* platform]
+    setEnv({ GGML_FAKE_GPUS: vulkanGpus(gpu) })
+    seen.push(yield* platform)
+    yield* TestClock.adjust("1 minute")
+    return [...seen, yield* platform]
+  })
+  expect(await run(asked.pipe(Effect.provide(TestClock.layer())))).toEqual([CPU_ONLY, CPU_ONLY, DISCRETE])
+})
+
+test.each([
+  ["for now", 9, 64, "placement_does_not_fit"],
+  ["on this computer", 9, 10, "model_too_large"]
+])(
+  "a model too large for the memory %s is told of the GPU the engine can't use",
+  async (_, available, capacity, code) => {
+    setEnv({ GGML_FAKE_GPUS: "" })
+    const { gpus, host } = beside(nvidiaGpu(0), available, capacity)
+    const memory = controller(host)
+    const { m, models, store } = await newTestLLM(memory, { gpus })
+    const { filename, expectedSizeBytes } = primary(m.d.catalog.byId(MODEL_B)!)!
+    writeMoEGGUF(join(models, filename), expectedSizeBytes)
+    const engine = { runtimesDir: "", llamaServer: ensureFakeBackend() }
+    m.setPlacementSource(await run(hostPlacement({ store, deviceId: "test", platform: DISCRETE, memory, ...engine })))
+    const refused = await failureOf(preview(m))
+    expect(refused).toMatchObject({ code, message: expect.stringContaining(DRIVER) })
+  },
+  30_000
+)
 
 test("without a GPU the runtime plans a smaller context", async () => {
   const m = await withoutGPU(15)

@@ -130,8 +130,9 @@ export class PlacementError extends Data.TaggedError("PlacementError")<{
 
 const unsupported = (message: string) => new PlacementError({ code: "placement_unsupported", message })
 
-/** Why the CPU is used beside an NVIDIA GPU, and what to do. */
-const cannotUse = (gpu: string) => `The engine can't use ${gpu}. To run models on it, install NVIDIA's Vulkan driver.`
+/** Why the CPU is used beside an NVIDIA GPU, and what to do. A loaded model stays where it is, hence the restart. */
+export const cannotUse = (gpu: string) =>
+  `The engine can't use ${gpu}. To run models on it, install NVIDIA's Vulkan driver, then restart LocalBase.`
 
 // --- tensor sizes ----------------------------------------------------------------
 

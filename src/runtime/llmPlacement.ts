@@ -37,11 +37,12 @@ export interface Placing {
  */
 export const applyPlacement = Effect.fnUntraced(function* (o: Placing) {
   const { modelId, plan, request: req, spec } = o
+  // Asked for every model: it also logs that the GPU can't be used.
+  const device = yield* o.device
   const layers = plan.geometry?.blockCount ?? 0
   if (plan.embedding || layers === 0) return
   const loaded = yield* Effect.result(loadModel(plan.modelPath, layers))
   if (Result.isFailure(loaded)) return
-  const device = yield* o.device
   const model = {
     ...loaded.success,
     hostExtraBytes: hostExtraBytes(
