@@ -13,8 +13,10 @@ export function syncChips(root = document) {
 }
 
 export function grow(area) {
+  area.style.marginBottom = `${area.offsetHeight}px`; // or the page is short while it is measured, and moves
   area.style.height = "auto";
   area.style.height = `${Math.min(area.scrollHeight, window.innerHeight * 0.3)}px`;
+  area.style.marginBottom = "";
 }
 
 export function fill(text) {

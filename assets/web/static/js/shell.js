@@ -81,7 +81,7 @@ function syncKeyboard() {
     const fits = document.querySelector("[data-fits-viewport]");
     const covered = fits
       ? fits.getBoundingClientRect().height + parseFloat(getComputedStyle(root).getPropertyValue("--lb-kb")) - vv.height
-      : window.innerHeight - vv.height - vv.offsetTop;
+      : root.clientHeight - vv.height - vv.offsetTop;
     inset = Math.max(0, Math.round(covered));
     if (fits && (window.scrollY > 0 || vv.offsetTop > 0)) window.scrollTo(0, 0);
   }
@@ -93,11 +93,18 @@ function reveal(el) {
   // Docked composers (chat, the Lab prompt) sit above the keyboard already.
   if (!typesText(el) || !el.isConnected || el.closest("[data-docked]")) return;
   const top = vv ? vv.offsetTop : 0;
-  const bottom = top + (vv ? vv.height : window.innerHeight);
+  const bottom = top + (vv ? vv.height : window.innerHeight) - parseFloat(getComputedStyle(root).scrollPaddingBottom); // a docked bar
   const r = el.getBoundingClientRect();
   if (r.top >= top + 8 && r.bottom <= bottom - 8) return;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  el.scrollIntoView({ block: r.height > bottom - top - 16 ? "start" : "center", behavior: reduce ? "auto" : "smooth" });
+  // scrollIntoView would centre it in the whole window, behind the keyboard.
+  let box = el.parentElement;
+  for (; box; box = box.parentElement) {
+    const { overflowY, position } = getComputedStyle(box);
+    if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(overflowY)) break;
+    if (position === "fixed") return; // a sheet: scrolling the page behind it moves nothing in it
+  }
+  (box ?? window).scrollBy({ top: r.top - top - Math.max(8, (bottom - top - r.height) / 2), behavior: reduce ? "auto" : "smooth" });
 }
 
 let revealTimer;
@@ -113,9 +120,7 @@ vv?.addEventListener("resize", () => {
   syncKeyboard();
   if (root.hasAttribute("data-typing")) reveal(document.activeElement);
 });
-vv?.addEventListener("scroll", () => {
-  if (document.querySelector("[data-fits-viewport]")) syncKeyboard();
-});
+vv?.addEventListener("scroll", syncKeyboard); // a pan moves what the keyboard covers
 document.addEventListener("htmx:afterSettle", syncKeyboard);
 
 // --- generated pictures -------------------------------------------------------------
