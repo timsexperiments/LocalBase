@@ -14,7 +14,7 @@ import { FINDINGS, type Lab, PASSED } from "../lab.ts"
 import { docx, oldContainer, xlsx } from "../offices.ts"
 import { shiftJisPdf, textPdf } from "../pdfs.ts"
 import { wav } from "../wav.ts"
-import { overflow } from "./inPage.ts"
+import { END_TRANSITIONS, overflow } from "./inPage.ts"
 import {
   chooseOwnPicture,
   click,
@@ -56,9 +56,6 @@ const leavePartial = async ({ gateway, tab }: Scene) => {
   writeFileSync(join(models, `${filename}.partial`), "", { mode: 0o600 })
   truncateSync(join(models, `${filename}.partial`), Math.floor(expectedSizeBytes / 3))
 }
-
-/** A change of theme fades each color, and a picture taken during that shows neither theme. */
-const END_TRANSITIONS = `for (const animation of document.getAnimations()) if (animation instanceof CSSTransition) animation.finish()`
 
 const at = (path: string) => (scene: Scene) => scene.tab.open(path)
 

@@ -1,4 +1,6 @@
-// The sheet that chooses a chat's model. chat.js loads this the first time it is opened.
+// The sheet that chooses a chat's model, and whether it thinks first. chat.js loads this the first time it is opened.
+import { thinks } from "./chat-context.js";
+
 const sheet = document.querySelector("#model-picker");
 sheet.addEventListener("click", (e) => {
   if (e.target === sheet || e.target.closest("[data-close-picker]")) sheet.close();
@@ -11,8 +13,28 @@ const make = (tag, className, text) => {
   return node;
 };
 
-/** Opens the sheet on the chosen model; choose(id) is called with another. */
-export function openPicker({ models, chosen, choose }) {
+/** The switch for a model that can answer with or without thinking first; none for any other. */
+function thinkRow(chat, model, changed) {
+  const on = thinks(chat, model);
+  if (on === undefined) return [];
+  const toggle = Object.assign(make("input", "switch"), { type: "checkbox", checked: on });
+  toggle.dataset.thinkSwitch = "";
+  toggle.setAttribute("aria-describedby", "think-hint");
+  toggle.addEventListener("change", () => {
+    chat.think = toggle.checked ? "on" : "off";
+    changed();
+  });
+  const words = make("span", "grid min-w-0 flex-1");
+  words.append(make("span", "font-semibold", "Think before answering"),
+    Object.assign(make("span", "text-sm text-muted", "Can help with sums and puzzles, but takes longer. For this chat only."), { id: "think-hint" }));
+  const row = make("label", "setting-row cursor-pointer px-0");
+  row.append(words, toggle);
+  return [row];
+}
+
+/** Opens the sheet on the chat's model; choose(id) is called with another, and changed() when thinking is switched. */
+export function openPicker({ models, chat, choose, changed }) {
+  const chosen = chat.model;
   const room = [];
   const row = (m) => {
     const label = make("label", "flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-bound p-3 has-[:checked]:border-accent has-[:checked]:bg-accent-soft has-[:disabled]:cursor-default has-[:disabled]:opacity-70");
@@ -36,7 +58,7 @@ export function openPicker({ models, chosen, choose }) {
   const others = models.filter((m) => !m.ready);
   const parts = ready.length ? ready.map(row) : [make("p", "text-muted", "No chat model is ready. Install and enable one in the Library.")];
   if (others.length) parts.push(make("h3", "mt-2 font-semibold text-muted", "Not installed"), ...others.map(row));
-  sheet.querySelector("[data-picker-list]").replaceChildren(...parts);
+  sheet.querySelector("[data-picker-list]").replaceChildren(...thinkRow(chat, ready.find((m) => m.id === chosen), changed), ...parts);
   sheet.showModal();
   sayRoom(room);
 }

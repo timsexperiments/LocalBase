@@ -41,6 +41,8 @@ export interface Detected {
   /** undefined when the source cannot tell */
   inputModalities: Array<string> | undefined
   evidence: Array<string>
+  /** Its chat template can have it answer with or without thinking first. */
+  switchesThinking?: boolean
 }
 
 const detected = (evidence: Array<string> = [], pairs: ReadonlyArray<readonly [string, boolean]> = []): Detected => ({
@@ -77,6 +79,8 @@ export interface Resolved {
    * that then works is what corrects it.
    */
   readonly takesTools: boolean | undefined
+  /** `enable_thinking` changes what it does. A model that always thinks, or never, has no such switch. */
+  readonly switchesThinking: boolean
   /** A stored runtime report that couldn't be read: what is here came without it. */
   readonly readProblem?: ReadError | undefined
 }
@@ -91,6 +95,10 @@ export const can = (r: Known, id: string): boolean | undefined =>
 
 const TOOL_MARKERS = /\btools\b|\btool_calls\b/
 const REASONING_MARKERS = /<think>|\benable_thinking\b|\breasoning_content\b|\breasoning_effort\b|\bthinking\b/
+
+/** Whether a chat template reads `enable_thinking`, outside its comments. */
+export const readsThinkingSwitch = (template: string): boolean =>
+  /\benable_thinking\b/.test(template.replace(/\{#[\s\S]*?#\}/g, ""))
 
 /**
  * A template that never renders tools cannot pass them, so a missing marker rules tool calling out.
@@ -159,6 +167,7 @@ const ggufCapabilities = (s: Spec, h: CapabilityHeader): Detected => {
     const o = analyzeChatTemplate(h.chatTemplate)
     d.capabilities.set("tool-calling", o.get("tool-calling") === true)
     if (o.get("reasoning") === true) d.capabilities.set("reasoning", true)
+    d.switchesThinking = readsThinkingSwitch(h.chatTemplate)
     d.evidence.push("gguf: chat template")
   }
   return d
@@ -342,6 +351,7 @@ export const detectCapabilities = Effect.fnUntraced(function* (s: Spec, dir: str
   if (files !== undefined) {
     for (const [k, v] of files.capabilities) out.capabilities.set(k, v)
     out.evidence.push(...files.evidence)
+    if (files.switchesThinking) out.switchesThinking = true
   }
   for (const [k, v] of engine.capabilities) if (!v) out.capabilities.set(k, false)
   out.inputModalities = engine.inputModalities
@@ -460,7 +470,8 @@ export const resolveCapabilitiesWith = (
     evidence: det?.evidence ?? [],
     runtimeBuild: rt?.buildInfo ?? "",
     toolsTried: check?.usesTools !== undefined,
-    takesTools: without === undefined ? can({ capabilities, ruledOut }, "tool-calling") : without.takesTools
+    takesTools: without === undefined ? can({ capabilities, ruledOut }, "tool-calling") : without.takesTools,
+    switchesThinking: det?.switchesThinking === true
   }
 }
 
@@ -541,7 +552,8 @@ const NOTHING_KNOWN: Resolved = {
   evidence: [],
   runtimeBuild: "",
   toolsTried: false,
-  takesTools: undefined
+  takesTools: undefined,
+  switchesThinking: false
 }
 
 // ---- runtime probe ------------------------------------------------------------------------------

@@ -6,7 +6,7 @@ It is a single executable for macOS, Linux and Windows. It downloads the models 
 
 | Chat | Get models |
 | --- | --- |
-| ![A new chat in the web interface](docs/images/chat.png) | ![The catalog, with what each model needs and whether it fits](docs/images/get-models.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png"><img src="docs/images/chat.png" alt="An answer in Chat that read an attached file and searched the web, with its sources"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/get-models-dark.png"><img src="docs/images/get-models.png" alt="The catalog, with what each model needs and whether it fits"></picture> |
 
 > LocalBase 0.0.1 isn't released yet. Until it is, [build from source](#build-from-source).
 

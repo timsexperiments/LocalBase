@@ -3,7 +3,8 @@
 import { describe, expect, test } from "bun:test"
 import { delta, events, script } from "./support.ts"
 
-const chat = await script("chat-core")
+const chat = await script("chat-stream")
+const { titleFrom } = await script("chat-core")
 
 describe("inline reasoning", () => {
   test.each([
@@ -60,6 +61,15 @@ describe("a chat stream", () => {
     })
   })
 
+  test("says why the model stopped, with the engine's counts", async () => {
+    const timings = { predicted_n: 9 }
+    const said: Array<unknown> = []
+    const end = { choices: [{ index: 0, delta: {}, finish_reason: "length" }], timings }
+    const ended = (...why: Array<unknown>) => said.push(why)
+    await chat.streamText(events(delta({ content: "Hi" }), end, "[DONE]"), () => {}, undefined, ended)
+    expect(said).toEqual([["length", timings]])
+  })
+
   test.each([
     ["an error event", events({ error: { message: "Out of memory.", code: "model_too_large" } }), "Out of memory."],
     ["a stream cut short", events(delta({ content: "Hi" })), "Connection ended before the response finished."],
@@ -76,5 +86,5 @@ test.each([
   ["", "Attachments"],
   ["x".repeat(80), "x".repeat(60)]
 ])("a chat started with %j is named %j", (text, title) => {
-  expect(chat.titleFrom(text)).toBe(title)
+  expect(titleFrom(text)).toBe(title)
 })

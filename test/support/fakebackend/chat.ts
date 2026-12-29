@@ -8,6 +8,8 @@
  * - "fake:call <name> <arguments>" asks for that tool, and answers once it has the result.
  * - "fake:steps <json>", also in the system message, gives a stream's answers in turn: a text, or a tool call
  *   as [name, arguments]. The next comes once the one before is in the request.
+ * - "fake:room <part>¦<part>" runs out of room after each part but the last, and goes on when the request ends with
+ *   the parts before. "fake:thinking <answer>" uses it all for thoughts, unless told not to think or to answer.
  * - "fake:reasoning" adds reasoning_content.
  * - "fake:truncated" ends a stream without [DONE].
  * - "fake:slow <n>" streams n words 50 ms apart; "fake:burst <n>" with no pause.
@@ -62,6 +64,35 @@ const streamCall = (model: string, [name, args]: readonly [string, object]) => {
   const sent = [
     JSON.stringify({ ...chunk, choices: [{ index: 0, delta: { tool_calls: [call] }, finish_reason: null }] }),
     JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], timings: TIMINGS }),
+    "[DONE]"
+  ]
+  return new Response(sent.map((data) => `data: ${data}\n\n`).join(""), {
+    headers: { "content-type": "text/event-stream" }
+  })
+}
+
+/** The next part of a "fake:room" or "fake:thinking" reply. */
+const streamRoom = (
+  model: string,
+  req: Record<string, unknown>,
+  mode: string,
+  messages: ReadonlyArray<Message | null>
+) => {
+  const last = messages.at(-1)
+  const before = req["continue_final_message"] && last?.role === "assistant" ? str(last.content) : undefined
+  const { enable_thinking } = (req["chat_template_kwargs"] ?? {}) as { readonly enable_thinking?: boolean }
+  const parts = mode.slice(mode.indexOf(" ") + 1).split("¦")
+  const at = parts.findIndex((_, i) => parts.slice(0, i).join("") === (before ?? ""))
+  const thinks = mode.startsWith("fake:thinking ") && before === undefined && enable_thinking !== false
+  const delta = thinks
+    ? { reasoning_content: "Let me think about it. " }
+    : { content: parts[at] ?? "(not where it stopped)" }
+  const finish_reason = thinks || at < parts.length - 1 ? "length" : "stop"
+  const chunk = { id: "c", object: "chat.completion.chunk", created: 1, model }
+  const timings = { ...TIMINGS, predicted_n: req["max_tokens"] }
+  const sent = [
+    JSON.stringify({ ...chunk, choices: [{ index: 0, delta, finish_reason: null }] }),
+    JSON.stringify({ ...chunk, choices: [{ index: 0, delta: {}, finish_reason }], timings }),
     "[DONE]"
   ]
   return new Response(sent.map((data) => `data: ${data}\n\n`).join(""), {
@@ -155,6 +186,7 @@ export const chat =
     const offered = process.env["GGML_FAKE_USES_TOOLS"] ? (req["tools"] as Array<any> | undefined)?.[0] : undefined
     if (req["stream"] === true) {
       if (offered !== undefined) return streamCall(model, [offered.function.name, { number: 5500000000000000 }])
+      if (/^fake:(room|thinking) /.test(mode)) return streamRoom(model, req, mode, messages)
       const step = stepOf(messages)
       if (typeof step === "string") content = step
       else if (step !== undefined) return streamCall(model, step)

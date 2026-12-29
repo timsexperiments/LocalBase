@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test"
 import { MemoryStorage, script, useGlobals } from "./support.ts"
 
 const { sseParser, response, endMessage } = await script("runs")
-const { streamText } = await script("chat-core")
+const { streamText } = await script("chat-stream")
 const globals = useGlobals()
 
 const stream =
@@ -58,15 +58,23 @@ const readRun = async (streams: ReadonlyArray<string>, run: object = {}) => {
     }
   })
   let text = ""
+  let why: string | undefined
   let ended: { status?: string; reason?: string } | undefined
   const onEnd = (r: typeof ended) => (ended = r)
   const error = await response({ id: "run_1", after: "", onEnd })
-    .then((r: Response) => streamText(r, (part: string) => (text += part)))
+    .then((r: Response) =>
+      streamText(
+        r,
+        (part: string) => (text += part),
+        undefined,
+        (reason: string) => (why = reason)
+      )
+    )
     .then(
       () => undefined,
       (e: Error) => e.message
     )
-  return { text, ended, error, resumedAfter }
+  return { why, text, ended, error, resumedAfter }
 }
 
 describe("a run's reply", () => {
@@ -97,6 +105,12 @@ describe("a run's reply", () => {
     ]
   ])("%s", async (_, streams, text, error) => {
     expect(await readRun(streams)).toMatchObject({ text, error })
+  })
+
+  test("says why the model stopped when only the snapshot does", async () => {
+    const last = event(2, "snapshot", { status: "completed", output: { content: "Hello", finishReason: "length" } })
+    const { text, why, error } = await readRun([chunk(1, "Hello"), last + end(3, "completed")])
+    expect([text, why, error]).toEqual(["Hello", "length", undefined])
   })
 
   test("resumes from the last event it saw", async () => {

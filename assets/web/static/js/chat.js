@@ -3,7 +3,7 @@
 // markdown.js.
 import {
   addMessage, branchAt, chatContext, dropMessage, goneFiles, groupChats, interruptReply,
-  phaseLabel, showVersion, steerAbortReason, streamText, titleFrom, touch, versionsOf, visibleMessages,
+  phaseLabel, showVersion, steerAbortReason, titleFrom, touch, versionsOf, visibleMessages,
 } from "./chat-core.js";
 import * as store from "./chat-store.js";
 import { attachmentAccept } from "./attachments.js";
@@ -68,7 +68,7 @@ const loadExtra = () => (coming ??= import("./chat-reply.js").then((module) => v
 const marks = /<[|｜]|<[^\s<>]*(?:tool|func)|\[TOOL|^\s*\{/i;
 /** What a message says, without such calls: {text, reasoning, open}. */
 function partsOf(m) {
-  if (m.role === "user" || !(m.pending || marks.test(m.text) || marks.test(m.reasoning))) return m;
+  if (m.role === "user" || !(m.pending || m.cut || m.interrupted || marks.test(m.text) || marks.test(m.reasoning))) return m;
   if (extra) return extra.partsOf(m);
   if (failed && Date.now() - failed < 3000) return m;
   late ??= loadExtra().then(() => 0, () => Date.now()).then((when) => {
@@ -625,11 +625,12 @@ function drawMessage(m) {
     if (canRetry(m))
       actions.append(iconButton("Try again", "Try again for this reply", () => retry(active)));
     if (m.text) actions.append(iconButton("Continue in a new chat", "Continue in a new chat", () => continueInNew(m)));
-    if (!m.text && !m.interrupted && !m.reasoning) {
-      const none = document.createElement("span");
+    const elsewhere = waiting.has(active.id) && m.arriving !== undefined;
+    if (elsewhere || (!m.text && !m.interrupted && !m.cut && !m.artifacts?.length)) {
+      const none = document.createElement("p");
       none.className = "text-sm text-muted";
-      none.textContent = waiting.has(active.id) ? "The reply is arriving in another tab, or is next in line." : "No response received.";
-      actions.append(none);
+      none.textContent = elsewhere ? "The reply is arriving in another tab, or is next in line." : m.reasoning ? "The model thought about this, but gave no answer." : "No response received.";
+      article.append(none);
     }
     actions.prepend(...versionNav(m, "reply"));
     article.append(actions);
@@ -640,13 +641,19 @@ function drawMessage(m) {
   return article;
 }
 
-const canRetry = (m) => !liveHere() && m === active.messages.at(-1) && !(waiting.has(active.id) && isEmpty(m));
+const canRetry = (m) => !liveHere() && m === active.messages.at(-1) && !waiting.has(active.id);
 // What chat-reply.js needs of this page.
 const page = {
   models, permissions, web: webState,
   get chat() { return active; },
   get chats() { return conversations; },
   get catalog() { return catalog; },
+  goOn: () => retry(active, true),
+  answerPlainly() {
+    active.think = "off";
+    save(active, "think");
+    retry(active);
+  },
   searchAndRetry(mode) {
     active.search = mode;
     renderWeb();
@@ -854,7 +861,8 @@ async function openPicker() {
   const { openPicker: open } = await import("./chat-picker.js");
   open({
     models,
-    chosen: active.model,
+    chat: active,
+    changed: () => save(active, "think"),
     choose(id) {
       active.model = id;
       strip.refused(null);
@@ -1132,10 +1140,16 @@ async function elsewhere(chat) {
   return true;
 }
 
-/** Gets the reply to a chat's last message. `instead` is the earlier version it stands beside. */
-async function reply(conversation, model, instead) {
+/**
+ * Gets the reply to a chat's last message. `instead` is the earlier version it stands beside, or with `from` the
+ * same one, which it goes on from and then replaces.
+ */
+async function reply(conversation, model, instead, from) {
   let history = [...conversation.messages];
-  const answer = { id: uuid(), role: "assistant", text: "", pending: true };
+  const { text = "", reasoning, web: found, artifacts, at: began } = from ?? {};
+  const answer = { id: uuid(), role: "assistant", text, reasoning, web: structuredClone(found), artifacts, arriving: from?.id ?? "", pending: true };
+  const nothing = () => (from ? answer.text === text && answer.reasoning === reasoning && answer.web?.steps.length === found?.steps.length : isEmpty(answer));
+  let cut;
   addMessage(conversation, answer);
   const controller = new AbortController();
   const work = { controller, answer };
@@ -1178,7 +1192,7 @@ async function reply(conversation, model, instead) {
   let compaction = conversation.compaction;
   let sizes;
   const compactHistory = async (context, force) => {
-    const plan = sizes.planFor({ chat: conversation, model, messages: history, compaction, context, force, instructions: instructionsOf(conversation) });
+    const plan = sizes.planFor({ chat: conversation, model, messages: history, compaction, context, force, from, instructions: instructionsOf(conversation) });
     if (!plan) return false;
     setPhase("compacting");
     const result = await (await loadFolding()).compact({ model, messages: history, compaction, ...plan, context, signal: controller.signal, post });
@@ -1195,7 +1209,7 @@ async function reply(conversation, model, instead) {
   const detached = await runs.supported();
   let ended = null;
   const runPost = (body, signal) => runs.response({
-    create: { route: "chat/completions", body, place: placeOf(conversation, answer) },
+    create: { route: "chat/completions", body, place: placeOf(conversation, answer, from) },
     signal,
     onEnd: (run) => {
       ended = run;
@@ -1227,6 +1241,12 @@ async function reply(conversation, model, instead) {
     const { runChat } = await loadTurn();
     const chat = () => runChat({
       web,
+      context: sizes.contextWindow(storage, model),
+      goOn: from && sizes.goingOn(from, sizes.contextWindow(storage, model)),
+      think: sizes.thinks(conversation, model),
+      cut(how) {
+        cut = sizes.cutOf({ storage, model, messages: history, answer, ...how });
+      },
       preferences: conversation.settings,
       instructions: instructionsOf(conversation),
       model: full,
@@ -1266,7 +1286,11 @@ async function reply(conversation, model, instead) {
       const size = e instanceof Error && !streamed && !controller.signal.aborted ? sizes.overflowContext(e.message) : null;
       if (!size) throw e;
       sizes.learnContext(storage, model.id, size);
-      if (!(await compactHistory(size, true))) throw e;
+      if (!(await compactHistory(size, true))) {
+        if (!from) throw e;
+        Object.assign(from, { cut: "full", at: Date.now() });
+        throw new Error("The model has no room left to go on with this answer.");
+      }
       protocol = await chat();
     }
     // What was read isn't sent again: the reply says what mattered.
@@ -1277,29 +1301,26 @@ async function reply(conversation, model, instead) {
       Object.assign(answer, interruptReply(answer, steered ? "Interrupted" : "Stopped"));
       delete answer.protocol;
       outcome = steered ? "" : "Stopped";
-      if (!steered && instead && isEmpty(answer)) dropMessage(conversation, answer, instead);
+      if (!steered && instead && nothing()) dropMessage(conversation, answer, instead);
     } else {
       outcome = "Reply failed";
       const message = e instanceof TypeError ? "LocalBase couldn’t be reached. Check the connection and retry." : e.message;
-      if (isEmpty(answer)) dropMessage(conversation, answer, instead);
+      const none = nothing();
+      if (none) dropMessage(conversation, answer, instead);
       else answer.interrupted = true;
       // A session that ended (here or at the edge) needs a reload, not a retry.
       queueMicrotask(() => fail(conversation, () => e instanceof SessionRequiredError
         ? showError(message, () => location.reload(), "Reload")
-        : ended?.status === "interrupted" && answer.text
-          ? showError(message, () => continueReply(conversation), "Continue")
-          : answer.text
-            // The reply is still there, with its own Try again; this only says what happened.
-            ? showError(isRefusal(e) ? message : "The reply stopped before it finished.")
-            : showFailure(e, () => retry(conversation))));
+        : answer.text && !none
+          // The reply is still there, with its own Continue and Try again; this only says what happened.
+          ? showError(ended?.status === "interrupted" || isRefusal(e) ? message : "The reply stopped before it finished.")
+          : showFailure(e, () => retry(conversation, !!from))));
     }
   } finally {
     clearInterval(tick);
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
-    delete answer.pending;
-    delete answer.pendingText;
-    settle(conversation, work);
+    settle(conversation, work, cut, from, began);
     if (outcome === "Reply finished" && conversation === active) offerSaving().catch(() => {});
     if (outcome && (outcome !== "Reply failed" || conversation !== active)) announce(conversation === active ? outcome + (extra?.said(answer, page) ?? "") : `${outcome} in ${conversation.title}`);
     // Pick up model changes made elsewhere after each send.
@@ -1325,10 +1346,22 @@ async function offerSaving() {
 
 const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifacts?.length && !answer.web;
 
-/** The work of a chat has ended. A message that steered it may have started the next already. */
-function settle(conversation, work) {
+/**
+ * The work of a chat has ended. A message that steered it may have started the next already. `cut` says that its
+ * answer ran out of room. `from` is the one it went on from, which goes unless that has changed since `began`, the
+ * time it had ended: then another tab was still getting it.
+ */
+function settle(conversation, work, cut, from, began) {
   if (live.get(conversation.id) === work) live.delete(conversation.id);
-  if (work.answer) work.answer.at = Date.now();
+  const { answer } = work;
+  if (answer) {
+    answer.at = Date.now();
+    answer.cut = cut;
+    delete answer.arriving;
+    delete answer.pending;
+    delete answer.pendingText;
+    if (began && from?.at === began && conversation.all.includes(answer)) dropMessage(conversation, from, answer);
+  }
   // A tab that waits for this reply finds it saved.
   save(conversation).finally(() => {
     work.over = true;
@@ -1344,17 +1377,9 @@ function settle(conversation, work) {
 }
 
 // Where a run's "Generating…" pill returns to, and what re-attaching fills.
-function placeOf(conversation, answer) {
-  return { href: `/app/chat?conversation=${conversation.id}`, label: conversation.title, conversation: conversation.id, answer: answer.id };
-}
-
-// A reply stopped by the gateway (restart, memory, time limit) keeps its
-// text; Continue asks for the rest as a new turn.
-function continueReply(conversation) {
-  if (liveHere() || conversation !== active) return;
-  errorBox.replaceChildren();
-  cancelEdit();
-  send("Continue from where you stopped.");
+// had is how much of the answer was there before the run.
+function placeOf(conversation, answer, from) {
+  return { href: `/app/chat?conversation=${conversation.id}`, label: conversation.title, conversation: conversation.id, answer: answer.id, from: from?.id, began: from?.at, had: [answer.text.length, answer.reasoning?.length ?? 0] };
 }
 
 // Finds the replies that were running or finished while this page was away: the open chat's first, and
@@ -1384,10 +1409,18 @@ async function collect() {
     else if (runs.ACTIVE.has(run.status)) waiting.add(chat.id);
   }
   renderConversations();
+  // One that was arriving and has no run any more.
+  for (const chat of [...conversations]) for (const answer of chat.all) {
+    if (answer.arriving === undefined || live.has(chat.id) || runs.runOf(found, answer)) continue;
+    const { giveUp } = await loadReplay();
+    if (!(await giveUp({ chat, answer, runs, locks: navigator.locks, name: lockName(answer), busy: () => live.has(chat.id) }))) continue;
+    save(chat);
+    show(chat);
+  }
 }
 
-// Follows a reply again, replaying it from the start into its message. Earlier tool rounds of that
-// reply are not replayed. If that brings nothing new, the message is as it was.
+const loadReplay = () => import("./chat-replay.js");
+// Follows a reply again. If what does so can't be loaded, the reply stays as it is, to be found again.
 async function reattach(run, conversation, answer) {
   const controller = new AbortController();
   const work = { controller, answer };
@@ -1405,65 +1438,40 @@ async function reattach(run, conversation, answer) {
     setBusy();
     return render(follow);
   }
-  const { text, reasoning, web, interrupted, at } = answer;
-  const before = { text, reasoning, web, interrupted, at };
-  const putBack = () => {
-    Object.assign(answer, before);
-    delete work.answer; // it didn't end now
-  };
-  Object.assign(answer, { text: "", pending: true, pendingText: "Reconnecting…" });
-  delete answer.reasoning;
-  delete answer.interrupted;
-  delete answer.at;
-  if (conversation === active) render();
-  else renderConversations();
-  setBusy();
-  let ended = null;
+  const from = conversation.all.find((m) => m.id === run.place.from);
+  const isOpen = () => conversation === active;
   let frame = 0;
-  const update = () => {
-    if (!frame) frame = requestAnimationFrame(() => {
-      frame = 0;
-      if (conversation === active) rerenderMessage(answer);
-    });
-  };
+  let end = {};
   try {
     await loadExtra();
-    const response = await runs.response({ id: run.id, after: "", signal: controller.signal, onEnd: (last) => (ended = last) });
-    const calls = await streamText(response, (t) => {
-      answer.text += t;
-      update();
-    }, (t) => {
-      answer.reasoning = (answer.reasoning ?? "") + t;
-      update();
+    end = await (await loadReplay()).replay({
+      run, runs, work,
+      begun() {
+        if (isOpen()) render();
+        else renderConversations();
+        setBusy();
+      },
+      changed() {
+        frame ||= requestAnimationFrame(() => {
+          frame = 0;
+          if (isOpen()) rerenderMessage(answer);
+        });
+      },
     });
-    // It was about to use a tool, and what follows was never asked for.
-    if (calls.length) answer.interrupted = true;
-    if (text.length > answer.text.length && text.startsWith(answer.text)) putBack();
-    announce(conversation === active ? "Reply finished" : `Reply finished in ${conversation.title}`);
-  } catch (e) {
-    const removed = e.status === 404; // another tab has got it, and what that keeps comes here
-    const isNew = store.isFurther(answer, before);
-    if (!isNew) Object.assign(answer, { text, reasoning });
-    if (controller.signal.aborted) {
-      Object.assign(answer, interruptReply(answer, "Stopped"));
-      announce("Stopped");
-    } else {
-      if (!isNew && (at || removed)) putBack();
-      else answer.interrupted = true;
-      if (!removed) fail(conversation, () => ended?.status === "interrupted" && answer.text
-        ? showError(e.message, () => continueReply(conversation), "Continue")
-        : showFailure(e, () => retry(conversation)));
-    }
-  } finally {
-    if (frame) cancelAnimationFrame(frame);
-    delete answer.pending;
-    delete answer.pendingText;
-    settle(conversation, work);
-    if (ended) {
-      collected.add(answer.id);
-      runs.dismiss(run.id).catch(() => {});
-      if (waiting.size) collect();
-    }
+  } catch {
+    delete work.answer;
+  }
+  cancelAnimationFrame(frame);
+  const { ended, cut, said, error } = end;
+  if (said) announce(isOpen() || said === "Stopped" ? said : `${said} in ${conversation.title}`);
+  if (error) fail(conversation, () => ended?.status === "interrupted" && answer.text
+    ? showError(error.message)
+    : showFailure(error, () => retry(conversation)));
+  settle(conversation, work, cut, from, run.place.began);
+  if (ended) {
+    collected.add(answer.id);
+    runs.dismiss(run.id).catch(() => {});
+    if (waiting.size) collect();
   }
 }
 
@@ -1479,10 +1487,11 @@ async function continueInNew(last) {
   announce("Continuing in a new chat");
 }
 
-/** Another answer to the last message. The one there is stays, as an earlier version. */
-async function retry(conversation) {
+/** Another answer to the last message. The one there is stays, as an earlier version, or is gone on from. */
+async function retry(conversation, goOn) {
   await filesReady;
-  if (liveHere() || conversation !== active || tooMany()) return;
+  if (await elsewhere(conversation)) render(follow);
+  if (liveHere() || waiting.has(conversation.id) || conversation !== active || tooMany()) return;
   errorBox.replaceChildren();
   const model = readyModel(conversation);
   if (!model) return;
@@ -1490,7 +1499,7 @@ async function retry(conversation) {
   const old = last?.role === "assistant" ? last : undefined;
   if (old) branchAt(conversation, old);
   used(conversation);
-  reply(conversation, model, old);
+  reply(conversation, model, old, goOn && old);
 }
 
 // Folds all but the newest turn into a summary on request.

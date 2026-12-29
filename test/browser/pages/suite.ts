@@ -18,6 +18,7 @@ import { OFFICE_JOURNEYS } from "./officeJourneys.ts"
 import { PDF_JOURNEYS } from "./pdfJourneys.ts"
 import { RECORDING_JOURNEYS } from "./recordingJourneys.ts"
 import { report, type Results } from "./report.ts"
+import { ROOM_JOURNEYS } from "./roomJourneys.ts"
 import { takeScreenshots } from "./screenshots.ts"
 import { SEARCH_JOURNEYS } from "./searchJourneys.ts"
 import { selfTest } from "./selfTest.ts"
@@ -52,6 +53,7 @@ const chosenJourneys = () => {
     ...RECORDING_JOURNEYS,
     ...WEB_JOURNEYS,
     ...TOOL_JOURNEYS,
+    ...ROOM_JOURNEYS,
     ...STEP_JOURNEYS
   ]
   const only = list("E2E_JOURNEYS")
@@ -86,7 +88,7 @@ const checkApp = async (lab: Lab, withJourneys: boolean, matrix: Matrix | undefi
   const signedIn = await travel(SIGN_IN.name, tab, () => SIGN_IN.run(setting))
   if (signedIn.failure !== undefined) throw new Error("signing in failed, so nothing else can run")
   const outcomes: Array<Outcome> = [signedIn]
-  if (process.env.E2E_PART === "screenshots") await takeScreenshots(tab)
+  if (process.env.E2E_PART === "screenshots") await takeScreenshots(tab, lab.dir)
   if (withJourneys) {
     for (const { name, run } of chosenJourneys()) outcomes.push(await travel(name, tab, () => run(setting)))
   }

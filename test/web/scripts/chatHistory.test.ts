@@ -22,6 +22,29 @@ const file = { id: "f", name: "a.png", kind: "image", size: 3 }
 describe("a saved chat", () => {
   const reread = (chat: object) => store.parseChat(JSON.parse(JSON.stringify(store.storedChat(chat))))
 
+  test("keeps why a reply stopped early and whether its model thinks first, and nothing else for them", () => {
+    const cut = (id: string, value: unknown) => message(id, "assistant", "part", { cut: value, rest: { text: "x" } })
+    const back = reread(chatOf([cut("1", "room"), cut("2", "full"), cut("3", "else")], { think: "on" }))
+    expect([back.think, ...back.all.map((m: any) => m.cut)]).toEqual(["on", "room", "full", undefined])
+    expect(back.all[0].rest).toBeUndefined()
+    const arriving = reread(chatOf([message("1", "assistant", "", { arriving: "" }), cut("2", "room")])).all
+    expect(arriving.map((m: any) => m.arriving)).toEqual(["", undefined])
+    expect(reread(chatOf([message("1", "user", "hi")], { think: "yes" })).think).toBeUndefined()
+  })
+
+  test("keeps the end of long thoughts that an answer is still to be made of, and else their start", () => {
+    const reasoning = `first ${"x".repeat(60_000)} so: 4`
+    const kept = (more: object) => {
+      const once = reread(chatOf([message("1", "assistant", "", { reasoning, ...more })]))
+      const [{ reasoning: back }] = reread(once).all
+      expect([back.length, once.all[0].reasoning]).toEqual([20_001, back])
+      return [back.startsWith("first"), back.endsWith("so: 4")]
+    }
+    expect(kept({ cut: "room" })).toEqual([false, true])
+    expect(kept({ cut: "room", text: "It is" })).toEqual([true, false])
+    expect(kept({})).toEqual([true, false])
+  })
+
   test("comes back with every version, and names its files without their content", () => {
     const attached = message("1", "user", "see", { attachments: [{ ...file, url: "data:secret" }], extra: "x" })
     const chat = chatOf([], { pinned: true, extra: "x" })

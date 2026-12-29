@@ -18,6 +18,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Attach a recording in Chat and ask about it.** Your transcription model writes it out once, with times, so an answer can say when something was said, and it works with every chat model. MP3, M4A, WAV, OGG, FLAC, WebM and the sound of MP4 videos, up to 90 minutes. LocalBase says at the start how much fits, and that a transcript holds only words: not who says them, nor tone or music. See [recordings](docs/documents.md#recordings).
 - **One file that can't be read no longer costs the others.** Choose several in Chat, and those that can be read are attached. LocalBase names the rest, with the reasons.
 - **Instructions:** tell the model how to answer, for one chat or for every chat, under Chat settings.
+- **Think before answering:** a switch in Chat's model list, for models that can answer either way. It is remembered with the chat and off until you turn it on. Thinking can help a small model with sums and puzzles, but takes several times as long.
 - **Export a chat as Markdown**, and back up or restore every chat in Settings.
 - **Chat offers to keep chats on this device** once, after a first reply. It stays off unless you choose it.
 - **Chat can search the web,** through a SearXNG of your own. It is off until an administrator enters its address in Settings, or with `local-base configure --web-search`, and off in each chat until you turn it on. The model searches by itself, or shows you the words first. Answers have numbered links and a list of sources. LocalBase makes the requests, without cookies or its name, and logs no searches. Page text is treated as untrusted. See [web search](docs/web-search.md).
@@ -109,6 +110,8 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Memory is shown in GiB, and downloads, files and disk space in GB.** Pages and commands mixed the two, so the same model had two sizes.
 - **The Backends page starts with what this computer can use.** Backends for other computers are in a list of their own.
 - **Pages work again right after an update** behind a proxy that caches scripts, such as Cloudflare. The browser could mix scripts of two versions, and buttons, such as the chat model menu, then did nothing.
+- **An answer that runs out of room says so,** also after a reload, and "Continue" goes on where it stopped, inside a table or code too. When the model spent all its room on thinking, Chat says that and offers "Answer now". When the answer fills all the model can hold, Chat says that it can't go on.
+- **Long answers in Chat no longer stop at 4,096 tokens.** They can use what is left of the model's context, up to 32,768 tokens, and thinking gets at most half of that. API requests without a limit still stop at 4,096.
 - **Chat says why a reply was refused.** When a model has no room to load or fails to start, the message now gives the reason and the figures, not only "The reply stopped before it finished."
 - **No gap under the message box on iPhone** after the keyboard closes, and the latest message and the fields of Chat's sheets stay in view while it is open.
 - **A transcript that failed can be tried again** while its recording is still kept, without choosing or recording it again.
