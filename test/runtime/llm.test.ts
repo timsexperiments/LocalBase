@@ -3,10 +3,12 @@
 // What only the chat runtime does; the lifecycle it shares with media is in lifecycle.test.ts.
 import { expect, test } from "bun:test"
 import { Deferred, Effect, Exit } from "effect"
+import { ChildProcess } from "effect/process"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { primary } from "../../src/catalog/spec.ts"
-import { footprint } from "../../src/memory/host.ts"
+import { footprintWith } from "../../src/memory/host.ts"
+import { spawner } from "../../src/memory/process.ts"
 import { probeLlamaServer } from "../../src/runtime/capabilities.ts"
 import { failure } from "../../src/runtime/errors.ts"
 import { emptyConfig } from "../../src/store/config.ts"
@@ -64,9 +66,9 @@ test("beside an NVIDIA GPU a refusal says which memory was short", async () => {
 }, 30_000)
 
 test.skipIf(process.platform !== "darwin")("reading a process's memory can be cut short", async () => {
-  const began = Date.now()
-  expect((await run(footprint(process.pid).pipe(Effect.timeoutOption(1))))._tag).toBe("None")
-  expect(Date.now() - began).toBeLessThan(500)
+  const sp = await run(spawner)
+  const endless = { ...sp, spawn: () => sp.spawn(ChildProcess.make("sleep", ["600"])) }
+  expect((await run(footprintWith(endless)(process.pid).pipe(Effect.timeoutOption(1))))._tag).toBe("None")
 })
 
 test("capabilities that cannot be stored are not silent", async () => {

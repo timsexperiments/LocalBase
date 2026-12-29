@@ -8,9 +8,8 @@ import { Data, Effect, Semaphore } from "effect"
 import { quoted } from "../termsafe/termsafe.ts"
 import { AdmissionError, admissionError, type AdmissionDiagnostics, type AdmissionFields } from "./admission.ts"
 import type { Demand } from "./estimate.ts"
-import { footprintWith, type HostProvider, type Snapshot, type Topology } from "./host.ts"
+import { footprintWith, hostHasNvidia, type HostProvider, type Snapshot, type Topology } from "./host.ts"
 import { spawner } from "./process.ts"
-import { nvidiaPresentWith } from "./specs.ts"
 import { GIB, systemBytes } from "./estimate.ts"
 
 /** A pool reserve: max(percent of capacity, minimum GiB). */
@@ -133,7 +132,7 @@ export interface ControllerOptions {
   readonly bypass: boolean
   /** Measures a resident runtime's footprint: the host's own, else footprint. */
   readonly sampler: (pid: number) => Effect.Effect<number | undefined>
-  /** Whether the host has an NVIDIA GPU: the host's answer, else NVIDIAPresent. */
+  /** Whether the host has an NVIDIA GPU. */
   readonly nvidia: () => boolean
 }
 
@@ -165,12 +164,8 @@ export class Controller {
     return Effect.gen(function* () {
       const sp = yield* spawner
       const sampler = host.footprint ?? footprintWith(sp)
-      let nvidia = host.nvidiaPresent
-      if (nvidia === undefined) {
-        const present = yield* nvidiaPresentWith(sp)
-        nvidia = () => present
-      }
-      return new Controller({ host, system, bypass, sampler, nvidia })
+      const nvidia = yield* hostHasNvidia(host, sp)
+      return new Controller({ host, system, bypass, sampler, nvidia: () => nvidia })
     })
   }
 

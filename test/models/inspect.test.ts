@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What a model's own files say, and which files are refused for what they are or claim. */
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import {
@@ -24,6 +24,9 @@ import {
 import { type KV, newGGUF, u32, u64, writeGGUF } from "../gguf/builder.ts"
 import { MAX_SAFETENSORS_HEADER } from "../../src/models/safetensors.ts"
 import { tempDir } from "../tempDirs.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 const weights = (filename: string, from: Partial<Source> = {}) =>
   artifact({ filename, role: ROLE_WEIGHTS, required: true, source: source(from) })

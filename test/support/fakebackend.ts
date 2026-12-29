@@ -71,7 +71,7 @@ for (let i = 0; i < args.length; i++) {
   if (flag === "--device" || flag === "--require-gpu-pci") {
     const asked = args[++i]!
     gpu = gpus.find(({ device, pci }) => asked === device || asked === pci)
-    if (gpu === undefined) {
+    if (gpu === undefined && asked !== "none") {
       say(`error: no GPU is ${asked}`)
       process.exit(1)
     }

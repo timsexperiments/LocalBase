@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, test } from "bun:test"
+import { expectWorkInStep } from "../../growth.ts"
 import { script } from "./support.ts"
 
 const { parse } = await script("markdown")
@@ -43,22 +44,24 @@ describe("a reply", () => {
     const depth = (n: any): number =>
       typeof n !== "object" ? 0 : 1 + Math.max(0, ...Object.values(n).map((child) => depth(child)))
 
-    test.each<[string, string]>([
-      ["quotes", ">".repeat(100_000)],
-      ["quotes and lists", "> - ".repeat(5000) + "end"],
-      ["bullets", "* + ".repeat(5000) + "end"],
-      ["numbers", "1. ".repeat(5000) + "end"],
-      ["indented lists", Array.from({ length: 500 }, (_, i) => `${"  ".repeat(i)}- end`).join("\n")],
-      ["marks", "**a _b ~~c ".repeat(300) + "end" + "~~ _ **".repeat(300)],
-      ["closed marks", "*_".repeat(2000) + "end" + "_*".repeat(2000)],
-      ["marks in a table", `| a |\n|---|\n| ${"*_".repeat(2000)}end${"_*".repeat(2000)} |`],
-      ["marks in a heading", `# ${"~~*".repeat(2000)}end${"*~~".repeat(2000)}`]
-    ])("%s are cut off, and keep their words", (name, markdown) => {
-      const start = performance.now()
-      const blocks = parse(markdown)
-      expect(performance.now() - start).toBeLessThan(1000)
+    // An indented list of n levels is some n² long, so its size here is its length.
+    const indented = (length: number) =>
+      Array.from({ length: Math.sqrt(length) }, (_, i) => `${"  ".repeat(i)}- end`).join("\n")
+    test.each<[string, number, (n: number) => string]>([
+      ["quotes", 100_000, (n) => ">".repeat(n)],
+      ["quotes and lists", 5000, (n) => "> - ".repeat(n) + "end"],
+      ["bullets", 5000, (n) => "* + ".repeat(n) + "end"],
+      ["numbers", 5000, (n) => "1. ".repeat(n) + "end"],
+      ["indented lists", 250_000, indented],
+      ["marks", 300, (n) => "**a _b ~~c ".repeat(n) + "end" + "~~ _ **".repeat(n)],
+      ["closed marks", 2000, (n) => "*_".repeat(n) + "end" + "_*".repeat(n)],
+      ["marks in a table", 2000, (n) => `| a |\n|---|\n| ${"*_".repeat(n)}end${"_*".repeat(n)} |`],
+      ["marks in a heading", 2000, (n) => `# ${"~~*".repeat(n)}end${"*~~".repeat(n)}`]
+    ])("%s are cut off, keep their words, and take time in step with their length", async (name, size, make) => {
+      const blocks = parse(make(size))
       expect(depth(blocks)).toBeLessThan(250)
       if (name !== "quotes") expect(text(blocks)).toContain("end")
+      await expectWorkInStep(size, make, parse)
     })
 
     test("leaves what people write as it was", () => {
@@ -74,12 +77,9 @@ describe("a reply", () => {
     ["code", "`a` and "],
     ["runs of backticks", "`a``b```c "],
     ["links that never close", "[a]( "]
-  ])("a long paragraph of %s takes time in step with its length", (_, words) => {
-    const text = words.repeat(20_000)
-    const start = performance.now()
-    parse(text)
-    expect(performance.now() - start).toBeLessThan(5000)
-  })
+  ])("a long paragraph of %s takes time in step with its length", (_, words) =>
+    expectWorkInStep(20_000, (n) => words.repeat(n), parse)
+  )
 
   test.each([
     ["***a** b*", "<b>*a</b> b*"],
@@ -95,10 +95,6 @@ describe("a reply", () => {
     expect(parse(markdown)[0].c.map(show).join("")).toBe(shown)
   })
 
-  test("parses hostile input quickly", () => {
-    const markdown = ("*a " + "b ".repeat(2000) + "\n").repeat(50) + "_".repeat(5000)
-    const start = performance.now()
-    parse(markdown)
-    expect(performance.now() - start).toBeLessThan(500)
-  })
+  test("long lines and runs of marks take time in step with their length", () =>
+    expectWorkInStep(2000, (n) => ("*a " + "b ".repeat(n) + "\n").repeat(50) + "_".repeat(2.5 * n), parse))
 })

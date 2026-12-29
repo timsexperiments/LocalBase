@@ -3,6 +3,7 @@
 /** Detached runs through a whole gateway: what outlives its client and what doesn't. */
 import { afterEach, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { TestClock } from "effect/testing"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { PERMISSIONS } from "../../../src/auth/auth.ts"
@@ -80,9 +81,9 @@ test("a run whose model can never fit, or whose body no run may hold, has failed
   ])
 })
 
-test("stopping the runs and closing ends promptly, and may be done twice", async () => {
+test("stopping the runs and closing waits for nothing when there are none, and may be done twice", async () => {
   const g = await newGateway({ noAuth: true })
-  const started = Date.now()
-  await Effect.runPromise(Effect.all([g.server.stopRuns(0), g.server.close(), g.server.close()]))
-  expect(Date.now() - started).toBeLessThan(2000)
+  const stops = Effect.all([g.server.stopRuns(60_000), g.server.close(), g.server.close()])
+  // On a clock that stands still, any wait would never end.
+  await Effect.runPromise(stops.pipe(Effect.provide(TestClock.layer())))
 })

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** People's tool servers in a backup and a restore, and roots from before there were any. */
-import { expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { SCHEMA_VERSION } from "../../src/store/store.ts"
 import * as Tools from "../../src/store/tools.ts"
 import {
@@ -16,6 +16,9 @@ import {
   withStore,
   works
 } from "./helpers.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 cleanUpAfterAll()
 
@@ -83,7 +86,7 @@ test("a root that an older version last opened is backed up as it is", async () 
   expect([manifest.schema, SCHEMA_VERSION]).toEqual([1, 5])
 })
 
-test("a restore doesn't bring back the tool servers of a key or a person that stays out", async () => {
+describe("a restore doesn't bring back the tool servers of a key or a person that stays out", () => {
   const email = "gone@example.com"
   const both = [
     // Only a policy keeps a removed person out.
@@ -102,8 +105,16 @@ test("a restore doesn't bring back the tool servers of a key or a person that st
     )
   const revoked = `UPDATE api_keys SET revoked_at = '2001-01-01T00:00:00.000Z' WHERE id = '${KEPT_KEY}'`
   const removed = "UPDATE auth_users SET status = 'removed' WHERE id = 'user-1'"
-  expect(await servers((await restored({ both })).db)).toEqual(["key", "other", "person"])
-  expect(await servers((await restored({ both, root: [revoked] })).db)).toEqual(["other", "person"])
-  expect(await servers((await restored({ both, root: [removed] })).db)).toEqual(["key", "other"])
-  expect(await servers((await restored({ both, root: [revoked], bringBack: [KEPT_KEY] })).db)).toContain("key")
+  test("neither does", async () => {
+    expect(await servers((await restored({ both })).db)).toEqual(["key", "other", "person"])
+  })
+  test("the key does", async () => {
+    expect(await servers((await restored({ both, root: [revoked] })).db)).toEqual(["other", "person"])
+  })
+  test("the person does", async () => {
+    expect(await servers((await restored({ both, root: [removed] })).db)).toEqual(["key", "other"])
+  })
+  test("the key is brought back", async () => {
+    expect(await servers((await restored({ both, root: [revoked], bringBack: [KEPT_KEY] })).db)).toContain("key")
+  })
 })

@@ -56,6 +56,13 @@ test.each([
   expect(hardwareStatus(specs(computer))).toStartWith(verdict)
 })
 
+test("doctor's verdict doesn't count an NVIDIA GPU the engine can't use", () => {
+  const verdict = hardwareStatus(specs({ ramGb: 32, nvidiaGpus }), nvidiaGpus[0]!.name)
+  expect(verdict).toStartWith(
+    `⚠️ The engine can't use ${nvidiaGpus[0]!.name}, so chat and embedding models run on the CPU`
+  )
+})
+
 test("a refusal's message has its figures", () => {
   const figures = { requestedBytes: 12 * GIB, availableBytes: 30 * GIB, reserveBytes: 9 * GIB, pendingBytes: GIB }
   expect(admissionError({ reason: "system-memory", ...figures }).message).toBe(

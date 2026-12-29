@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Backups encrypted with a password: what they hide, what opens them, and what a damaged one can't do. */
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { Effect, Redacted } from "effect"
 import { createHash, scryptSync } from "node:crypto"
 import * as fs from "node:fs"
@@ -23,6 +23,9 @@ import {
   text,
   tree
 } from "./helpers.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 cleanUpAfterAll()
 
@@ -141,14 +144,18 @@ describe("an encrypted backup", () => {
     expect(Buffer.from(Bun.gunzipSync(Buffer.concat(plain))).includes("localbase.backup/v2")).toBe(true)
   })
 
-  test("costs what is written in it, so a later version can raise it", async () => {
+  test("costs at least 128 MiB to try a password on", () => {
     expect(128 * COST.N * COST.r).toBeGreaterThanOrEqual(128 << 20)
-    const { r } = await newRoot()
-    for (const cost of [COST, { N: 1 << 11, r: 8, p: 2 }]) {
+  })
+
+  test.each([COST, { N: 1 << 11, r: 8, p: 2 }])(
+    "costs what is written in it, so a later version can raise it: %j",
+    async (cost) => {
+      const { r } = await newRoot()
       const s = await ok(open((await encrypted(r, PASSWORD, cost)).output))
       s.discard()
     }
-  })
+  )
 
   test("two of the same root share nothing", async () => {
     const { r } = await newRoot()

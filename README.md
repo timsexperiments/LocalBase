@@ -63,7 +63,7 @@ bun run build
 | Linux ARM64 | The gateway runs, but LocalBase has a model runtime only for transcription |
 | macOS Intel | The gateway runs, but LocalBase has no model runtimes for it |
 
-[What runs where](docs/platforms.md) says what has actually been run, and what nobody has tried yet, such as NVIDIA hardware.
+[What runs where](docs/platforms.md) says what has actually been run, and what nobody has tried yet, such as most graphics cards.
 
 **Memory** decides what you can run. LocalBase keeps at least 8 GiB free for the system, so the smallest chat model needs about 13 GiB free, and the larger ones much more. `local-base models catalog --fits` lists what fits your computer. See [the memory reserve](docs/memory-reserve-guide.md).
 

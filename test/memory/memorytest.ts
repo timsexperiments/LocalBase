@@ -35,14 +35,14 @@ export const demand = (gb: number): Demand => {
 
 export const RESERVE: Reserve = { percent: 15, minimumGB: 8 }
 
-/** A controller over a host, sampler and NVIDIA answer fixed, without spawning anything. */
+/** A controller over a host without an NVIDIA GPU, without spawning anything. */
 export const controllerOf = (h: HostProvider, reserve: Reserve = RESERVE, bypass = false): Controller =>
   new Controller({
     host: h,
     system: reserve,
     bypass,
     sampler: h.footprint ?? (() => Effect.succeed(undefined)),
-    nvidia: h.nvidiaPresent ?? (() => false)
+    nvidia: () => false
   })
 
 /** A unified host of 64 GiB, 52 GiB for the GPU, and its controller, which reserves 9.6 GiB. */

@@ -8,7 +8,7 @@ import { environment, valueOf } from "../conf/environment.ts"
 import { inherited } from "../childenv/childenv.ts"
 import { GIB, MIB } from "./estimate.ts"
 import { output, type Spawner, spawner } from "./process.ts"
-import { sysctlInt } from "./specs.ts"
+import { type GPUMemory, gpuMemoryNowWith, nvidiaPresentWith, sysctlInt } from "./specs.ts"
 import { jsonReader, whole, flag, text } from "../shared/schema.ts"
 
 /**
@@ -54,9 +54,15 @@ export interface HostProvider {
   readonly reportsPressure?: boolean
   /** A host that measures its processes' footprints itself (tests use fixed figures). */
   readonly footprint?: (pid: number) => Effect.Effect<number | undefined>
-  /** A host that says itself whether it has an NVIDIA GPU. */
-  readonly nvidiaPresent?: () => boolean
+  /** The NVIDIA GPUs of a host that is not this computer. */
+  readonly gpus?: Effect.Effect<ReadonlyArray<GPUMemory>>
 }
+
+/** The host's NVIDIA GPUs and their memory now. */
+export const hostGpus = (h: HostProvider, sp: Spawner) => h.gpus ?? gpuMemoryNowWith(sp)
+
+export const hostHasNvidia = (h: HostProvider, sp: Spawner): Effect.Effect<boolean> =>
+  h.gpus === undefined ? nvidiaPresentWith(sp) : Effect.map(h.gpus, (gpus) => gpus.length > 0)
 
 // ---- darwin -------------------------------------------------------------------------------------
 
@@ -242,7 +248,8 @@ const readLabHost = (path: string) => {
 
 /**
  * The lab's host: topology read once, as on a real machine; availability on every sample. A file
- * that cannot be read later is an unavailable measurement; one that cannot be read now fails.
+ * that cannot be read later is an unavailable measurement; one that cannot be read now fails. It has no
+ * NVIDIA GPU, whatever this computer has.
  */
 export const labHost = (path: string): Effect.Effect<HostProvider, LabHostError> =>
   Effect.suspend(() => {
@@ -256,6 +263,7 @@ export const labHost = (path: string): Effect.Effect<HostProvider, LabHostError>
     return Effect.succeed({
       topology: () => topo,
       reportsPressure: f.unified, // as a Mac does
+      gpus: Effect.succeed([]),
       snapshot: Effect.sync(() => {
         const now = readLabHost(path)
         return typeof now === "string" ? UNAVAILABLE : { available: now.availableBytes, pressure: now.pressure }

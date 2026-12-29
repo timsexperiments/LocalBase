@@ -9,8 +9,9 @@ import { installation } from "../catalog/download.ts"
 import { doesMoreThan, hasCapability, isDecision, isEmbedding, totalArtifactBytes, type Spec } from "../catalog/spec.ts"
 import { ineligible } from "../conf/conf.ts"
 import { reserveBytes } from "../memory/controller.ts"
-import { type HostProvider, machineMemory } from "../memory/host.ts"
-import { type GPUMemory, gpuMemoryNow, plannedGpu } from "../memory/specs.ts"
+import { hostGpus, type HostProvider, machineMemory } from "../memory/host.ts"
+import { spawner } from "../memory/process.ts"
+import { plannedGpu } from "../memory/specs.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
 import type { Root } from "../root/root.ts"
 import { observedFit } from "../runtime/fit.ts"
@@ -54,8 +55,6 @@ export interface TaskRoot {
   readonly catalog: Catalog
   readonly config: Config
   readonly host: HostProvider
-  /** Replaces nvidia-smi (tests). */
-  readonly gpus?: ReadonlyArray<GPUMemory>
 }
 
 // The root need not exist yet. Do not create it just to measure free space.
@@ -88,7 +87,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
           "Unknown catalog model ID. Check models catalog. For a library import, use its exact ID in your client."
       })
     const topology = e.host.topology()
-    const gpu = topology.unified ? undefined : plannedGpu(e.gpus ?? (yield* gpuMemoryNow))
+    const gpu = topology.unified ? undefined : plannedGpu(yield* hostGpus(e.host, yield* spawner))
     const { available, pressure } = yield* e.host.snapshot
     const policy = e.config.systemReserve
     const reserve = reserveBytes({ percent: policy.percent, minimumGB: policy.minimumGb }, topology.systemCapacity)

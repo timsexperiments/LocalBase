@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Cutting a secret out of what a server says: every form of it, and never slowly. */
 import { expect, test } from "bun:test"
+import { expectWorkLike } from "../growth.ts"
 import { MAX_LAYERS, withoutSecret } from "../../src/tools/secret.ts"
 
 const MARK = "[the secret]"
@@ -49,22 +50,26 @@ test("it finds what a plain search finds, in text made to look nearly right", ()
   }
 })
 
-test("no secret and text together make it slow", () => {
-  const size = 4 << 20
+test("a longer secret takes no more time, whatever the text", async () => {
+  const size = 1 << 20
   const fill = (part: string) => part.repeat(Math.ceil(size / part.length)).slice(0, size)
-  const many = "a".repeat(4095)
-  for (const [secret, text] of [
-    [many + "b", fill("a")],
-    [many + "b", fill("a".repeat(4094) + "b")],
-    ["a".repeat(2047) + "b" + "a".repeat(2048), fill(many + "b")],
-    [many + "b", fill("\\u0061")],
-    ["\\".repeat(4095) + "x", fill("\\")],
-    ["\\".repeat(4095) + "x", fill("\\u005c")],
-    ["a".repeat(4096), fill("a")],
-    ["a".repeat(6), fill("aaaaaa ")]
-  ] as const) {
-    const at = performance.now()
-    withoutSecret(secret)(text)
-    expect(performance.now() - at).toBeLessThan(2000) // about 0.1 s; the pattern this replaced took a minute
+  const a = (n: number) => "a".repeat(n)
+  const slashes = (n: number) => "\\".repeat(n)
+  for (const hostile of [
+    (n: number) => [a(n - 1) + "b", fill("a")],
+    (n: number) => [a(n - 1) + "b", fill(a(n - 2) + "b")],
+    (n: number) => [a(n / 2 - 1) + "b" + a(n / 2), fill(a(n - 1) + "b")],
+    (n: number) => [a(n - 1) + "b", fill("\\u0061")],
+    (n: number) => [slashes(n - 1) + "x", fill("\\")],
+    (n: number) => [slashes(n - 1) + "x", fill("\\u005c")],
+    (n: number) => [a(n), fill("a")],
+    (n: number) => [a(n), fill(a(n) + " ")]
+  ] as ReadonlyArray<(n: number) => [string, string]>) {
+    const [short, long] = [hostile(128), hostile(4096)]
+    const cut = ([secret, text]: [string, string]) => withoutSecret(secret)(text)
+    await expectWorkLike(
+      () => cut(short),
+      () => cut(long)
+    )
   }
 })

@@ -69,7 +69,7 @@ test("a CPU backend, and a computer without an NVIDIA GPU, start as they are", a
   expect(await run(onPlannedGpu([], targetOn("llama-server/v1", "vulkan"), true, plain))).toBe(plain)
 })
 
-test("a GPU Vulkan does not list refuses a model that needs it, and no other", async () => {
+test("a GPU Vulkan does not list refuses a model that needs it, and leaves others the CPU, not another GPU", async () => {
   setEnv({ GGML_FAKE_GPUS: vulkanGpus(a10) })
   const target = targetOn("llama-server/v1", "vulkan")
   const refusal = async (name: string) => await failureOf(onPlannedGpu(gpus, target, true, { ...command(), name }))
@@ -78,7 +78,7 @@ test("a GPU Vulkan does not list refuses a model that needs it, and no other", a
     message: expect.not.stringContaining("chat model")
   })
   expect(await refusal("llama-server")).toMatchObject({ message: expect.stringContaining("for a chat model") })
-  expect((await run(onPlannedGpu(gpus, target, false, command()))).args).toEqual(["-m", "x"])
+  expect((await run(onPlannedGpu(gpus, target, false, command()))).args).toEqual(["-m", "x", "--device", "none"])
 })
 
 test.each([

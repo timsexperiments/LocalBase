@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, test } from "bun:test"
+import { expectWorkInStep } from "../../growth.ts"
 import { script } from "./support.ts"
 
 const { appendDictation, encodePcm16Wav, dictationForm } = await script("dictation")
@@ -69,16 +70,17 @@ describe("the context of a dictation", () => {
   })
 
   test.each([
-    ["encoded data", "aB+/".repeat(20_000)],
-    ["dots", "a.".repeat(40_000)],
-    ["quotes", "'-".repeat(40_000)],
-    ["backticks", "`a".repeat(40_000)],
-    ["long words", `${"a_".repeat(95)} `.repeat(420)],
-    ["at signs", "a@".repeat(40_000)]
-  ])("takes no time over 80 KB of %s", (_, text) => {
-    const began = performance.now()
-    expect(dictationContext([text, "Siobhan"])).toContain("Siobhan")
-    expect(performance.now() - began).toBeLessThan(1000)
+    ["encoded data", "aB+/"],
+    ["dots", "a."],
+    ["quotes", "'-"],
+    ["backticks", "`a"],
+    ["long words", `${"a_".repeat(95)} `],
+    ["at signs", "a@"]
+  ])("over 80 KB of %s takes time in step with its length", async (_, unit) => {
+    const make = (length: number) => unit.repeat(length / unit.length)
+    const context = (text: string) => dictationContext([text, "Siobhan"])
+    expect(context(make(80_000))).toContain("Siobhan")
+    await expectWorkInStep(80_000, make, context)
   })
 
   test("keeps the newest names when there are too many", () => {

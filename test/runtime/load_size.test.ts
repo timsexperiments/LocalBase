@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A chat model loads smaller, then into the reserve, before it is refused for memory.
 import { expect, test } from "bun:test"
-import { Effect } from "effect"
 import { join } from "node:path"
 import { primary } from "../../src/catalog/spec.ts"
 import { AdmissionError } from "../../src/memory/admission.ts"
@@ -12,7 +11,7 @@ import { hostPlacement } from "../../src/runtime/hostPlacement.ts"
 import { IdleRecovery } from "../../src/runtime/recovery.ts"
 import type { Config } from "../../src/store/config.ts"
 import { writeMoEGGUF } from "../placement/placementtest.ts"
-import { controller, MODEL_A, MODEL_B, newTestLLM, run, StepHost, use } from "./llmtest.ts"
+import { controller, MODEL_A, MODEL_B, newTestLLM, NO_ENGINE, run, StepHost, use } from "./llmtest.ts"
 import { addPeer } from "./servicetest.ts"
 
 class Mac extends StepHost {
@@ -82,8 +81,7 @@ test.each([
   const { m, models, store } = await newTestLLM(memory)
   const { filename, expectedSizeBytes } = primary(m.d.catalog.byId(MODEL_B)!)!
   writeMoEGGUF(join(models, filename), expectedSizeBytes)
-  const gpus = () => Effect.succeed([])
-  m.setPlacementSource(await run(hostPlacement({ store, deviceId: "d", platform: CPU_ONLY, memory, gpus })))
+  m.setPlacementSource(await run(hostPlacement({ store, deviceId: "d", platform: CPU_ONLY, memory, ...NO_ENGINE })))
   m.setConfig({ ...m.config(), ctxSize: 32768 })
   expect(await use(m, MODEL_B)).toBeUndefined()
   expect(m.running().plan?.reduced).toBe(true)

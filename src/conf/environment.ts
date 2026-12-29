@@ -304,7 +304,7 @@ export const environment = {
   }),
   labHostFile: variable("LOCALBASE_LAB_HOST_FILE", path, "", {
     audience: "development",
-    help: "JSON file that stands in for this computer's memory"
+    help: "JSON file that stands in for this computer's memory. No NVIDIA GPU is looked for"
   }),
   labStopStuck: variable("LOCALBASE_LAB_STOP_STUCK", text("text"), "", {
     audience: "development",

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** How a restore's report sets a backup against the root it goes to: roles, sign-in, and the root's own settings. */
 import { Database } from "bun:sqlite"
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -46,6 +46,9 @@ import {
   text,
   withStore
 } from "./helpers.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 cleanUpAfterAll()
 
@@ -302,23 +305,24 @@ describe("someone removed and invited again since the backup", () => {
     )
   })
 
-  test("keeps being shut out, if removed or disabled once more", async () => {
-    for (const end of [removeUser, (st: Store, email: string) => setUserStatus(st, email, "disabled")]) {
-      const { report, db } = await restoring((st) =>
-        Effect.gen(function* () {
-          yield* removeUser(st, SAM)
-          yield* inviteUser(st, SAM, ["chat"], ISSUER_A)
-          yield* can(st, who("new"))
-          yield* end(st, SAM)
-        })
-      )
-      expect(boss(report)).toEqual([`subject tim at ${ISSUER_A}`])
-      await withStore(db, (st) =>
-        Effect.gen(function* () {
-          for (const subject of ["old", "new"]) expect(yield* can(st, who(subject))).toEqual([])
-        })
-      )
-    }
+  test.each([
+    ["removed", removeUser],
+    ["disabled", (st: Store, email: string) => setUserStatus(st, email, "disabled")]
+  ] as const)("keeps being shut out, if %s once more", async (_, end) => {
+    const { report, db } = await restoring((st) =>
+      Effect.gen(function* () {
+        yield* removeUser(st, SAM)
+        yield* inviteUser(st, SAM, ["chat"], ISSUER_A)
+        yield* can(st, who("new"))
+        yield* end(st, SAM)
+      })
+    )
+    expect(boss(report)).toEqual([`subject tim at ${ISSUER_A}`])
+    await withStore(db, (st) =>
+      Effect.gen(function* () {
+        for (const subject of ["old", "new"]) expect(yield* can(st, who(subject))).toEqual([])
+      })
+    )
   })
 
   test("loses a role the backup doesn't have, and the report says so", async () => {

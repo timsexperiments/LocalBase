@@ -29,6 +29,34 @@ export interface LlmCommand {
 const asFailure = (e: unknown): RuntimeFailure =>
   typeof e === "object" && e !== null && "_tag" in e ? (e as RuntimeFailure) : failure(errorText(e))
 
+/** Whether t runs on a llama-server that LocalBase finds or installs. */
+const findsLlamaServer = (t: Target | undefined): boolean =>
+  t === undefined ||
+  (t.backend.adapter === "llama-server/v1" && (t.backend.launch?.command ?? "") === "" && runsHere(t.backend))
+
+/** The llama-server that runs t, installed if need be. */
+const llamaServer = Effect.fnUntraced(function* (source: LlmCommandSource, life: Life, t: Target | undefined) {
+  if (source.binary !== "") return source.binary
+  if (t === undefined) {
+    return yield* life.bound(ensureBinary(source.runtimesDir, "llama-server")).pipe(Effect.mapError(asFailure))
+  }
+  const d = t.backend
+  if (d.runtime === undefined) return yield* failure(`${d.name} has no executable`)
+  const bin = yield* life
+    .bound(ensureBinary(source.runtimesDir, d.runtime.executable))
+    .pipe(Effect.mapError((e) => failure(`${d.name} is not installed on this device: ${errorText(e)}`)))
+  if (!d.runtime.managed && !cpuOnlyBackend(d)) {
+    return yield* failure(
+      `${d.name} has no managed package for this platform; register a build of it as a custom backend`
+    )
+  }
+  return bin
+})
+
+/** Installs the llama-server that runs t, which placement asks for the GPUs it can use. */
+export const installEngine = (source: LlmCommandSource, life: Life, t: Target | undefined) =>
+  findsLlamaServer(t) ? Effect.asVoid(llamaServer(source, life, t)) : Effect.void
+
 export const llmCommand = Effect.fnUntraced(function* (
   source: LlmCommandSource,
   life: Life,
@@ -43,13 +71,7 @@ export const llmCommand = Effect.fnUntraced(function* (
     health: "/health",
     access: bearerKey("LLAMA_API_KEY")
   })
-  if (t === undefined) {
-    const bin =
-      source.binary !== ""
-        ? source.binary
-        : yield* life.bound(ensureBinary(source.runtimesDir, "llama-server")).pipe(Effect.mapError(asFailure))
-    return llama(bin, planArgs(plan, arm))
-  }
+  if (t === undefined) return llama(yield* llamaServer(source, life, t), planArgs(plan, arm))
   const d = t.backend
   if (!runsHere(d)) return yield* failure(`${d.name} has no build for ${platformName()}`)
   if (d.adapter === "llama-server/v1") {
@@ -58,19 +80,7 @@ export const llmCommand = Effect.fnUntraced(function* (
     if (cpu && (plan.placement === undefined || !plan.placement.args.includes("-ngl"))) args.push("-ngl", "0")
     const custom = d.launch?.command ?? ""
     if (custom !== "") return llama(custom, args)
-    if (source.binary === "" && d.runtime === undefined) return yield* failure(`${d.name} has no executable`)
-    const bin =
-      source.binary !== ""
-        ? source.binary
-        : yield* life
-            .bound(ensureBinary(source.runtimesDir, d.runtime!.executable))
-            .pipe(Effect.mapError((e) => failure(`${d.name} is not installed on this device: ${errorText(e)}`)))
-    if (d.runtime !== undefined && !d.runtime.managed && source.binary === "" && !cpu) {
-      return yield* failure(
-        `${d.name} has no managed package for this platform; register a build of it as a custom backend`
-      )
-    }
-    return llama(bin, args)
+    return llama(yield* llamaServer(source, life, t), args)
   }
   if (d.adapter === "process-openai/v1" && d.launch !== undefined) {
     const l = d.launch
