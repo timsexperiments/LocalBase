@@ -245,6 +245,26 @@ export const abandonedIn = (dir: string): Array<string> => {
   return out
 }
 
+/** What a backup is called in its working directory, until it is linked to its own name. */
+export const WORKING_NAME = "archive"
+
+/**
+ * Takes away the working name of a finished backup whose process was killed before it could. A file with two names
+ * is refused, since the other may be someone's way to change it. No data goes: it is the same file.
+ */
+export const dropWorkingName = (file: string, info: fs.Stats): void => {
+  for (const dir of abandonedIn(dirname(file))) {
+    const name = join(dir, WORKING_NAME)
+    const other = lstat(name)
+    if (!other?.isFile() || other.dev !== info.dev || other.ino !== info.ino) continue
+    try {
+      fs.unlinkSync(name)
+    } catch {
+      // Then the file is refused, which says what to do.
+    }
+  }
+}
+
 /** Lists what killed runs left around a root, for doctor. It removes nothing. */
 export const abandoned = (rootDir: string): Array<string> => [
   ...abandonedIn(dirname(rootDir)),
