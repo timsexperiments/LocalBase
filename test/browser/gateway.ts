@@ -156,6 +156,10 @@ const ggufHeader = () =>
     .put(u32(4), u32(262144))
     .bytes()
 
+/** What a model can be shown is read from its projector's header. */
+const projectorHeader = () =>
+  newGGUF(0, 2).kv("general.architecture", "clip").kv("clip.has_vision_encoder", true).bytes()
+
 const createRoot = (dir: string, installed: Models) =>
   Effect.runPromise(
     Effect.scoped(
@@ -177,7 +181,8 @@ const createRoot = (dir: string, installed: Models) =>
           const models = root.modelsDir(model.kind)
           mkdirSync(models, { recursive: true, mode: 0o700 })
           for (const { filename, expectedSizeBytes } of model.artifacts) {
-            writeFileSync(join(models, filename), model.kind === "llm" ? ggufHeader() : "", { mode: 0o600 })
+            const header = filename.includes("mmproj") ? projectorHeader() : ggufHeader()
+            writeFileSync(join(models, filename), model.kind === "llm" ? header : "", { mode: 0o600 })
             truncateSync(join(models, filename), expectedSizeBytes)
           }
           // Without checksums no peak is recorded, so the fake's small footprint never replaces the

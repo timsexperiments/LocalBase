@@ -213,7 +213,7 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
 
       const sent = await sendAndSee(tab)
       const mark = ": a scan, read by a model that can get words and numbers wrong]"
-      const read = `hello from ${SEEING} (max_tokens=2000)`
+      const read = "hello from Qwen3.6-35B-A3B-UD-IQ4_NL_XL.gguf (max_tokens=2000)"
       for (const text of [
         "[Page 1]\n\nThe minutes of the meeting.",
         `[Page 2${mark}\n\n${read}`,
