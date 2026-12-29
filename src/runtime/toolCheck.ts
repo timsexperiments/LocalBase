@@ -13,6 +13,7 @@ import type { Store } from "../store/handle.ts"
 import type { ToolSubject } from "../store/records.ts"
 import type { Endpoint } from "./access.ts"
 import type { SpareTime } from "./supervisor.ts"
+import { ToolUse } from "./toolUse.ts"
 
 /** Tries begun, however they ended. After these a model stays unknown until its file, template or engine changes. */
 export const MAX_TRIES = 12
@@ -27,7 +28,9 @@ const QUESTIONS = [
   "Report the number 318. Do it with the tool you were given, not in words."
 ] as const
 
+/** Streamed, because the engine only notices at its next piece of a stream that nobody is waiting any more. */
 const question = (nth: number) => ({
+  stream: true,
   messages: [{ role: "user", content: QUESTIONS[nth % QUESTIONS.length] }],
   tools: [
     {
@@ -51,38 +54,37 @@ const question = (nth: number) => ({
 /** "call": a valid call, whatever the number. "none": an answer without one. "unclear": it says neither. */
 export type Answer = "call" | "none" | "unclear"
 
-const isValid = (call: unknown): boolean => {
-  const fn = isObject(call) ? call["function"] : undefined
-  if (!isObject(fn) || fn["name"] !== TOOL || typeof fn["arguments"] !== "string") return false
-  try {
-    const args: unknown = JSON.parse(fn["arguments"])
-    return isObject(args) && typeof args["number"] === "number"
-  } catch {
-    return false
+/** Reads a whole event stream. One that broke off or reports an error has no finish reason, so it is unclear. */
+export const readAnswer = (use: ToolUse, events: string): Answer => {
+  let finish: unknown
+  for (const line of events.split("\n")) {
+    const data = line.startsWith("data:") ? line.slice(5).trim() : "[DONE]"
+    if (data === "[DONE]") continue
+    const event: unknown = JSON.parse(data)
+    if (!isObject(event)) return "unclear"
+    use.observe(event)
+    const choice: unknown = Array.isArray(event["choices"]) ? event["choices"][0] : undefined
+    if (isObject(choice)) finish = choice["finish_reason"] ?? finish
   }
-}
-
-export const readAnswer = (body: unknown): Answer => {
-  const choice: unknown = isObject(body) && Array.isArray(body["choices"]) ? body["choices"][0] : undefined
-  const message = isObject(choice) ? choice["message"] : undefined
-  if (!isObject(choice) || !isObject(message)) return "unclear"
-  const calls = message["tool_calls"]
-  if (Array.isArray(calls) && calls.length > 0) return calls.some(isValid) ? "call" : "unclear"
-  return choice["finish_reason"] === "stop" ? "none" : "unclear"
+  if (finish === undefined) return "unclear"
+  if (use.tried()) return use.called((args) => typeof args["number"] === "number") ? "call" : "unclear"
+  return finish === "stop" ? "none" : "unclear"
 }
 
 const localFetch = makeFetch(TRY_LIMIT_MS)
 
 const ask = ({ baseUrl, headers }: Endpoint, nth: number): Effect.Effect<Answer> =>
   Effect.tryPromise(async (signal) => {
+    const asked = question(nth)
     const answer = await localFetch(`${baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify(question(nth)),
+      body: JSON.stringify(asked),
       signal
     })
-    const body: unknown = await answer.json()
-    return answer.status === 200 ? readAnswer(body) : "unclear"
+    const events = await answer.text()
+    const use = ToolUse.of(asked)
+    return answer.status === 200 && use !== undefined ? readAnswer(use, events) : "unclear"
   }).pipe(Effect.orElseSucceed((): Answer => "unclear"))
 
 /**

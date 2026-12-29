@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Notices when a model really calls one of the tools a request offers it, which shows that it can. */
-import { isObject } from "../../shared/guards.ts"
-import { get, type Obj } from "./validate.ts"
+import { isObject } from "../shared/guards.ts"
+
+type Obj = Readonly<Record<string, unknown>>
 
 /** Longer arguments aren't kept, so such a call shows nothing. */
 const MAX_ARGUMENTS = 64 << 10
@@ -19,8 +20,8 @@ export class ToolUse {
 
   /** undefined when nothing can be learned: no tools, or a call the engine is told to force. */
   static of(req: Obj): ToolUse | undefined {
-    const tools = get(req, "tools")
-    const choice = get(req, "tool_choice")
+    const tools = req["tools"]
+    const choice = req["tool_choice"]
     if (!Array.isArray(tools) || (choice !== undefined && choice !== "auto")) return undefined
     const names = new Set(tools.map(nameOf).filter((name) => name !== ""))
     return names.size === 0 ? undefined : new ToolUse(names)
@@ -45,12 +46,18 @@ export class ToolUse {
     }
   }
 
+  /** Whether there was any call, of whatever kind. */
+  tried(): boolean {
+    return this.calls.size > 0
+  }
+
   /** Whether a finished answer has a call that can be run: of a tool it was offered, with readable arguments. */
-  called(): boolean {
+  called(fits: (args: Obj) => boolean = () => true): boolean {
     return [...this.calls.values()].some(({ name, args }) => {
       if (!this.offered.has(name) || args.length > MAX_ARGUMENTS) return false
       try {
-        return isObject(JSON.parse(args))
+        const read: unknown = JSON.parse(args)
+        return isObject(read) && fits(read)
       } catch {
         return false
       }

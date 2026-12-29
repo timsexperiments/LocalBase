@@ -3,8 +3,6 @@
 /** Finding out by trying whether a model uses tools: what each answer means, and when a try may run. */
 import { expect, test } from "bun:test"
 import { Effect, Option } from "effect"
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
 import { primary } from "../../src/catalog/spec.ts"
 import { can, capabilitiesFor } from "../../src/runtime/capabilities.ts"
 import { type LLMDeps } from "../../src/runtime/llm.ts"
@@ -13,36 +11,26 @@ import type { SpareTime } from "../../src/runtime/supervisor.ts"
 import { checkTools, MAX_TRIES } from "../../src/runtime/toolCheck.ts"
 import type { ToolCheck } from "../../src/store/records.ts"
 import { openStore, serveLocal } from "../effects.ts"
-import {
-  controller,
-  MODEL_A,
-  MODEL_B,
-  newTestLLM,
-  run,
-  sleep,
-  StepHost,
-  tempDir,
-  use,
-  waitFor,
-  withEnv
-} from "./llmtest.ts"
+import { controller, MODEL_A, MODEL_B, newTestLLM, run, sleep, StepHost, use, waitFor, withEnv } from "./llmtest.ts"
 import { capture } from "./logs.ts"
 import { addPeer } from "./servicetest.ts"
 
 const SUBJECT = { modelId: "m", artifactSha256: "a".repeat(64), engine: "e1", template: "t1" }
 
-type Reply = unknown | ((request: Request) => Promise<Response>)
-const reply = (message: object, finish_reason: string) => ({
-  choices: [{ index: 0, finish_reason, message: { role: "assistant", ...message } }]
-})
-const calling = (name: string, args: string) =>
-  reply(
-    { content: null, tool_calls: [{ id: "c", type: "function", function: { name, arguments: args } }] },
-    "tool_calls"
-  )
+type Reply = string | ((request: Request) => Promise<Response>)
+/** A stream of these pieces. */
+const reply = (finish_reason: string | null, ...deltas: ReadonlyArray<object>) =>
+  [...deltas.map((delta) => ({ delta, finish_reason: null })), { delta: {}, finish_reason }]
+    .map((choice) => `data: ${JSON.stringify({ choices: [{ index: 0, ...choice }] })}\n\n`)
+    .join("") + "data: [DONE]\n\n"
+/** A call whose arguments come in two pieces, as an engine sends them. */
+const calling = (name: string, args: string, finish: string | null = "tool_calls") => {
+  const piece = (fn: object) => ({ tool_calls: [{ index: 0, function: fn }] })
+  return reply(finish, piece({ name, arguments: args.slice(0, 5) }), piece({ arguments: args.slice(5) }))
+}
 const WORKS = calling("report_number", '{"number":42}')
-const TEXT = reply({ content: '{"name":"report_number","arguments":{"number":42}}' }, "stop")
-const CUT = reply({ content: "Let me think" }, "length")
+const TEXT = reply("stop", { content: '{"name":"report_number",' }, { content: '"arguments":{"number":42}}' })
+const CUT = reply("length", { content: "Let me think" })
 
 const atOnce: SpareTime = (work) => Effect.asSome(work)
 
@@ -53,8 +41,7 @@ const engine = async (...replies: ReadonlyArray<Reply>) => {
   const { url } = serveLocal(async (request) => {
     const next = replies[Math.min(asked.length, replies.length - 1)]
     asked.push(await request.json())
-    if (typeof next === "function") return next(request)
-    return typeof next === "string" ? new Response(next) : Response.json(next)
+    return typeof next === "function" ? next(request) : new Response(next)
   })
   const check = (spare = atOnce, subject = SUBJECT) =>
     run(checkTools(store, { baseUrl: url, headers: {} }, subject, spare))
@@ -81,8 +68,15 @@ test.each<[string, ReadonlyArray<Reply>, ToolCheck]>([
     { usesTools: undefined, misses: 0, tries: 1 }
   ],
   ["no JSON", ["<html>"], { usesTools: undefined, misses: 0, tries: 1 }],
-  ["no choices", [{ choices: [] }], { usesTools: undefined, misses: 0, tries: 1 }],
-  ["an error", [async () => Response.json(WORKS, { status: 500 })], { usesTools: undefined, misses: 0, tries: 1 }]
+  [
+    "a stream that broke off",
+    [calling("report_number", '{"number":42}', null)],
+    { usesTools: undefined, misses: 0, tries: 1 }
+  ],
+  ["an error in the stream", ['data: {"error":{"message":"no"}}\n\n'], { usesTools: undefined, misses: 0, tries: 1 }],
+  ["a broken event", ["data: {\n\n"], { usesTools: undefined, misses: 0, tries: 1 }],
+  ["no choices", ['data: {"choices":[]}\n\n'], { usesTools: undefined, misses: 0, tries: 1 }],
+  ["an error", [async () => new Response(WORKS, { status: 500 })], { usesTools: undefined, misses: 0, tries: 1 }]
 ])("%s", async (_name, replies, want) => {
   const e = await engine(...replies)
   await e.check()
@@ -94,7 +88,7 @@ test("each question differs, asks calmly and says nothing of the person", async 
   await e.check()
   expect(new Set(e.asked.map((q) => q.messages[0].content)).size).toBe(3)
   for (const q of e.asked) {
-    expect(q).toMatchObject({ temperature: 0, chat_template_kwargs: { enable_thinking: false } })
+    expect(q).toMatchObject({ stream: true, temperature: 0, chat_template_kwargs: { enable_thinking: false } })
     expect(q.messages).toHaveLength(1)
   }
 })
@@ -136,15 +130,13 @@ test("another engine or template starts again, and a call in use outweighs the t
 // ---- in a running LocalBase --------------------------------------------------------------------
 
 const newRuntime = async (deps: Partial<LLMDeps> = {}, host = new StepHost(50)) => {
-  const log = join(tempDir(), "chats")
   const logs = capture()
   const llm = await newTestLLM(controller(host), { spareAfterMs: 50, ...deps }, logs.layer)
   const sha = primary(llm.m.d.catalog.byId(MODEL_A)!)!.sha256
   return {
     ...{ ...llm, logs },
     /** Loads the model as a request does, with this environment. */
-    load: (env: Record<string, string> = {}) => withEnv({ GGML_FAKE_CHAT_LOG: log, ...env }, () => use(llm.m, MODEL_A)),
-    tries: () => (existsSync(log) ? readFileSync(log, "utf8").split("report_number").length > 1 : false),
+    load: (env: Record<string, string> = {}) => withEnv(env, () => use(llm.m, MODEL_A)),
     known: () => run(llm.store.toolCheckFor(MODEL_A, sha)),
     says: async () => {
       const spec = llm.m.d.catalog.byId(MODEL_A)!

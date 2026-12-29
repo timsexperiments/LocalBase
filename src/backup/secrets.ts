@@ -230,12 +230,11 @@ export const busyMessage = (rootDir: string, retry: string, err: unknown): strin
 export const databaseVersion = (dbPath: string, o: Options) =>
   withReadOnly(dbPath, o, ({ sql }) => Store.schemaVersion(sql)).pipe(Effect.mapError(wrap("reading the database")))
 
-/** Whether a database has tool servers at all: one that an older version made doesn't. */
-export const hasTools = (sql: SqlClient.SqlClient) =>
-  Effect.map(
-    count(sql, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'tool_servers'`),
-    (n) => n > 0
-  )
+/** Whether a database has this table: one that an older version made lacks the newer ones. */
+const hasTable = (sql: SqlClient.SqlClient, name: string) =>
+  Effect.map(count(sql, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '${name}'`), (n) => n > 0)
+
+export const hasTools = (sql: SqlClient.SqlClient) => hasTable(sql, "tool_servers")
 
 /** Rows that are not settings. They are dropped when a backup is written and again on restore. */
 export const ROWS_LEFT_OUT: ReadonlyArray<string> = [
@@ -283,7 +282,9 @@ export const selectedModels = (dbPath: string, o: Options) =>
 /** Removes what a backup and a restored root must never hold. */
 export const dropRows = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
-    for (const t of ROWS_LEFT_OUT) yield* exec(sql, `DELETE FROM ${t}`).pipe(Effect.mapError(wrap(t)))
+    for (const t of ROWS_LEFT_OUT) {
+      if (yield* hasTable(sql, t)) yield* exec(sql, `DELETE FROM ${t}`).pipe(Effect.mapError(wrap(t)))
+    }
     // So that start shows a first-run link again, on a root everyone is signed out of.
     yield* exec(sql, `DELETE FROM settings WHERE key = 'access.first-run-link-shown'`)
     // What the last check for a newer version found: a file's own answer would show as available.

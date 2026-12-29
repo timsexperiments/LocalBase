@@ -16,7 +16,7 @@ import { compareBytes } from "../../shared/order.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { CurrentRecorder } from "../httpx/recorder.ts"
 import { milliseconds, round2 } from "../httpx/timing.ts"
-import type { ToolUse } from "./toolUse.ts"
+import type { ToolUse } from "../../runtime/toolUse.ts"
 import type { Obj } from "./validate.ts"
 
 /** What the request asks of the model, as `gen_ai.operation.name`. */
