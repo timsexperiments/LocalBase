@@ -128,6 +128,8 @@ export interface Resident<D extends LoadDetails> extends Backend {
   /** The backend selection it was started with; a different one restarts it. */
   readonly key: string
   readonly load: Load<D>
+  /** Requests it has been given to. */
+  served: number
 }
 
 /** Log attributes that place a memory refusal in a switch. */
@@ -372,6 +374,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
   const grant = (waiter: Waiter, resident: Resident<D>) => {
     removeQueued(queue, waiter)
     state.active++
+    resident.served++
     if (waiter.dispatched === 0) waiter.dispatched = Date.now()
     waiter.lease = leaseOf(waiter, resident)
     Metric.withAttributes(Metrics.queueWait, { runtime, "gen_ai.request.model": waiter.model }).updateUnsafe(
@@ -615,7 +618,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
       life: switchLife,
       failed
     })
-    return { ...backend, key, load }
+    return { ...backend, key, load, served: 0 }
   })
 
   /** Makes a started backend current, unless its switch was ended meanwhile. */

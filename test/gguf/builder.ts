@@ -85,3 +85,17 @@ export const writeGGUF = (path: string, values: Readonly<Record<string, KV>>, si
   fs.writeFileSync(path, headerOf(values), { mode: 0o600 })
   if (fs.statSync(path).size < size) fs.truncateSync(path, size)
 }
+
+/** Gives a test model's sparse file a header that says how much memory its conversations take. */
+export const writeShape = (path: string) =>
+  writeGGUF(
+    path,
+    {
+      "general.architecture": "qwen2",
+      "qwen2.block_count": 28,
+      "qwen2.embedding_length": 1536,
+      "qwen2.attention.head_count": 12,
+      "qwen2.attention.head_count_kv": 2
+    },
+    fs.statSync(path).size
+  )

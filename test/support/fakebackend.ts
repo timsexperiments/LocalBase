@@ -17,6 +17,7 @@
  * - GGML_FAKE_CHAT_LOG=<path> gets each chat's body and traceparent header as one JSON line.
  * - GGML_FAKE_TOOL_CALLS makes every chat model one whose template has tools.
  * - GGML_FAKE_USES_TOOLS makes every chat model call the first tool it is offered, with a garbled number.
+ * - GGML_FAKE_TOKENS is how many tokens it says it has read, 100 unless set.
  * - GGML_FAKE_VIDEO_LOG=<path> gets each submitted video job's body as one JSON line.
  * - GGML_FAKE_TRANSCRIPTION_LOG=<path> gets each transcription's text fields as one JSON line.
  * - GGML_FAKE_USAGE is what it answers to --help, in place of whisper-server's options for speech.
@@ -121,6 +122,8 @@ const routes: Record<string, Handler> = {
   "GET /health": () => text('{"status":"ok"}'),
   "GET /": () => text("ok"),
   "GET /props": props,
+  "GET /metrics": () =>
+    text(`llamacpp:prompt_tokens_total ${process.env["GGML_FAKE_TOKENS"] ?? 100}\nllamacpp:tokens_predicted_total 0\n`),
   "POST /v1/chat/completions": chat(name),
   "POST /v1/embeddings": embeddings(name),
   "POST /v1/systemone": decisions(name),

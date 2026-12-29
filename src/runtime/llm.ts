@@ -43,7 +43,7 @@ import {
   switchPreflight
 } from "./supervisor.ts"
 import { type Target, targetTask } from "./target.ts"
-import { checkTools } from "./toolCheck.ts"
+import { checkTools, heldBytes } from "./toolCheck.ts"
 
 export type { DefaultChoice } from "./defaultModel.ts"
 
@@ -257,8 +257,11 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     unproven.set(resident, subject)
     // The catalog says it shouldn't be used with tools, which one call of a simple one doesn't refute.
     if (d.catalog.effectiveUnsupported(spec).some((u) => u.id === "tool-calling")) return
-    // Without a prompt cache the engine would forget the chat it holds, and the next message would wait for it.
-    if (plan.promptCacheMiB > 0) yield* checkTools(store, resident, subject, spare)
+    const { geometry, kvType, promptCacheMiB } = plan
+    if (geometry === undefined) return
+    const fits = (tokens: number, tries: number) =>
+      heldBytes(geometry, kvType, { tokens, tries, requests: resident.served }) <= promptCacheMiB * 2 ** 20
+    yield* checkTools(store, resident, subject, spare, fits)
   })
 
   /** Notes that the running model called a tool for someone, which settles that it can. */

@@ -3,14 +3,17 @@
 /** Finding out by trying whether a model uses tools: what each answer means, and when a try may run. */
 import { expect, test } from "bun:test"
 import { Effect, Option } from "effect"
+import { join } from "node:path"
 import { primary } from "../../src/catalog/spec.ts"
+import type { Geometry } from "../../src/gguf/gguf.ts"
 import { can, capabilitiesFor } from "../../src/runtime/capabilities.ts"
 import { type LLMDeps } from "../../src/runtime/llm.ts"
 import { IdleRecovery } from "../../src/runtime/recovery.ts"
 import type { SpareTime } from "../../src/runtime/supervisor.ts"
-import { checkTools, MAX_TRIES } from "../../src/runtime/toolCheck.ts"
+import { checkTools, heldBytes, MAX_TRIES } from "../../src/runtime/toolCheck.ts"
 import type { ToolCheck } from "../../src/store/records.ts"
 import { openStore, serveLocal } from "../effects.ts"
+import { writeShape } from "../gguf/builder.ts"
 import { controller, MODEL_A, MODEL_B, newTestLLM, run, sleep, StepHost, use, waitFor, withEnv } from "./llmtest.ts"
 import { capture } from "./logs.ts"
 import { addPeer } from "./servicetest.ts"
@@ -36,17 +39,19 @@ const atOnce: SpareTime = (work) => Effect.asSome(work)
 
 /** An engine that gives these replies in turn, the last one for ever. check() is one load of its model. */
 const engine = async (...replies: ReadonlyArray<Reply>) => {
+  let counters = "# HELP\nllamacpp:prompt_tokens_total 90\nllamacpp:tokens_predicted_total 10\n"
   const store = await openStore()
   const asked: Array<any> = []
   const { url } = serveLocal(async (request) => {
+    if (request.url.endsWith("/metrics")) return new Response(counters)
     const next = replies[Math.min(asked.length, replies.length - 1)]
     asked.push(await request.json())
     return typeof next === "function" ? next(request) : new Response(next)
   })
-  const check = (spare = atOnce, subject = SUBJECT) =>
-    run(checkTools(store, { baseUrl: url, headers: {} }, subject, spare))
+  const check = (spare = atOnce, fits = (_tokens: number, _tries: number) => true) =>
+    run(checkTools(store, { baseUrl: url, headers: {} }, SUBJECT, spare, fits))
   const known = () => run(store.toolCheckFor(SUBJECT.modelId, SUBJECT.artifactSha256))
-  return { store, asked, check, known }
+  return { store, asked, check, known, counts: (text: string) => (counters = text) }
 }
 
 test.each<[string, ReadonlyArray<Reply>, ToolCheck]>([
@@ -127,12 +132,70 @@ test("another engine or template starts again, and a call in use outweighs the t
   expect((await e.known())?.usesTools).toBe(true)
 })
 
+test("no try is made, or counted, when the chats the engine holds may not fit beside it", async () => {
+  const full = await engine(TEXT)
+  const seen: Array<[number, number]> = []
+  // Room for two tries.
+  await full.check(atOnce, (tokens, tries) => seen.push([tokens, tries]) <= 2)
+  expect(seen).toEqual([
+    [100, 1],
+    [100, 2],
+    [100, 3]
+  ])
+  expect(await full.known()).toEqual({ usesTools: undefined, misses: 2, tries: 2 })
+  // The next load goes on from there.
+  await full.check()
+  expect((await full.known())?.usesTools).toBe(false)
+  const silent = await engine(TEXT)
+  silent.counts("")
+  await silent.check()
+  expect([silent.asked.length, await silent.known()]).toEqual([0, undefined])
+})
+
+test("what an engine needs to put chats aside is never estimated below what it took", () => {
+  const MIB = 2 ** 20
+  const shape = (o: Partial<Geometry>): Geometry => ({
+    ...{
+      architecture: "x",
+      blockCount: 1,
+      fullKVHeads: 0,
+      swaKVHeads: 0,
+      slidingWindow: 0,
+      keyLength: 0,
+      valueLength: 0
+    },
+    ...{
+      swaKeyLength: 0,
+      swaValueLength: 0,
+      q8Compatible: true,
+      recurrentBytesPerSlot: 0,
+      contextLength: 0,
+      decisionType: ""
+    },
+    ...o
+  })
+  const gemma = shape({
+    ...{ fullKVHeads: 8, keyLength: 512, valueLength: 512 },
+    ...{ swaKVHeads: 320, swaKeyLength: 256, swaValueLength: 256, slidingWindow: 1024 }
+  })
+  const coder = shape({ fullKVHeads: 56, keyLength: 128, valueLength: 128 })
+  const held = (g: Geometry, tokens: number, requests: number) =>
+    heldBytes(g, "q8_0", { tokens, requests, tries: 1 }) / MIB
+  // Measured with Gemma 4 12B after five requests: 2,254 MiB, which its engine dropped.
+  expect(held(gemma, 5190, 5)).toBeGreaterThan(2254)
+  expect(held(gemma, 5060, 1)).toBeLessThan(2048)
+  // One without a sliding window keeps no such points, so many requests are fine.
+  expect(held(coder, 30_000, 50)).toBeLessThan(2048)
+})
+
 // ---- in a running LocalBase --------------------------------------------------------------------
 
 const newRuntime = async (deps: Partial<LLMDeps> = {}, host = new StepHost(50)) => {
   const logs = capture()
   const llm = await newTestLLM(controller(host), { spareAfterMs: 50, ...deps }, logs.layer)
-  const sha = primary(llm.m.d.catalog.byId(MODEL_A)!)!.sha256
+  const weights = primary(llm.m.d.catalog.byId(MODEL_A)!)!
+  const sha = weights.sha256
+  writeShape(join(llm.models, weights.filename))
   return {
     ...{ ...llm, logs },
     /** Loads the model as a request does, with this environment. */
@@ -228,10 +291,17 @@ test.each<[string, (r: Runtime) => Promise<unknown>]>([
 )
 
 test("a model loaded without its prompt cache isn't tried: the chat it holds would be lost", async () => {
-  const r = await newRuntime({}, new StepHost(22))
+  const r = await newRuntime({}, new StepHost(17))
   r.m.setConfig({ ...r.m.config(), ctxSize: 32768 })
   await r.load()
   expect(r.m.running().plan?.promptCacheMiB).toBe(0)
+  await sleep(300)
+  expect(await r.known()).toBeUndefined()
+}, 30_000)
+
+test("nor is one that has read more than fits in it", async () => {
+  const r = await newRuntime()
+  await r.load({ GGML_FAKE_TOKENS: "1000000" })
   await sleep(300)
   expect(await r.known()).toBeUndefined()
 }, 30_000)

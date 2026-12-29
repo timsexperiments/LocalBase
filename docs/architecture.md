@@ -39,7 +39,7 @@ A stop drains requests for up to 9 seconds, kills whatever is left at 12 and exi
 
 There is one active model for each type: chat (which includes embeddings and decisions), transcription, speech, image and video.
 
-- `runtime/supervisor.ts` is the lifecycle they share: queueing, launch, readiness, switching, crash recovery, eviction and unloading. `runtime/llm.ts` configures it for llama-server, which can serve several requests at once, and `runtime/service.ts` for the others, which serve one at a time. Work of LocalBase's own on a loaded model runs in the supervisor's spare time: once nothing has been asked for a while, outside the queue, and ended by the next request. `runtime/toolCheck.ts` uses it to find out whether a model really calls tools, and `model_tool_checks` keeps the result for each file, chat template and engine.
+- `runtime/supervisor.ts` is the lifecycle they share: queueing, launch, readiness, switching, crash recovery, eviction and unloading. `runtime/llm.ts` configures it for llama-server, which can serve several requests at once, and `runtime/service.ts` for the others, which serve one at a time. Work of LocalBase's own on a loaded model runs in the supervisor's spare time: once nothing has been asked for a while, outside the queue, and ended by the next request. `runtime/toolCheck.ts` uses it to find out whether a model really calls tools, but only while the conversations the engine holds surely fit in its prompt cache, and `model_tool_checks` keeps the result for each file, chat template and engine.
 - `runtime/waitqueue.ts` is the queue for each type. It is first in, first out, even when requests name different models, so a model switch waits for the requests ahead of it.
 - `runtime/llmPlan.ts` and `runtime/plan.ts` turn a model, a backend and the machine into a launch plan: arguments, context size, slots and memory demand.
 - `runtime/binaries.ts` downloads the pinned runtime packages. `runtime/process.ts` starts and watches a process, and `runtime/survivors.ts` finds ones left behind.
@@ -106,15 +106,15 @@ Prompts, replies, request bodies and credentials must not reach a log, a span or
 
 ## Where to add things
 
-| To add | Do this |
-| --- | --- |
-| An API route | Add it to `gateway/table.ts` with its permission, bind it in `gateway/handlers.ts`, and describe it in `assets/openapi.json`. Then run `bun scripts/openapi-docs.ts` |
-| A command | Add it in `cmd/` and list it in `cmd/app.ts`. Put the work in its domain directory, so the API and the pages can share it |
-| A setting | Add it in `conf/`, and to `store/schema.ts` if it is saved. If it is a secret, see `secrets/` above |
-| An environment variable | Define it in `conf/environment.ts`, then run `bun scripts/environment-docs.ts`. Nothing else reads `process.env` |
-| A built-in model | See [add a model to the catalog](../CONTRIBUTING.md#add-a-model-to-the-catalog) |
-| A page | Add a module in `web/`, a template in `assets/web/templates`, and register it in `web/ui.ts` |
-| A database change | Append a migration in `store/schema.ts`. Never edit one that has been released |
-| A helper two directories need | `shared/` |
+| To add                        | Do this                                                                                                                                                              |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An API route                  | Add it to `gateway/table.ts` with its permission, bind it in `gateway/handlers.ts`, and describe it in `assets/openapi.json`. Then run `bun scripts/openapi-docs.ts` |
+| A command                     | Add it in `cmd/` and list it in `cmd/app.ts`. Put the work in its domain directory, so the API and the pages can share it                                            |
+| A setting                     | Add it in `conf/`, and to `store/schema.ts` if it is saved. If it is a secret, see `secrets/` above                                                                  |
+| An environment variable       | Define it in `conf/environment.ts`, then run `bun scripts/environment-docs.ts`. Nothing else reads `process.env`                                                     |
+| A built-in model              | See [add a model to the catalog](../CONTRIBUTING.md#add-a-model-to-the-catalog)                                                                                      |
+| A page                        | Add a module in `web/`, a template in `assets/web/templates`, and register it in `web/ui.ts`                                                                         |
+| A database change             | Append a migration in `store/schema.ts`. Never edit one that has been released                                                                                       |
+| A helper two directories need | `shared/`                                                                                                                                                            |
 
 Tests mirror this layout in `test/`. They use temporary data directories and a fake backend (`test/support`), so they need no models. `test/browser` drives a real browser.

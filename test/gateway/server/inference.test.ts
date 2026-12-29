@@ -11,6 +11,7 @@ import type { HostProvider } from "../../../src/memory/host.ts"
 import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
 import type { RuntimeFailure } from "../../../src/runtime/errors.ts"
 import { cleanupStack } from "../../fixture.ts"
+import { writeShape } from "../../gguf/builder.ts"
 import { addEachKind, newTestLibrary } from "../../library/helpers.ts"
 import { run, StepHost } from "../../runtime/llmtest.ts"
 import {
@@ -453,6 +454,7 @@ describe("whether a model uses tools", () => {
   test("a try counts as no use, is logged as no request and leaves the gateway idle", async () => {
     const own = await newGateway({ fake: true, noAuth: true, countUsage: true })
     own.llm.d.spareAfterMs = 50
+    writeShape(join(own.llm.d.modelsDir, primary(own.llm.d.catalog.byId(CHAT_MODEL)!)!.filename))
     process.env["GGML_FAKE_TOOL_CALLS"] = "1"
     await own.chat("hello")
     const busy: Array<boolean> = []
