@@ -12,13 +12,14 @@ import { writePrivateAtomicSync } from "../safefile/safefile.ts"
 import { errorText } from "../shared/errors.ts"
 import { marshal } from "../shared/json.ts"
 import { jsonReader, text, whole } from "../shared/schema.ts"
-import { olderGatewayRuns } from "../root/lock.ts"
+import { olderGateway } from "../root/lock.ts"
 import { printable } from "../termsafe/termsafe.ts"
 import { sealedInRoot } from "./found.ts"
 import { type Context, isSealed, type Key, keyIdOf, seal, SEALED_NOW, unseal } from "./envelope.ts"
 import { RECORD_NAME } from "./record.ts"
 import {
   type Place,
+  brokenLink,
   createKey,
   discardKey,
   keyPath,
@@ -61,13 +62,14 @@ const recorded = (rootDir: string): Effect.Effect<Recorded | undefined, SecretKe
 
 const recordText = ({ id, path }: Recorded) => marshal({ version: 1, key: id, path }) + "\n"
 
-/** Whether a file is there: "unknown" when this user may not look. */
+/** Whether a file is there: "unknown" when this user may not look, or a link to it leads nowhere now. */
 const presence = (path: string): "there" | "gone" | "unknown" => {
   try {
     fs.statSync(path)
     return "there"
   } catch (e) {
-    return e instanceof Error && "code" in e && (e.code === "ENOENT" || e.code === "ENOTDIR") ? "gone" : "unknown"
+    const none = e instanceof Error && "code" in e && (e.code === "ENOENT" || e.code === "ENOTDIR")
+    return none && brokenLink(path) === undefined ? "gone" : "unknown"
   }
 }
 
@@ -152,16 +154,16 @@ class RootVault implements Vault {
   }
 
   /**
-   * The key for new secrets, or undefined if the root may have a new one. That is only when nothing in the database
-   * or the files is encrypted: this is the one place that decides it. The key is read again each time, since what it
-   * encrypts is no use without its file.
+   * The key for new secrets, or undefined if the root may have a new one. That is when nothing in the database or the
+   * files is encrypted, whatever became of the key it had, and only then: this is the one place that decides it. The
+   * key is read again each time, since what it encrypts is no use without its file.
    */
   private pick(): Effect.Effect<Key | undefined, SecretKeyError> {
     return Effect.gen({ self: this }, function* () {
-      if (olderGatewayRuns(this.rootDir)) {
+      const older = olderGateway(this.rootDir)
+      if (older !== undefined) {
         return yield* new SecretKeyError({
-          message:
-            "The gateway running here is an older version, which can't read encrypted secrets, so none are encrypted or saved until it restarts. Run: local-base restart"
+          message: `The gateway running here (process ${older}) is an older version, which can't read encrypted secrets, so none are encrypted or saved until it restarts. Run: local-base restart. If you started it with \`serve\`, stop it there and start it again.`
         })
       }
       const record = yield* Effect.result(recorded(this.rootDir))
@@ -171,16 +173,16 @@ class RootVault implements Vault {
         const key = yield* Effect.result(this.keyFrom(record.success.id))
         if (Result.isSuccess(key)) return key.success
         problem = key.failure
-        if (problem.lost === undefined) return yield* problem
       }
       // The record or its key went, or the database came from elsewhere: go on with a key its secrets already have.
       const sealed = yield* sealedInRoot(this.rootDir)
+      if (sealed.length === 0) return undefined
+      if (problem !== undefined && problem.lost === undefined) return yield* problem
       for (const id of new Set(sealed.flatMap((value) => keyIdOf(value) ?? []))) {
         const key = yield* Effect.result(this.keyFrom(id))
         if (Result.isSuccess(key)) return key.success
         problem ??= key.failure
       }
-      if (sealed.length === 0) return undefined
       return yield* problem ?? new SecretKeyError({ message: "A newer LocalBase encrypted the stored secrets." })
     })
   }

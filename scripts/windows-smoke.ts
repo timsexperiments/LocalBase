@@ -30,7 +30,14 @@ try {
   assert.equal(readdirSync(keys).length, 1)
   const key = join(keys, readdirSync(keys)[0]!)
   const secretsStatus = () => JSON.parse(run("--json", "secrets", "status").stdout.toString()).data
-  assert.deepEqual(secretsStatus(), { encrypted: 1, asText: [], oldText: false, problem: "", unreadable: [] })
+  assert.deepEqual(secretsStatus(), {
+    encrypted: 1,
+    asText: [],
+    oldText: false,
+    unreadFiles: [],
+    problem: "",
+    unreadable: []
+  })
   const icacls = (...args: string[]) => assert.equal(Bun.spawnSync(["icacls.exe", key, ...args]).exitCode, 0)
   icacls("/grant", "*S-1-1-0:R")
   assert.match(secretsStatus().problem, /Other users can reach/)

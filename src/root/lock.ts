@@ -10,6 +10,7 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import * as lease from "../lease/lease.ts"
 import { integer, recordDecoder, text } from "../lease/record.ts"
+import { processCommand } from "../runtime/survivors.ts"
 import { marshal } from "../shared/json.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { canonicalOrSelf, hash } from "./canonical.ts"
@@ -215,10 +216,14 @@ export const ownerStateOf = (rootDir: string): OwnerState => {
   return { state: processAlive(owner.pid) ? "active" : "stale", owner, detail: "" }
 }
 
-/** Whether a gateway from before secrets were encrypted runs on the root at a canonical path. */
-export const olderGatewayRuns = (rootDir: string): boolean => {
+/**
+ * The process id of a gateway from before secrets were encrypted that runs on the root at a canonical path. After a
+ * power cut its lock can name an id that another program has since: a gateway's command line always says `serve`.
+ */
+export const olderGateway = (rootDir: string): number | undefined => {
   const { state, owner } = ownerStateOf(rootDir)
-  return state === "active" && owner?.secrets === 0
+  if (state !== "active" || owner?.secrets !== 0) return undefined
+  return /(^|\s)serve(\s|$)/.test(processCommand(owner.pid) ?? "serve") ? owner.pid : undefined
 }
 
 /** Removes a lock left by a dead owner. */

@@ -52,7 +52,7 @@ Without that, a container whose data is on a volume would lose its key when it i
 
 ## If the key is lost
 
-Everything else keeps working. Secrets that can't be decrypted aren't used, and new ones are refused, so nothing is overwritten. LocalBase makes a new key only when nothing in the data directory is encrypted.
+Everything else keeps working. Secrets that can't be decrypted aren't used, and new ones are refused, so nothing is overwritten. LocalBase makes a new key only when nothing in the data directory is encrypted. Then it doesn't matter what became of the old one, which stays where it is. A settings file that can't be read counts as encrypted, and the message names it.
 
 ```sh
 local-base secrets status    # what is wrong, and which secrets it affects
@@ -61,15 +61,15 @@ local-base secrets forget    # give up those that can't be read
 
 **Look for the key first.** LocalBase looks in the home folder that `HOME` names, so another user, `sudo` or a changed `HOME` looks in the wrong place. The message says where the key should be, and where it was if that is somewhere else. Put it back there, or fix its permissions, and restart the gateway.
 
-If it is gone for good, `secrets forget --yes` deletes what can't be read, and lists how to enter each again. It deletes nothing while a key is there that only can't be used, or is still where it last was. It removes a sign-in provider, email delivery or download profile whole, because none works without its secret. Restoring a [backup](backup.md) also brings the secrets back.
+If it is gone for good, `secrets forget --yes` deletes what can't be read, and lists how to enter each again. It deletes nothing while a key is there that only can't be used, is still where it last was, or is behind a link to something that is away, such as a disk that isn't mounted. It removes a sign-in provider, email delivery or download profile whole, because none works without its secret. Restoring a [backup](backup.md) also brings the secrets back.
 
 ## Data from before secrets were encrypted
 
 The first start of this version, or its first command that changes something, encrypts the secrets in the database and rewrites the file, so its unused parts don't keep the old text. If it is interrupted, the next one goes on from there.
 
-The three JSON files are encrypted 10 minutes after the gateway's first start with this version, or when you save one. If that fails, the log says why, and the gateway tries again every hour. Until then an [updater can still go back](upgrade.md#after-a-database-change) to the version before.
+The three JSON files are encrypted 10 minutes after the gateway's first start with this version, or when you save one. If that fails, the log and `secrets status` say why, and the gateway tries again every hour. Until then an [updater can still go back](upgrade.md#after-a-database-change) to the version before.
 
-**If a gateway from before is still running,** nothing is encrypted and new secrets are refused until it restarts, because it couldn't read them. Run `local-base restart`.
+**If a gateway from before is still running,** nothing is encrypted and new secrets are refused until it restarts, because it couldn't read them. Run `local-base restart`, or stop it yourself if you started it with `serve`.
 
 **If no key can be made,** the secrets stay as text and keep working. The gateway's log, `doctor` and `secrets status` say why.
 

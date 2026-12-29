@@ -167,6 +167,17 @@ const untrusted = (path: string, info: fs.Stats, mounted: boolean): SecretKeyErr
 
 const quote = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`
 
+/** The link on the way to a path that leads nowhere, such as to a disk that isn't mounted, or undefined. */
+export const brokenLink = (path: string): string | undefined => {
+  try {
+    if (!fs.lstatSync(path).isSymbolicLink()) return undefined
+  } catch (e) {
+    const parent = dirname(path)
+    return parent === path || codeOf(e) !== "ENOENT" ? undefined : brokenLink(parent)
+  }
+  return fs.existsSync(path) ? undefined : path
+}
+
 /** How long a reader waits for a process that is still writing a key, on a disk without hard links. */
 const UNFINISHED_MS = 2000
 
@@ -183,8 +194,12 @@ const readFile = (path: string, mounted: boolean): Effect.Effect<Key | undefined
           try {
             fd = fs.openSync(path, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | nofollow)
           } catch (e) {
-            if (codeOf(e) === "ENOENT") return undefined
-            throw e
+            if (codeOf(e) !== "ENOENT") throw e
+            const link = brokenLink(path)
+            if (link === undefined) return undefined
+            throw problem(
+              `The key to stored secrets should be at ${path}, but ${link} is a link to something that isn't there now. Put that back, such as a disk that isn't mounted. If it is gone for good, remove the link.`
+            )
           }
           try {
             const info = fs.fstatSync(fd)

@@ -5,6 +5,7 @@ import { Clock, Duration, Effect, Schedule } from "effect"
 import { withOperation } from "../lease/lease.ts"
 import { isObject } from "../shared/guards.ts"
 import { struct } from "../shared/json.ts"
+import { deleteSetting, setting } from "../store/settings.ts"
 import { oldTextLeft, type SecretDatabase, secretColumns, setSecretColumn } from "../store/secrets.ts"
 import { transaction } from "../store/transactions.ts"
 import { type Context, isSealed } from "./envelope.ts"
@@ -27,6 +28,8 @@ import { vaultOf } from "./vault.ts"
 const FILES_AFTER = Duration.minutes(10)
 /** When that first start was. It is in the database, so putting an older one back forgets it. */
 const FIRST_START_KEY = "secrets.first-start"
+/** Why the last try to encrypt them failed, while they aren't. */
+const FILES_FAILED_KEY = "secrets.files-failed"
 
 export interface Unreadable {
   readonly name: string
@@ -44,6 +47,10 @@ export interface SecretsStatus {
   readonly asText: ReadonlyArray<string>
   /** Whether any of those is in the database, and not in a file. */
   readonly databaseText: boolean
+  /** Why the gateway couldn't encrypt those in files when it last tried, or "". */
+  readonly filesFailed: string
+  /** The files that may hold secrets and can't be read, and why. */
+  readonly unread: ReadonlyArray<string>
   /** Whether the database's file may still hold the text of secrets that are encrypted now. */
   readonly oldText: boolean
   readonly encrypted: number
@@ -83,7 +90,7 @@ export const secretsStatus = Effect.fnUntraced(function* (rootDir: string, db: S
   if (db !== undefined) {
     for (const s of yield* secretColumns(db.sql)) all.push({ secret: columnSecret(s), ...s })
   }
-  const files = yield* secretsInFiles(rootDir)
+  const { found: files, unread } = yield* secretsInFiles(rootDir)
   const unreadable = new Map<string, Unreadable>()
   const asText = new Set<string>()
   const inDatabase = all.length
@@ -108,6 +115,8 @@ export const secretsStatus = Effect.fnUntraced(function* (rootDir: string, db: S
     unreadable: [...unreadable.values()],
     asText: [...asText],
     databaseText,
+    filesFailed: db === undefined ? "" : ((yield* setting(db.sql, FILES_FAILED_KEY)) ?? ""),
+    unread,
     oldText: db !== undefined && (yield* oldTextLeft(db.sql)),
     encrypted
   }
@@ -119,6 +128,7 @@ export const secretsJson = (s: SecretsStatus) =>
     encrypted: s.encrypted,
     asText: s.asText,
     oldText: s.oldText,
+    unreadFiles: s.unread,
     problem: s.problem,
     unreadable: s.unreadable.map((u) => struct({ name: u.name, why: u.why, restore: u.restore }))
   })
@@ -131,10 +141,16 @@ export const secretsNotices = (s: SecretsStatus): Array<string> => {
     const why = u.why === s.problem ? "" : ` ${u.why}`
     lines.push(`Can't be decrypted, so not used: ${u.name}.${why}`)
   }
+  for (const why of s.unread) lines.push(`${why}, so whether it holds secrets isn't known.`)
   if (s.asText.length > 0) {
+    const when = s.databaseText
+      ? "The next start of the gateway does it."
+      : s.filesFailed === ""
+        ? `The gateway does it, ${Duration.toMinutes(FILES_AFTER)} minutes after its first start.`
+        : `The gateway couldn't: ${s.filesFailed} While it runs, it tries again every hour.`
     lines.push(
       s.problem === ""
-        ? `Not encrypted yet: ${s.asText.join(", ")}. ${s.databaseText ? "The next start of the gateway does it." : `The gateway does it, ${Duration.toMinutes(FILES_AFTER)} minutes after its first start.`}`
+        ? `Not encrypted yet: ${s.asText.join(", ")}. ${when}`
         : `Not encrypted for that reason, and still stored as text: ${s.asText.join(", ")}.`
     )
   }
@@ -145,6 +161,8 @@ export const secretsNotices = (s: SecretsStatus): Array<string> => {
   }
   return lines
 }
+
+const sentence = (s: string) => (/[.!?]$/.test(s) ? s : s + ".")
 
 /** How long to wait yet, counted from the first start, so that restarting often doesn't put it off for ever. */
 const filesWait = Effect.fnUntraced(function* (store: Store) {
@@ -166,17 +184,21 @@ export const encryptFilesLater = (rootDir: string, store: Store) =>
       Effect.tapError((e) =>
         Effect.logWarning(
           "Could not encrypt the secrets in this root's files. The gateway tries again in an hour."
-        ).pipe(Effect.annotateLogs({ event: "secrets.files-not-encrypted", error: e.message }))
+        ).pipe(
+          Effect.annotateLogs({ event: "secrets.files-not-encrypted", error: e.message }),
+          Effect.andThen(Effect.ignore(store.setSetting(FILES_FAILED_KEY, sentence(e.message))))
+        )
       ),
       Effect.retry(Schedule.spaced("1 hour"))
     )
+    yield* Effect.ignore(deleteSetting(store.sql, FILES_FAILED_KEY))
   })
 
 /** Says in the log what is wrong with the stored secrets, for a gateway that starts without them. */
 export const logSecrets = (rootDir: string, db: SecretDatabase) =>
   Effect.gen(function* () {
     const s = yield* secretsStatus(rootDir, db)
-    if (s.problem === "" && s.unreadable.length === 0) return
+    if (s.problem === "" && s.unreadable.length === 0 && s.unread.length === 0) return
     yield* Effect.logWarning(
       "Some stored secrets aren't encrypted, or can't be used. " + secretsNotices(s).join(" ")
     ).pipe(
@@ -190,7 +212,7 @@ export const logSecrets = (rootDir: string, db: SecretDatabase) =>
 
 /** Fails, saying why, if any secret can't be opened now but may be again: its key is there, or may be elsewhere. */
 export const checkLost = Effect.fnUntraced(function* (rootDir: string, db: SecretDatabase) {
-  for (const { value, context } of [...(yield* secretColumns(db.sql)), ...(yield* secretsInFiles(rootDir))]) {
+  for (const { value, context } of [...(yield* secretColumns(db.sql)), ...(yield* secretsInFiles(rootDir)).found]) {
     const problem = yield* db.secrets.problem(value, context)
     if (problem !== undefined && problem.lost === undefined) {
       return yield* new SecretKeyError({ message: `Nothing was deleted. ${problem.message}` })
@@ -200,8 +222,8 @@ export const checkLost = Effect.fnUntraced(function* (rootDir: string, db: Secre
 
 /**
  * Removes the secrets that are lost, with the sign-in provider, email delivery or download profile that is no use
- * without its own. If one may still be opened, nothing is removed. `record` runs once anything may be gone, whatever
- * fails after. The caller holds the root's lease.
+ * without its own. If one may still be opened, nothing is removed. `record` runs before anything is gone for good, so
+ * that whatever stops this, no secret goes unrecorded. The caller holds the root's lease.
  */
 export const forgetLost = Effect.fnUntraced(function* (
   rootDir: string,
@@ -214,7 +236,8 @@ export const forgetLost = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       for (const s of yield* secretColumns(db.sql))
         if ((yield* db.secrets.problem(s.value, s.context))?.lost !== undefined) yield* setSecretColumn(db.sql, s, "")
+      yield* record
     })
   )
-  yield* Effect.ensuring(removeFromFiles(rootDir, db.secrets), record)
+  yield* removeFromFiles(rootDir, db.secrets)
 })

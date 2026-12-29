@@ -3,24 +3,17 @@
 /** What runs around every test, preloaded by bunfig.toml. */
 import { afterAll, afterEach, beforeEach } from "bun:test"
 import { Config, Effect } from "effect"
-import { existsSync, readdirSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { endRun, endTest, startTest, tempDir } from "./tempDirs.ts"
 
-// Homes and keys are redirected in tests. This fails the run if one still reached this user's own keys.
-const OWN_KEYS = {
-  darwin: "Library/Application Support/LocalBase/keys",
-  win32: "AppData/Local/LocalBase/keys"
-}
-const ownKeys = join(homedir(), OWN_KEYS[process.platform as keyof typeof OWN_KEYS] ?? ".local/state/local-base/keys")
-const listed = () => (existsSync(ownKeys) ? readdirSync(ownKeys).sort().join() : "none")
-const before = listed()
-afterAll(() => {
-  if (listed() !== before) throw new Error(`a test changed this user's own ${ownKeys}`)
-})
+// Chrome's archive is kept between runs, so its cache stays where it is.
+process.env["LOCALBASE_E2E_CACHE"] ??= join(process.env["XDG_CACHE_HOME"] ?? join(homedir(), ".cache"), "localbase-e2e")
 
-// The key to stored secrets is kept outside a root, so without this a test would leave one in this user's own folder.
+// What LocalBase keeps outside a root, above all the keys to stored secrets, goes to a home of the run's own. So no test
+// or process it starts can reach this user's keys, whatever else runs on this computer.
+const home = tempDir("lb-home-")
+Object.assign(process.env, { HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, "AppData", "Local") })
 process.env["LOCALBASE_SECRETS_KEY_FILE"] = join(tempDir("lb-key-"), "secrets.key")
 
 // Effect's default configuration is a copy of the environment from its first use, which must not be

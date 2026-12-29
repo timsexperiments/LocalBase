@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Everything encrypted in a root, wherever it is kept. */
+/** Everything encrypted in a root, wherever it is kept. It fails if there may be something that can't be seen. */
 import { Effect } from "effect"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
@@ -27,5 +27,12 @@ export const sealedInRoot = Effect.fnUntraced(function* (rootDir: string) {
             })
         )
       )
-  return [...columns, ...(yield* secretsInFiles(rootDir))].flatMap(({ value }) => (isSealed(value) ? [value] : []))
+  const files = yield* secretsInFiles(rootDir)
+  const sealed = [...columns, ...files.found].flatMap(({ value }) => (isSealed(value) ? [value] : []))
+  if (sealed.length === 0 && files.unread.length > 0) {
+    return yield* new SecretKeyError({
+      message: `No key was made, because ${files.unread.join(" and ")}, and it may hold encrypted secrets. Fix that, or move the file out of the way.`
+    })
+  }
+  return sealed
 })

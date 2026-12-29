@@ -25,7 +25,7 @@ const sayHowToRestore = (c: Ctx, s: SecretsStatus) => {
 const status = (c: Ctx, e: Env) =>
   Effect.gen(function* () {
     const s = yield* secretsStatus(e.root.dir, storeOf(e))
-    if (s.encrypted + s.asText.length === 0) c.info`This root holds no secrets.`
+    if (s.encrypted + s.asText.length + s.unread.length === 0) c.info`This root holds no secrets.`
     else c.info`Encrypted secrets: ${s.encrypted}.`
     for (const line of secretsNotices(s)) c.info`${line}`
     sayHowToRestore(c, s)

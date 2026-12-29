@@ -37,6 +37,7 @@ test("status and doctor say all is well, or which secrets to enter again and how
     encrypted: 2,
     asText: [],
     oldText: false,
+    unreadFiles: [],
     problem: "",
     unreadable: []
   })
@@ -127,6 +128,33 @@ test("forget doesn't touch secrets whose key is there but not usable, and says w
   expect(cli.audit().filter((r) => r.attributes["action"] === "forget")).toEqual([])
   fs.rmSync(key)
   expect(await cli.ok("secrets forget --yes")).toContain(`it should be at ${key}`)
+})
+
+test("a mounted key whose link leads nowhere now is out of reach: forget deletes nothing", async () => {
+  const { cli, key } = await withSecrets()
+  fs.renameSync(key, `${key}.real`)
+  fs.symlinkSync(`${key}.real`, key)
+  expect(await token(cli)).toBe(HF)
+  fs.renameSync(`${key}.real`, `${key}.away`)
+  await cli.fails("Nothing was deleted. The key to stored secrets should be at", "secrets forget --yes")
+  fs.renameSync(`${key}.away`, `${key}.real`)
+  expect(await cli.json("secrets status")).toMatchObject({ encrypted: 2, problem: "", unreadable: [] })
+})
+
+test("after a reset, or a restore over the root, another place to look gets a key of its own", async () => {
+  const { cli, key } = await withSecrets()
+  const file = join(box.path("out"), "..", "again.tar.gz")
+  await cli.ok("backup --output", file)
+  box.env({ LOCALBASE_SECRETS_KEY_FILE: `${key}-2` })
+  expect((await cli.run("restore --yes --replace", file)).stderr).not.toContain("not encrypted")
+  expect(await token(cli)).toBe(HF)
+  expect(await cli.json("secrets status")).toMatchObject({ encrypted: 2, asText: [], problem: "", unreadable: [] })
+  await cli.ok("auth-profiles remove corp")
+  await cli.ok("reset --yes")
+  box.env({ LOCALBASE_SECRETS_KEY_FILE: `${key}-3` })
+  await cli.ok("configure --hf-token", "hf_NEW")
+  expect(await token(cli)).toBe("hf_NEW")
+  expect(fs.existsSync(key)).toBe(true)
 })
 
 test("a forget that fails half way is in the audit log all the same", async () => {
