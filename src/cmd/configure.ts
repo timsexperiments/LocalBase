@@ -17,6 +17,7 @@ import * as lease from "../lease/lease.ts"
 import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
 import { joinHostPort } from "../shared/address.ts"
 import { ADDRESS_HELP, searchAddress } from "../websearch/searxng.ts"
+import { loadAccess } from "../auth/access.ts"
 import { ALLOWED, setWebSearch } from "../websearch/setup.ts"
 import * as root from "../root/root.ts"
 import { isNotExist } from "../safefile/safefile.ts"
@@ -206,10 +207,16 @@ const configure = (c: Ctx, e: Env, overrides: Overrides | undefined, existingRoo
     const changed = yield* saveConfigured(e, cfg, yield* settingsOf(c))
     yield* e.audit.change("config", "configure", "configuration", "")
     if (webSearch !== undefined) {
-      const { roles } = yield* setWebSearch(storeOf(e).sql, webSearch, true)
+      const signIn = yield* loadAccess(e.root.dir)
+      const { roles, nobody, command } = yield* setWebSearch(storeOf(e).sql, webSearch, true, signIn)
       for (const { id, name } of roles) {
         yield* e.audit.change(ALLOWED.area, ALLOWED.action, ALLOWED.targetKind, id)
         c.info`The role ${name} may now search the web in Chat.`
+      }
+      if (nobody === "roles") {
+        c.info`No role was let search the web, so nobody who signs in can yet. To let one: ${command ?? "local-base access policy grant <role> --permissions web:search"}`
+      } else if (nobody === "sign-in") {
+        c.info`Nobody who signs in may search the web yet. Run the local-base access command that set up sign-in again, with --permissions ${[...(signIn?.permissions ?? []), "web:search"].join(",")}, then local-base restart.`
       }
       // Without the address: it can say where someone's own server is.
       yield* e.audit.change("config", webSearch === "" ? "clear" : "save", "web-search", "")

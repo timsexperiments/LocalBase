@@ -17,6 +17,7 @@ import {
   type Policy,
   type Role
 } from "./policy.ts"
+import { forgetRoles, heldByRole, noteRoles } from "./roleAge.ts"
 import { type Db, exec, query, scanNullString, scanString, type Sql } from "./sqlscan.ts"
 
 /** Orders ASCII names as collate does. */
@@ -121,6 +122,7 @@ export const applyPolicy = Effect.fnUntraced(function* (db: Db, p: Policy) {
     sql,
     Effect.gen(function* () {
       const ts = now()
+      const before = yield* heldByRole(sql)
       const existing = new Map<string, string>()
       // A role that wasn't read would look new, and get a new id, leaving who holds it behind.
       for (const r of yield* query(sql, `SELECT id, name FROM auth_roles`)) {
@@ -179,6 +181,7 @@ export const applyPolicy = Effect.fnUntraced(function* (db: Db, p: Policy) {
           )
         }
       }
+      yield* noteRoles(sql, before)
       for (const b of p.bindings) {
         const roleId = ids.get(b.role) ?? ""
         switch (b.kind) {
@@ -251,6 +254,7 @@ export const clearPolicy = Effect.fnUntraced(function* (db: Db) {
       ]) {
         yield* exec(sql, q)
       }
+      yield* forgetRoles(sql)
       return true
     })
   )

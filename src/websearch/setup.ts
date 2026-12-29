@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** Turning web search on and off. */
+/** Turning web search on and off, and who may use it then. */
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
+import type { BrowserAccess } from "../auth/access.ts"
 import { type Permission, PERMISSIONS } from "../auth/auth.ts"
+import { type AgedRole, agedRoles, grantCommand, heldByRole, noteRoles } from "../auth/roleAge.ts"
 import { setSetting, setting, WEB_SEARCH_KEY, WEB_SEARCH_ROLES_KEY } from "../store/settings.ts"
 import { transaction } from "../store/transactions.ts"
 
@@ -18,39 +20,65 @@ export interface Allowed {
 export interface Saved {
   /** The roles that were given the permission by this. */
   readonly roles: ReadonlyArray<Allowed>
-  /** They weren't looked at yet, since whoever saved this may not change what roles may do. */
+  /** Some would be, but whoever saved this may not change what roles may do. */
   readonly waiting: boolean
+  /**
+   * Why nobody who signs in may search, when that is so: no role allows it, or, without roles, the
+   * permissions of everyone who signs in don't.
+   */
+  readonly nobody: "roles" | "sign-in" | undefined
+  /** With "roles": the command that lets the administrators' role search. */
+  readonly command: string | undefined
+}
+
+/** Web search is newer than the role, and all it lacks: it held everything, and was not limited. */
+const isDue = (r: AgedRole) => r.newer.includes(PERMISSION) && r.held.length === PERMISSIONS.length - 1
+
+/** The role to name in the command: of those that manage access, the one that may do most. */
+const administrators = (roles: ReadonlyArray<AgedRole>) =>
+  roles.filter((r) => r.held.includes("access:manage")).sort((a, b) => b.held.length - a.held.length)[0]
+
+const whoLacks = (
+  roles: ReadonlyArray<AgedRole>,
+  signIn: BrowserAccess | undefined
+): Pick<Saved, "nobody" | "command"> => {
+  const none = { nobody: undefined, command: undefined }
+  if (signIn === undefined) return none
+  if (roles.length === 0) return signIn.permissions.includes(PERMISSION) ? none : { ...none, nobody: "sign-in" }
+  if (roles.some((r) => r.held.includes(PERMISSION))) return none
+  const role = administrators(roles)
+  return { nobody: "roles", command: role && grantCommand(role.name, PERMISSION) }
 }
 
 /**
- * Lets the roles that hold every other permission search. Nobody can grant what they don't hold, so
- * without this an administrator whose role was made before there was web search could give it to nobody.
- */
-const allowFullRoles = (sql: Sql) =>
-  Effect.gen(function* () {
-    const others = PERMISSIONS.filter((p) => p !== PERMISSION)
-    const roles = yield* sql<Allowed>`SELECT r.id, r.name FROM auth_roles r
-      JOIN auth_role_permissions p ON p.role_id = r.id
-      GROUP BY r.id HAVING SUM(${sql.in("p.permission", others)}) = ${others.length} AND SUM(p.permission = ${PERMISSION}) = 0 ORDER BY r.name`
-    for (const { id } of roles)
-      yield* sql`INSERT INTO auth_role_permissions (role_id, permission) VALUES (${id}, ${PERMISSION})`
-    return roles
-  })
-
-/**
  * Keeps the search service's address: "" turns web search off. The first time someone who manages access
- * saves one, full roles get the permission. One taken away later stays away.
+ * saves one, roles that hold every other permission, and are older than this one, get it. One taken away
+ * later stays away. `signIn` is how people sign in, undefined when they don't.
  */
-export const setWebSearch = (sql: Sql, address: string, managesAccess: boolean) =>
+export const setWebSearch = (sql: Sql, address: string, managesAccess: boolean, signIn: BrowserAccess | undefined) =>
   transaction(
     sql,
     Effect.gen(function* () {
       if (address !== "" || (yield* setting(sql, WEB_SEARCH_KEY)) !== undefined)
         yield* setSetting(sql, WEB_SEARCH_KEY, address)
-      const isDue = address !== "" && (yield* setting(sql, WEB_SEARCH_ROLES_KEY)) === undefined
-      if (!isDue || !managesAccess) return { roles: [], waiting: isDue } satisfies Saved
-      yield* setSetting(sql, WEB_SEARCH_ROLES_KEY, "set")
-      return { roles: yield* allowFullRoles(sql), waiting: false } satisfies Saved
+      const nothing: Saved = { roles: [], waiting: false, nobody: undefined, command: undefined }
+      if (address === "") return nothing
+      const isFirst = (yield* setting(sql, WEB_SEARCH_ROLES_KEY)) === undefined
+      const due = isFirst ? (yield* agedRoles(sql)).filter(isDue) : []
+      if (isFirst && managesAccess) {
+        yield* setSetting(sql, WEB_SEARCH_ROLES_KEY, "set")
+        if (due.length > 0) {
+          const before = yield* heldByRole(sql)
+          for (const { id } of due)
+            yield* sql`INSERT INTO auth_role_permissions (role_id, permission) VALUES (${id}, ${PERMISSION})`
+          yield* noteRoles(sql, before)
+        }
+      }
+      return {
+        roles: managesAccess ? due.map(({ id, name }) => ({ id, name })) : [],
+        waiting: !managesAccess && due.length > 0,
+        ...whoLacks(yield* agedRoles(sql), signIn)
+      } satisfies Saved
     })
   )
 

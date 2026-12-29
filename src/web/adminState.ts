@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The admin page's reading of the API's answers, and the views its template draws. */
 import * as Auth from "../auth/auth.ts"
+import { grantCommand } from "../auth/roleAge.ts"
 import { type Binding, type Policy, type Role, policyJSON } from "../auth/policy.ts"
 import { isObject } from "../shared/guards.ts"
 import { parseRFC3339 } from "../usage/usage.ts"
@@ -60,6 +61,8 @@ export interface RoleView {
   Name: string
   Description: string
   Permissions: Array<string>
+  /** Permissions newer than the role, which it lacks. */
+  Newer: Array<string>
 }
 
 export interface UserRecord {
@@ -164,7 +167,8 @@ export const accessStateOf = (v: unknown): AccessState | undefined => {
     Roles: records(v.roles).map((o) => ({
       Name: str(o.name),
       Description: str(o.description),
-      Permissions: strings(o.permissions)
+      Permissions: strings(o.permissions),
+      Newer: strings(o.newerPermissions)
     })),
     Users: records(v.users).map((o) => ({
       ID: str(o.id),
@@ -277,8 +281,17 @@ export const userViews = (st: AccessState, p: Auth.Principal) => {
   return out
 }
 
-export const roleViews = (st: AccessState) =>
-  st.Roles.map((role) => ({ ...role, Picker: pickerGroups(role.Permissions) }))
+/** Whether a person may see and change what roles may do. */
+export const managesRoles = (p: Auth.Principal): boolean => Auth.can(p, "access:read") && Auth.can(p, "access:manage")
+
+export const roleViews = (st: AccessState, p: Auth.Principal) =>
+  st.Roles.map((role) => ({
+    ...role,
+    Picker: pickerGroups(role.Permissions),
+    Missing: role.Newer.map((id) => PERMISSION_WORDS.get(id) ?? id).join(", "),
+    /** Adds what is missing, for a person who can't: nobody grants what they don't hold. */
+    Command: role.Newer.every((id) => Auth.can(p, id)) ? "" : grantCommand(role.Name)
+  }))
 
 /** The invite form's roles, with the default role (else the first) ticked. */
 export const inviteRoles = (st: AccessState): Array<RoleOption> => {

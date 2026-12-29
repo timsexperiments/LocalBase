@@ -56,10 +56,27 @@ const cutTo = (text, tokens) => {
   return size <= tokens ? text : `${text.slice(0, Math.floor((text.length * tokens) / size)).replace(/[\ud800-\udbff]$/, "")}\n[The rest is left out.]`;
 };
 
+const askOwner = "Whoever runs this LocalBase can";
+const rolesLink = { href: "/app/admin?section=people", label: "See roles in Admin" };
+const notSetUp = "Web search isn’t set up on this LocalBase.";
+/** Why nobody or not this person can search, by the state the page came with: a sentence, and a link to what they can do. */
+export const unavailable = (state) => ({
+  manage: { text: notSetUp, href: "/app/settings#web-search", label: "Set it up" },
+  denied: { text: `Web search isn’t allowed for this account. ${askOwner} allow it.` },
+  "denied-role": { text: "Web search isn’t allowed for this account, because its role doesn’t have it.", ...rolesLink },
+  "unset-role": { text: `${notSetUp} Your role doesn’t let you set it up.`, ...rolesLink },
+}[state] ?? { text: `${notSetUp} ${askOwner} set it up.` });
+
+/** What to do about a model that can't use tools, naming an installed one that can. */
+export const otherModel = (models) => {
+  const able = models.find((m) => m.ready && m.tools);
+  return able ? `Choose one that “Uses tools”, such as ${able.name}.` : "No installed model can. Get one that uses tools under Models.";
+};
+
 /** Why a chat that is set to search can't, or undefined. */
-export const whyNot = (ready, model) =>
+export const whyNot = (ready, model, models) =>
   !ready ? "Web search isn’t available to you any more, so this reply comes without it."
-  : !model.tools ? `${model.name} can’t use tools, so it answers without searching the web. Choose a model that “Uses tools”.`
+  : !model.tools ? `${model.name} can’t use tools, so it answers without searching the web. ${otherModel(models)}`
   : undefined;
 
 /**

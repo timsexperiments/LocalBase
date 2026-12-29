@@ -26,6 +26,7 @@ import {
   configureEmailDelivery,
   configureRegistration,
   disableEmailDelivery,
+  grantToRole,
   hostApproves,
   invitePerson,
   PolicyExistsError,
@@ -40,6 +41,7 @@ import { adoptBindingIssuer, openSignIn } from "../auth/issuers.ts"
 import { AccessError, normalizePolicy, type Policy, policyJSON, readPolicy } from "../auth/policy.ts"
 import { preparePolicy, ProviderNotConfiguredError, testPolicy } from "../auth/policyPlans.ts"
 import { clearPolicy, loadPolicy } from "../auth/policyStore.ts"
+import { agedRoles, grantCommand } from "../auth/roleAge.ts"
 import { validOrigin } from "../auth/urls.ts"
 import { sendInvitation } from "../auth/userPlans.ts"
 import { listUsers, type User, userValue } from "../auth/users.ts"
@@ -472,13 +474,52 @@ const policyShowCommand = (): Cmd => ({
   name: "show",
   summary: "Show the browser authorization policy",
   run: withEnv((c, e) =>
-    Effect.map(loadPolicy(storeOf(e).sql), (policy) => {
+    Effect.gen(function* () {
+      const policy = yield* loadPolicy(storeOf(e).sql)
       if (policy === undefined) {
         c.info`Browser access policy is not configured.`
         return { policy: null }
       }
       c.info`Browser access policy: ${policy.roles.length} roles, ${policy.bindings.length} bindings.`
-      return { policy: policyValue(policy) }
+      const behind = (yield* agedRoles(storeOf(e).sql)).filter((r) => r.newer.length > 0)
+      for (const { name, newer } of behind) {
+        c.info`The role ${name} lacks newer permissions: ${newer.join(", ")}. Unless that is on purpose, add them with: ${grantCommand(name)}`
+      }
+      return {
+        policy: policyValue(policy),
+        ...(behind.length > 0 ? { newerPermissions: Object.fromEntries(behind.map((r) => [r.name, r.newer])) } : {})
+      }
+    })
+  )
+})
+
+const policyGrantCommand = (): Cmd => ({
+  name: "grant",
+  summary: "Add permissions to a role: the ones newer than it, or those you name",
+  usage: "<role>",
+  minArgs: 1,
+  maxArgs: 1,
+  options: [
+    {
+      name: "permissions",
+      value: "<permission,...>",
+      help: "What to add; without it, every permission newer than the role"
+    }
+  ],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const role = c.args[0] ?? ""
+      const asked = yield* permissionsOption(c, "permissions")
+      const { id, added } = yield* withOperation(e.root.dir, CONFIGURE, grantToRole(storeOf(e), role, asked)).pipe(
+        Effect.mapError(accessWords())
+      )
+      if (added.length > 0) {
+        yield* e.audit.change("access", "grant-permissions", "role", id, ["permissions", added.join(",")])
+        c.info`Added to the role ${role}: ${added.join(", ")}. Changes apply immediately.`
+      } else if (asked === undefined) {
+        c.info`Nothing added: no permission is newer than the role ${role}. To add one it was made without, name it with --permissions.`
+      } else c.info`Nothing added: the role ${role} already has these permissions.`
+      return { role, added }
     })
   )
 })
@@ -600,7 +641,14 @@ const accessPolicyCommands = (): Array<Cmd> => [
   {
     name: "policy",
     summary: "Manage browser authorization policy",
-    sub: [policyShowCommand(), policyApplyCommand(), policyStarterCommand(), policyTestCommand(), policyClearCommand()]
+    sub: [
+      policyShowCommand(),
+      policyApplyCommand(),
+      policyStarterCommand(),
+      policyGrantCommand(),
+      policyTestCommand(),
+      policyClearCommand()
+    ]
   },
   {
     name: "bindings",

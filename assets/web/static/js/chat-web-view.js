@@ -1,7 +1,7 @@
 // How a chat shows the web: the sheet that turns searching on, and in a reply what was searched for, the
 // question "ask me first" asks, the numbers that lead to a source, and the sources. Loaded when needed.
 import { keys } from "./chat-store.js";
-import { hostOf, maxWords, sourcesOf, webFor, whyNot } from "./chat-web.js";
+import { hostOf, maxWords, otherModel, sourcesOf, unavailable, webFor, whyNot } from "./chat-web.js";
 
 const make = (tag, className, ...content) => {
   const node = document.createElement(tag);
@@ -38,12 +38,23 @@ function setDefault(mode) {
   }
 }
 
-/** Opens the sheet for a chat. changed() keeps what was set. */
-export function openWeb({ chat, model, standard, changed }) {
+/** Opens the sheet for a chat, or says why it can't search. changed() keeps what was set. */
+export function openWeb({ state, chat, model, models, standard, changed }) {
   if (!sheet) buildSheet();
   let mode = chat.search ?? standard ?? "auto";
   const close = button("btn btn-quiet w-full", "Done");
   close.addEventListener("click", () => sheet.close());
+
+  const title = make("div", "px-4 pt-3 pb-2", Object.assign(make("h2", "text-lg font-bold", "Web search"), { id: "web-title" }));
+  const show = (...content) => {
+    sheet.replaceChildren(title, make("div", "grid gap-3 overflow-y-auto px-4 pb-3", ...content, close));
+    sheet.showModal();
+  };
+  if (state !== "ready") {
+    const { text, href, label } = unavailable(state);
+    const next = href ? [Object.assign(make("a", "btn btn-primary w-full", label), { href })] : [];
+    return show(make("p", "", text), ...next);
+  }
 
   const toggle = Object.assign(make("input", "switch"), { type: "checkbox", checked: !!chat.search });
   toggle.dataset.webSwitch = "";
@@ -63,7 +74,7 @@ export function openWeb({ chat, model, standard, changed }) {
   const always = Object.assign(make("input", "tick"), { type: "checkbox", checked: !!standard });
   const alwaysRow = make("label", "flex min-h-11 cursor-pointer items-center gap-3", always, make("span", "", "Start new chats with this on"));
 
-  const unable = make("p", "notice", `${model?.name ?? "This model"} can’t use tools, so it can’t search. Choose a model that “Uses tools”.`);
+  const unable = make("p", "notice", `${model?.name ?? "This model"} can’t use tools, so it can’t search. ${otherModel(models)}`);
   unable.hidden = !model || model.tools;
 
   const set = () => {
@@ -76,12 +87,8 @@ export function openWeb({ chat, model, standard, changed }) {
   always.addEventListener("change", set);
   choices.hidden = alwaysRow.hidden = !toggle.checked;
 
-  sheet.replaceChildren(
-    make("div", "px-4 pt-3 pb-2", Object.assign(make("h2", "text-lg font-bold", "Web search"), { id: "web-title" })),
-    make("div", "grid gap-3 overflow-y-auto px-4 pb-3", row, unable, choices, alwaysRow,
-      make("p", "text-sm text-muted", "Only the search words leave this LocalBase, never the chat. The model writes them, so they can repeat something you said. The search service and each page it reads see this LocalBase’s internet address."),
-      close));
-  sheet.showModal();
+  show(row, unable, choices, alwaysRow,
+    make("p", "text-sm text-muted", "Only the search words leave this LocalBase, never the chat. The model writes them, so they can repeat something you said. The search service and each page it reads see this LocalBase’s internet address."));
 }
 
 // --- asking first ---------------------------------------------------------------------
@@ -124,8 +131,8 @@ export function ask(step, signal) {
 }
 
 /** The web for a reply (see webFor), or nothing, with a warning that says why. */
-export function webOrWhy({ ready, warn, ...reply }) {
-  const why = whyNot(ready, reply.model);
+export function webOrWhy({ ready, models, warn, ...reply }) {
+  const why = whyNot(ready, reply.model, models);
   return why ? void warn(why) : webFor({ ...reply, ask });
 }
 

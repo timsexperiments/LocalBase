@@ -86,7 +86,7 @@
               <span data-dictate-icon>{{template "icon-mic"}}</span><span data-dictate-stop hidden>{{template "icon-stop"}}</span><span data-dictate-cancel hidden>{{template "icon-close"}}</span>
             </button>
             {{end}}
-            {{if eq .Web "ready"}}<button type="button" class="icon-btn" data-web-search aria-haspopup="dialog" aria-label="Web search" title="Web search" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>{{template "icon-globe"}}</button>{{end}}
+            {{if .CanChat}}<button type="button" class="icon-btn" data-web-search aria-haspopup="dialog" aria-label="Web search" title="Web search" {{if eq .Ready 0}}disabled{{end}}>{{template "icon-globe"}}</button>{{end}}
             <button type="button" class="icon-btn composer-spare" data-open-generation aria-haspopup="dialog" aria-label="Chat settings" title="Chat settings" {{if or (not .CanChat) (eq .Ready 0)}}disabled{{end}}>{{template "icon-sliders"}}</button>
             <button type="button" class="chat-model" data-open-picker aria-haspopup="dialog" aria-label="Choose a model"><span class="truncate" data-model-name>Choose a model</span><span aria-hidden="true">▾</span></button>
             <button type="button" class="btn btn-quiet shrink-0 text-base" data-dictate-discard hidden>Discard</button>
