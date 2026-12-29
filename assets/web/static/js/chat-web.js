@@ -3,7 +3,8 @@
 //
 // Pages are written by strangers, and one may tell the model to give this chat away. So the model can't
 // name an address: it reads results by their number, the words of a search are short and few, and what
-// comes back is marked as data. The gateway checks the same again.
+// comes back is marked as data. The gateway checks the length of a search, and that a page was found by
+// this person within the hour. How many searches and pages a reply may have is counted only here.
 import { visibleMessages } from "./chat-core.js";
 import { contextWindow, estimateTextTokens, estimateTokens, learnContext, overflowContext, promptBudget } from "./chat-context.js";
 import { SessionRequiredError, api, jsonRequest, modelGenerationSettings } from "./tools.js";
@@ -68,6 +69,7 @@ export const whyNot = (ready, model) =>
  */
 export function webFor({ chat, answer, model, storage, instructions = "", signal, changed, ask, announce }) {
   const mark = `web-${crypto.randomUUID().slice(0, 8)}`; // no page can know it, so none can end its own part
+  const askedFirst = chat.search === "ask"; // a reply that began by asking goes on asking, whatever is set meanwhile
   const known = sourcesOf(chat.messages);
   const handed = new Map(); // what the model was given, by its framed text: {lead, text}
   const maxTokens = modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens;
@@ -123,7 +125,7 @@ export function webFor({ chat, answer, model, storage, instructions = "", signal
     if (searches >= maxSearches) return "No more searches in this reply. Answer with what you have.";
     searches++;
     const s = step("search", words);
-    if (chat.search === "ask") {
+    if (askedFirst || chat.search === "ask") {
       s.state = "asking";
       changed(true);
       announce(`The model asks to search the web for “${words}”. Allow or change it in the reply.`);
@@ -183,6 +185,7 @@ export function webFor({ chat, answer, model, storage, instructions = "", signal
     async run(call, history) {
       // What it writes next is a paragraph of its own.
       if (answer.text.trim()) answer.text = `${answer.text.trimEnd()}\n\n`;
+      if (!chat.search) return "The user has turned web search off. Answer without it.";
       let args;
       try {
         args = JSON.parse(call.function.arguments) ?? {};

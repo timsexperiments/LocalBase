@@ -17,7 +17,7 @@ import * as lease from "../lease/lease.ts"
 import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
 import { joinHostPort } from "../shared/address.ts"
 import { ADDRESS_HELP, searchAddress } from "../websearch/searxng.ts"
-import { setWebSearch } from "../websearch/setup.ts"
+import { ALLOWED, setWebSearch } from "../websearch/setup.ts"
 import * as root from "../root/root.ts"
 import { isNotExist } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
@@ -206,7 +206,11 @@ const configure = (c: Ctx, e: Env, overrides: Overrides | undefined, existingRoo
     const changed = yield* saveConfigured(e, cfg, yield* settingsOf(c))
     yield* e.audit.change("config", "configure", "configuration", "")
     if (webSearch !== undefined) {
-      yield* setWebSearch(storeOf(e).sql, webSearch)
+      const { roles } = yield* setWebSearch(storeOf(e).sql, webSearch, true)
+      for (const { id, name } of roles) {
+        yield* e.audit.change(ALLOWED.area, ALLOWED.action, ALLOWED.targetKind, id)
+        c.info`The role ${name} may now search the web in Chat.`
+      }
       // Without the address: it can say where someone's own server is.
       yield* e.audit.change("config", webSearch === "" ? "clear" : "save", "web-search", "")
     }

@@ -46,6 +46,7 @@ const startPage = new Function(
   const contextSizes = async () => ({ contextWindow: nothing, overflowContext: nothing, planFor: nothing });
   const instructionsOf = nothing, canChat = true, taken = new Set(), SessionRequiredError = class {};
   const runChat = async ({ post, signal, append, reasoning }) => streamText(await post({}, signal), append, reasoning);
+  const loadTurn = async () => ({ runChat });
   const live = new Map(), waiting = new Set(), problems = new Map();
   let conversations = loaded.chats, persistent = loaded.saving, active = conversations[0], follow = true;
   const select = nothing, show = nothing, liveHere = () => live.get(active.id);

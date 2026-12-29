@@ -56,7 +56,7 @@ test("searching takes web:search, which a key doesn't get by default, and settin
 
 test("off until a service that answers is saved", async () => {
   const g = await newGateway()
-  const token = await g.key("web:search", "system:manage")
+  const token = await g.key("web:search", "system:manage", "access:manage")
   const send = (path: string, body: object) => g.post(path, body, token)
   const address = async () => (await g.send("GET", SETUP, { token })).json.address
   expect(await address()).toBeNull()
@@ -170,8 +170,21 @@ test("the first address lets the roles that may do everything else search, once"
     return roles.filter((r) => r.permissions.includes("web:search")).map((r) => r.name)
   }
   expect(await may()).toEqual([])
-  await setUp(g)
+  // Someone who may not change who may do what changes nothing of it.
+  const manager = await g.key("system:manage")
+  const save = { action: "save", address: searxng().address }
+  expect((await g.post(SETUP, save, manager)).json).toEqual({ address: save.address, waiting: true })
+  expect(await may()).toEqual([])
+  const from = g.audits().length
+  const saved = await g.as(HOST, "POST", SETUP, JSON.stringify(save))
+  expect(saved.json).toEqual({ address: save.address, roles: ["full"] })
   expect(await may()).toEqual(["full"])
+  const lines = g.audits().slice(from)
+  expect(lines.map((a) => [a.ann["event"], a.ann["action"], a.ann["target_kind"]])).toEqual([
+    ["audit.access-changed", "allow-web-search", "role"],
+    ["audit.web-search-changed", "save", "web-search"]
+  ])
+  expect(lines[0]!.ann["target_id"]).not.toBe("")
   await post(g, ACCESS, [HOST, applyPolicy(roles, [bindEmail("full", "owner@example.test")]), "200"])
   await setUp(g)
   expect(await may()).toEqual([])

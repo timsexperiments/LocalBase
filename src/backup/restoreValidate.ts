@@ -28,6 +28,7 @@ import { compareGrants, GRANTS_CHANGED_CAUTION, GRANTS_UNKNOWN_CAUTION, liveGran
 import { bindingsOf, checkBindingRows, unboundNote } from "./issuers.ts"
 import { backendProblem, describe } from "./layout.ts"
 import type { Manifest } from "./manifest.ts"
+import { WEB_SEARCH_KEY } from "../store/settings.ts"
 import { OWN_SETTINGS, backupOwnSettings, liveOwnSettings, ownSettingsReport } from "./ownSettings.ts"
 import { putBack } from "./putback.ts"
 import { catalogEntries, downloadCredentials } from "./reports.ts"
@@ -349,7 +350,9 @@ const exposureSettings = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     const r = yield* rows(
       sql,
-      `SELECT key, value FROM settings WHERE key LIKE 'imports.%' OR key LIKE 'gateway.%' ORDER BY key`
+      `SELECT key, value FROM settings WHERE key LIKE 'imports.%' OR key LIKE 'gateway.%' OR (key = ? AND value <> '')
+       ORDER BY key`,
+      [WEB_SEARCH_KEY]
     )
     return r.map((x): Setting => ({ name: text(x[0]), value: text(x[1]) }))
   })

@@ -8,7 +8,7 @@ import {
 import * as store from "./chat-store.js";
 import { attachmentAccept, chatRequestError } from "./attachments.js";
 import { build, parse } from "./markdown.js";
-import { SessionRequiredError, api, jsonRequest, modelGenerationSettings, runChat } from "./tools.js";
+import { SessionRequiredError, api, jsonRequest, modelGenerationSettings } from "./tools.js";
 import * as runs from "./runs.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -771,6 +771,7 @@ async function apiError(response) {
   return `The gateway answered ${response.status}.`;
 }
 
+const loadTurn = () => import("./chat-run.js");
 let folding; // chat-compact.js, once a chat has earlier messages folded
 const loadFolding = async () => (folding ??= await import("./chat-compact.js"));
 
@@ -1136,9 +1137,10 @@ async function reply(conversation, model, instead) {
         streamed = true;
         setPhase(working ? "writing" : "waiting");
         update();
-        if (!working) save(conversation);
+        save(conversation);
       },
     });
+    const { runChat } = await loadTurn();
     const chat = () => runChat({
       web,
       preferences: conversation.settings,

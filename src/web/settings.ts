@@ -204,6 +204,15 @@ const found = (n: number) =>
     ? "The search service answers, but it found nothing for the word “wikipedia”. Check that its search engines are on."
     : `It works: ${n} ${n === 1 ? "result" : "results"} for the word “wikipedia”.`
 
+/** What saving the address did, and who may search because of it. */
+const savedSearch = (a: Readonly<Record<string, unknown>>) => {
+  const roles = Array.isArray(a.roles) ? a.roles.map(str).join(", ") : ""
+  if (roles !== "") return `Saved. These roles may now search the web: ${roles}. You can change that in Admin.`
+  if (a.waiting === true)
+    return "Saved. Someone who manages access must let people search, in Admin or by saving this address too."
+  return "Saved. People who may search the web can now turn it on in a chat."
+}
+
 /** Saves, tests or clears the search service's address. */
 export const webSearch = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const action = r.postFormValue("action")
@@ -218,7 +227,7 @@ export const webSearch = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
             action === "test"
               ? found(typeof a.results === "number" ? a.results : 0)
               : action === "save"
-                ? "Saved. People who may search the web can now turn it on in a chat."
+                ? savedSearch(a)
                 : "Web search is off.",
           failure: ""
         }),

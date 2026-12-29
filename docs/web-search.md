@@ -18,7 +18,7 @@ A chat can search the web and answer with its sources. It is off until you conne
 
 From a terminal, `local-base configure --web-search http://127.0.0.1:8080` saves the address without testing it, and `--web-search ""` turns search off. Over the API it is [`/_localbase/web-search`](api-reference.md).
 
-Setting it up needs `system:manage`. Searching needs `web:search`. The first time you set it up, roles that hold every other permission get it too. Give it to other roles in Admin.
+Setting it up needs `system:manage`. Searching needs `web:search`. The first time someone who manages access (`access:manage`) saves the address, roles that hold every other permission get it too, and the page names them. Give it to other roles in Admin.
 
 ## Use it
 
@@ -31,6 +31,10 @@ Numbers in the answer lead to its sources, listed below it. A source shows where
 
 For one reply, the model can search 5 times and read 6 pages, and only pages that its searches found. It doesn't read a page whose site forbids it in `robots.txt`.
 
+**Many sites refuse automated reading,** large encyclopedias and question sites among them. The reply then says that it couldn't read the page, and the answer may rest on the few words the search result had. Open the source to check it.
+
+Turning the switch off during a reply ends its searching.
+
 ## What leaves this computer
 
 | Who | Gets |
@@ -41,7 +45,7 @@ For one reply, the model can search 5 times and read 6 pages, and only pages tha
 
 LocalBase makes these requests, not your browser, with no cookies, referrer or account, and without its name. The chat itself isn't sent, but the model writes the search words, so **they can repeat something you said**. Use "Ask me first" in a chat where that matters.
 
-Searches aren't logged, counted or exported. A saved chat holds its searches and sources as it holds its messages.
+Searches aren't logged, counted or exported. The words can be in the [run file](privacy.md#what-is-stored-and-where) that holds a reply while it is made, for up to 30 minutes after. A saved chat holds its searches and sources as it holds its messages.
 
 **A web page can try to mislead the model.** LocalBase limits what a page can make it do, but not what the model believes. See the [threat model](internals/threat-model.md#web-search).
 

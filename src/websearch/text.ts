@@ -69,11 +69,25 @@ const BLOCK = new Set([
   ...["thead", "tr", "ul"]
 ])
 
-const HIDDEN = /\shidden(?=[\s=/]|$)/i
-const HIDDEN_BY_VALUE = /\saria-hidden\s*=\s*["']?true|\sstyle\s*=[^>]*(?:display\s*:\s*none|visibility\s*:\s*hidden)/i
+/** An attribute and its value, if it has one. Read one after another, so each part of a tag is looked at once. */
+const ATTRIBUTE = /([^\s"'=/]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s]*))?/g
+const HIDING_STYLE = /display\s*:\s*none|visibility\s*:\s*hidden/i
 /** A page that hides text from people can still mean it for a model. What a stylesheet hides isn't known here. */
-const isHidden = (tag: string) =>
-  HIDDEN.test(tag.replace(/"[^"]*"|'[^']*'/g, '""')) || HIDDEN_BY_VALUE.test(tag.slice(0, 4096))
+const isHidden = (tag: string) => {
+  if (!/hidden|style/i.test(tag)) return false
+  for (const [, name, value = ""] of tag.matchAll(ATTRIBUTE)) {
+    switch (name!.toLowerCase()) {
+      case "hidden":
+        return true
+      case "aria-hidden":
+        if (/^["']?\s*true/i.test(value)) return true
+        break
+      case "style":
+        if (HIDING_STYLE.test(value)) return true
+    }
+  }
+  return false
+}
 const NAME = /[a-zA-Z][^\s/>]*/y
 
 /** Where a tag ends: the ">" outside its quotes, or -1. */

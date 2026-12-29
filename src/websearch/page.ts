@@ -5,7 +5,7 @@
  * one when it is dialled, and a site's robots.txt is asked before its page.
  */
 import { Effect } from "effect"
-import { gunzipSync } from "node:zlib"
+import { constants, createGunzip } from "node:zlib"
 import * as netguard from "../netguard/netguard.ts"
 import { webError } from "./errors.ts"
 import { AGENT, drop, type Fetch, firstBytes, send } from "./request.ts"
@@ -68,13 +68,50 @@ const follow = <E, R>(fetch: Fetch, url: URL, before: (url: URL) => Effect.Effec
     return yield* failed("The page sends its readers on too many times.")
   })
 
+const isGzip = (b: Uint8Array) => b[0] === 0x1f && b[1] === 0x8b
+
+/** The first limit bytes that gzip holds, and whether there are more. The rest is never unpacked. */
+const gunzipped = async (packed: Uint8Array, limit: number) => {
+  const chunks: Array<Uint8Array> = []
+  let size = 0
+  // Packed bytes that end early give what they hold up to there.
+  const unpacking = createGunzip({ finishFlush: constants.Z_SYNC_FLUSH })
+  unpacking.end(packed)
+  for await (const chunk of unpacking as AsyncIterable<Uint8Array>) {
+    chunks.push(chunk)
+    size += chunk.byteLength
+    if (size > limit) break
+  }
+  const bytes: Uint8Array = Buffer.concat(chunks).subarray(0, limit)
+  return { bytes, cut: size > limit }
+}
+
+const UNPACKED = ["", "identity", "gzip", "x-gzip"]
+
+/** The first limit bytes of a body. Some servers compress it though asked not to: gzip is unpacked. */
+const bodyOf = (res: Response, limit: number) =>
+  Effect.gen(function* () {
+    const encoding = (res.headers.get("content-encoding") ?? "").trim().toLowerCase()
+    if (!UNPACKED.includes(encoding)) {
+      yield* drop(res)
+      return yield* failed("The site sends its pages in a form that can’t be unpacked here.")
+    }
+    const sent = yield* firstBytes(res, limit)
+    if (!isGzip(sent.bytes)) return sent
+    const { bytes, cut } = yield* Effect.tryPromise({
+      try: () => gunzipped(sent.bytes, limit),
+      catch: () => failed("The page could not be unpacked.")
+    })
+    return { bytes, cut: cut || sent.cut }
+  })
+
 /** Asks a site's robots.txt whether the page may be read: yes when there is none, no when it can't say. */
 const permitted = (fetch: Fetch, asked: Map<string, string | undefined>) => (url: URL) =>
   Effect.gen(function* () {
     if (!asked.has(url.origin)) {
       const { res } = yield* follow(fetch, new URL("/robots.txt", url), () => Effect.void)
       if (res.status === 200) {
-        const { bytes } = yield* firstBytes(res, MAX_ROBOTS)
+        const { bytes } = yield* bodyOf(res, MAX_ROBOTS)
         asked.set(url.origin, new TextDecoder().decode(bytes))
       } else {
         yield* drop(res)
@@ -85,17 +122,6 @@ const permitted = (fetch: Fetch, asked: Map<string, string | undefined>) => (url
     if (robots === undefined) return yield* failed("The site isn’t working properly right now.")
     if (!allows(robots, AGENT, url)) return yield* refuses()
   })
-
-const isGzip = (b: Uint8Array) => b[0] === 0x1f && b[1] === 0x8b
-
-/** The body as sent: some servers compress it without being asked. What it unpacks to has the same limit. */
-const unpacked = (bytes: Uint8Array) =>
-  isGzip(bytes)
-    ? Effect.try({
-        try: (): Uint8Array => gunzipSync(bytes, { maxOutputLength: MAX_PAGE }),
-        catch: () => failed("The page could not be unpacked.")
-      })
-    : Effect.succeed(bytes)
 
 export const readPage = (address: string, fetch: Fetch = publicFetch, timeoutMs = PAGE_TIMEOUT_MS) =>
   Effect.gen(function* () {
@@ -113,8 +139,7 @@ export const readPage = (address: string, fetch: Fetch = publicFetch, timeoutMs 
       yield* drop(res)
       return yield* webError("web_page_not_text", "This result isn’t a page of text, so it can’t be read here.")
     }
-    const { bytes, cut } = yield* firstBytes(res, MAX_PAGE)
-    const body = yield* unpacked(bytes)
+    const { bytes: body, cut } = yield* bodyOf(res, MAX_PAGE)
     const charset =
       charsetIn(type) || (isHTML ? charsetIn(new TextDecoder("latin1").decode(body.subarray(0, 2048))) : "")
     const content = decode(body, charset)

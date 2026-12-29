@@ -101,7 +101,7 @@ export function ask(step, signal) {
     const no = button("btn btn-quiet", "Don’t search");
     const form = make("form", "card mb-2 grid gap-2 px-4 py-3",
       make("label", "grid gap-1 font-semibold", "Search the web for this?", words),
-      make("p", "text-sm text-muted", "Only these words leave LocalBase. You can change them."),
+      make("p", "text-sm text-muted", "These words go to your search service, and you can change them. The model may then open pages it finds."),
       make("div", "flex flex-wrap gap-2", button("btn btn-primary", "Search", "submit"), no));
     form.dataset.webAsk = "";
     const end = (settle, value) => {
@@ -165,8 +165,10 @@ function linkNumbers(node, sources, used) {
   for (const m of node.data.matchAll(cited)) {
     const numbers = m[1].split(/\D+/).map(Number);
     if (!numbers.every((n) => sources.has(n))) continue;
-    parts.push(node.data.slice(from, m.index));
+    const before = node.data.slice(from, m.index);
+    if (before) parts.push(before);
     for (const n of new Set(numbers)) {
+      if (parts.at(-1) instanceof Node) parts.push("\u2009"); // or two numbers would touch
       const { url, title } = sources.get(n);
       const link = linkTo(url, "text-sm", `[${n}]`);
       link.setAttribute("aria-label", `Source ${n}: ${title}`);
@@ -195,7 +197,8 @@ const sourceList = (sources) => make("ul", "grid gap-2", ...sources.map(sourceNo
 /**
  * Adds to a reply's article what it did on the web, and links its numbers. A chat that has searched may
  * hold a page's instructions, and a link can carry words to whoever wrote them: from there on an address
- * is a link only if a search found it, and any other is shown as text.
+ * is a link only if a search found it, and leads where the search said, without what the model put after
+ * a "#". Any other is shown as text.
  */
 export function decorate(article, m, messages) {
   const line = messages.slice(0, messages.indexOf(m) + 1);
@@ -205,7 +208,11 @@ export function decorate(article, m, messages) {
   if (m.web?.steps.length) body.before(stepsNode(m.web.steps));
   const addresses = new Set([...sources.values()].map(({ url }) => url));
   for (const a of body.querySelectorAll("a")) {
-    if (addresses.has(pageOf(a.href))) continue;
+    const page = pageOf(a.href);
+    if (addresses.has(page)) {
+      a.href = page;
+      continue;
+    }
     const shown = a.textContent === a.getAttribute("href") ? "" : ` (${a.getAttribute("href")})`;
     a.replaceWith(...a.childNodes, shown);
   }

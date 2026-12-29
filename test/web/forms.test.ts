@@ -267,6 +267,20 @@ describe("settings", () => {
       sends: [SEARCH, { action: "save", address: "http://searx.test" }],
       says: ["Saved. People who may search", "Turn off", `value="http://searx.test"`]
     },
+    "a search service whose first setup lets roles search": {
+      app: { api: { [SEARCH]: { address: "http://searx.test", roles: ["Owner", "Family"] } } },
+      post: "/app/settings/web-search",
+      form: { action: "save", address: "http://searx.test" },
+      sends: [SEARCH, { action: "save", address: "http://searx.test" }],
+      says: ["These roles may now search the web: Owner, Family."]
+    },
+    "a search service saved by someone who doesn't manage access": {
+      app: { api: { [SEARCH]: { address: "http://searx.test", waiting: true } } },
+      post: "/app/settings/web-search",
+      form: { action: "save", address: "http://searx.test" },
+      sends: [SEARCH, { action: "save", address: "http://searx.test" }],
+      says: ["Someone who manages access must"]
+    },
     "a test of a search service": {
       app: { api: { [SEARCH]: { results: 1 }, "GET /_localbase/web-search": { address: null } } },
       post: "/app/settings/web-search",

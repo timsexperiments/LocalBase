@@ -25,6 +25,8 @@ describe("a page", () => {
     ["a drawing", "<svg><text>evil</text></svg>"],
     ["what the page hides", "<div hidden><div>evil</div> evil</div>"],
     ["what a style hides", '<p style="color: red; display:none">evil</p>'],
+    ["what a style hides after another attribute names one", '<p title=" style=x" style="display:none">evil</p>'],
+    ["what an unquoted style hides", "<p style=display:none>evil</p>"],
     ["what is hidden from screen readers", '<span aria-hidden="true">evil</span>'],
     ["an attribute", '<img alt="evil > evil" src="https://elsewhere.example/evil">'],
     ["a menu", "<nav><ul><li>evil</li></ul></nav>"]
@@ -70,11 +72,14 @@ describe("a page", () => {
     ["cells", "<td></td>".repeat(220_000) + "x"],
     ["white space", " \n".repeat(1_000_000) + "x"],
     ["less-than signs", "<".repeat(2_000_000)],
-    ["entities", "&#x".repeat(700_000)]
+    ["entities", "&#x".repeat(700_000)],
+    ["styles", `<p${" style=".repeat(600)}>`.repeat(490)],
+    ["one tag full of styles", "<p" + " style=".repeat(300_000) + ">"],
+    ["one tag full of names", "<p" + " a".repeat(1_000_000) + " style>"]
   ])("of 2 MB of %s takes no more than a moment", (_, html) => {
     const began = performance.now()
     htmlText(html)
-    expect(performance.now() - began).toBeLessThan(3000)
+    expect(performance.now() - began).toBeLessThan(1000)
   })
 })
 

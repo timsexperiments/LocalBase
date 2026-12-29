@@ -7,16 +7,17 @@
  */
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
-import { ownerId, type Principal } from "../auth/auth.ts"
+import { can, ownerId, type Principal } from "../auth/auth.ts"
 import type { Store } from "../store/handle.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
 import { type Reason, webError, type WebSearchError } from "../websearch/errors.ts"
 import { readPage } from "../websearch/page.ts"
 import { Refs } from "../websearch/refs.ts"
 import { ADDRESS_HELP, MAX_WORDS, search, searchAddress } from "../websearch/searxng.ts"
-import { setWebSearch } from "../websearch/setup.ts"
+import { ALLOWED, setWebSearch } from "../websearch/setup.ts"
 import { plainLine } from "../websearch/text.ts"
 import { text } from "../shared/schema.ts"
+import type { AuditHost } from "./audit.ts"
 import * as ApiError from "./httpx/errors.ts"
 import { utf8Text } from "./httpx/encode.ts"
 import { bodyReader, readBounded } from "./httpx/json.ts"
@@ -27,6 +28,7 @@ type Response = HttpServerResponse.HttpServerResponse
 export interface Options {
   readonly store: Pick<Store, "setting" | "sql">
   readonly caller: Effect.Effect<Principal, never, Request>
+  readonly audit: Pick<AuditHost, "auditActor" | "changes">
 }
 
 const NO_STORE = { "cache-control": "no-store" }
@@ -86,11 +88,20 @@ export class WebSearch {
     const { method } = yield* HttpServerRequest.HttpServerRequest
     if (method === "GET") return ApiError.json(200, { address: (yield* this.address) || null }, NO_STORE)
     const { action, address: given } = yield* readSetup
-    const save = (address: string) =>
-      setWebSearch(this.o.store.sql, address).pipe(
-        Effect.mapError(() => ApiError.serviceUnavailable("Configuration")),
-        Effect.as(ApiError.json(200, { address: address || null }, NO_STORE))
+    const save = Effect.fnUntraced({ self: this }, function* (address: string) {
+      const managesAccess = can(yield* this.o.caller, "access:manage")
+      const { roles, waiting } = yield* setWebSearch(this.o.store.sql, address, managesAccess).pipe(
+        Effect.mapError(() => ApiError.serviceUnavailable("Configuration"))
       )
+      const actor = yield* this.o.audit.auditActor
+      for (const { id } of roles) yield* this.o.audit.changes.changed(ALLOWED.area, actor, { ...ALLOWED, targetId: id })
+      const answer = {
+        address: address || null,
+        ...(roles.length > 0 ? { roles: roles.map(({ name }) => name) } : {}),
+        ...(waiting ? { waiting } : {})
+      }
+      return ApiError.json(200, answer, NO_STORE)
+    })
     if (action === "clear") return yield* save("")
     if (action !== "save" && action !== "test")
       return yield* ApiError.badRequest("The action is save, test or clear.", "action")

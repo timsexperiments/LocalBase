@@ -249,14 +249,41 @@ describe("a page of the results", () => {
     expect(sent).toBeLessThan(4 << 20)
   })
 
-  test("that unpacks to far more than it is, is refused", async () => {
-    const packed = Bun.gzipSync(new Uint8Array(200 << 20))
+  test("sent as gzip is unpacked as far as a page is read, and no further", async () => {
+    const words = "Tides. ".repeat(30 << 20)
     const { fetch } = web({
-      "https://a.example/bomb": () => html(packed as unknown as string),
-      "https://a.example/packed": () => html(Bun.gzipSync("<p>Fine</p>") as unknown as string)
+      "https://a.example/long": () => html(Bun.gzipSync(words) as unknown as string, { "content-encoding": "gzip" }),
+      "https://a.example/packed": () => html(Bun.gzipSync("<p>Fine</p>") as unknown as string),
+      "https://a.example/broken": () => html(Bun.gzipSync("<p>Fine</p>").fill(255, 10) as unknown as string)
     })
-    expect((await failure(readPage("https://a.example/bomb", fetch))).message).toContain("unpacked")
-    expect((await run(readPage("https://a.example/packed", fetch))).text).toBe("Fine")
+    const long = await run(readPage("https://a.example/long", fetch))
+    expect([long.text.length, long.cut]).toEqual([MAX_TEXT, true])
+    expect(await run(readPage("https://a.example/packed", fetch))).toMatchObject({ text: "Fine", cut: false })
+    expect((await failure(readPage("https://a.example/broken", fetch))).message).toContain("unpacked")
+  })
+
+  test.each(["br", "deflate", "zstd", "gzip, br", "BR"])(
+    "sent as %s is refused, not read as noise",
+    async (encoding) => {
+      const packed = () => html("\u0001noise", { "content-encoding": encoding })
+      const { fetch } = web({
+        "https://a.example/x": packed,
+        "https://b.example/robots.txt": packed,
+        "https://b.example/x": () => html("<p>Words</p>")
+      })
+      expect((await failure(readPage("https://a.example/x", fetch))).message).toContain("unpacked")
+      // What a robots.txt says can't be known either.
+      expect(await failure(readPage("https://b.example/x", fetch))).toMatchObject({ code: "web_page_failed" })
+    }
+  )
+
+  test("isn't read when a robots.txt sent as gzip says no", async () => {
+    const { fetch } = web({
+      "https://a.example/robots.txt": () =>
+        new Response(Bun.gzipSync("User-agent: *\nDisallow: /"), { headers: { "content-encoding": "gzip" } }),
+      "https://a.example/x": () => html("<p>Words</p>")
+    })
+    expect((await failure(readPage("https://a.example/x", fetch))).message).toContain("robots.txt")
   })
 
   test("that is slow is given up on", async () => {

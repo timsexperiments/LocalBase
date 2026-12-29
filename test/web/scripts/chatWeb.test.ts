@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test"
 import { chatOf, delta, events, MemoryStorage, script, useGlobals } from "./support.ts"
 
-const tools = await script("tools")
+const turn = await script("chat-run")
 const web = await script("chat-web")
 const view = await script("chat-web-view")
 const store = await script("chat-store")
@@ -16,6 +16,11 @@ const MODEL = { id: "m", name: "Small", context: 32_768, tools: true }
 const FULL = {
   id: "m",
   catalog: { kind: "llm", features: ["tool-calling"] },
+  device: { installed: true, selected: true }
+}
+const PAINTER = {
+  id: "painter",
+  catalog: { kind: "image", features: [], capabilities: { kind: "image" } },
   device: { installed: true, selected: true }
 }
 const SITE = "https://tides.example/today"
@@ -42,13 +47,15 @@ const reply = async (
   steps: ReadonlyArray<Step>,
   o: {
     readonly search?: string
-    readonly found?: (query: string) => ReadonlyArray<object> | Response
+    readonly found?: (query: string, chat: { search?: string | undefined }) => ReadonlyArray<object> | Response
     readonly page?: () => object | Response
     readonly ask?: (step: any) => Promise<string | null>
     readonly before?: ReadonlyArray<object>
     readonly model?: object
     readonly instructions?: string | undefined
     readonly controller?: AbortController
+    /** Whether the model may make pictures too. */
+    readonly pictures?: boolean
   } = {}
 ) => {
   const asked: Array<Asked> = []
@@ -64,12 +71,13 @@ const reply = async (
         asked.push({ path: path.split("/").at(-1)!, body })
         if (path.endsWith("/page"))
           return json(o.page?.() ?? { url: SITE, title: "Tides", text: "High water at noon.", cut: false })
-        const found = o.found?.(body.query) ?? [
+        const found = o.found?.(body.query, chat) ?? [
           { title: "Tide tables", url: SITE, snippet: "Times", ref: "ref-a" },
           result(2)
         ]
         return found instanceof Response ? found : json({ results: found })
       }
+      if (path.endsWith("/images/generations")) return Response.json({ data: [{ b64_json: "AAAA" }] })
       sent.push(body)
       const step = left.shift() ?? "The end."
       if (step instanceof Response) return step
@@ -85,7 +93,10 @@ const reply = async (
   })
   const question = { id: "q", role: "user", text: "When is high water?" }
   const answer: any = { id: "a", role: "assistant", text: "" }
-  const chat = { ...chatOf([...(o.before ?? []), question, answer]), search: o.search ?? "auto" }
+  const chat: { search?: string | undefined } = {
+    ...chatOf([...(o.before ?? []), question, answer]),
+    search: o.search ?? "auto"
+  }
   const changes: Array<string> = []
   const searching = web.webFor({
     chat,
@@ -98,13 +109,15 @@ const reply = async (
     ask: o.ask ?? (() => Promise.reject(new Error("asked"))),
     announce: () => {}
   })
-  const kept = await tools
+  const kept = await turn
     .runChat({
       model: FULL,
-      models: [FULL],
+      models: o.pictures ? [FULL, PAINTER] : [FULL],
       messages: [{ role: "user", content: question.text }],
       toolsEnabled: true,
-      permissions: [],
+      permissions: o.pictures ? ["inference:image"] : [],
+      artifact: () => {},
+      register: (url: string) => URL.revokeObjectURL(url),
       signal: controller.signal,
       web: searching,
       append: (t: string) => (answer.text += t)
@@ -198,6 +211,43 @@ test("“ask me first” sends the words the person left, and nothing without a 
   const no = await reply([search("a"), search("b"), "Without."], { search: "ask", ask: async () => (times++, null) })
   expect([no.asked, times, lines(no.answer)]).toEqual([[], 1, ["Didn’t search for “a”"]])
   expect(no.told).toEqual(Array(2).fill("The user chose not to search. Answer without it."))
+})
+
+test("switched off during a reply, it searches and reads no more, and never without the question it began with", async () => {
+  const turned = (search: string, to: string | undefined, steps: ReadonlyArray<Step>) => {
+    let asks = 0
+    return reply([...steps, "Done."], {
+      search,
+      ask: async (step) => (asks++, step.text),
+      found: (_, chat) => {
+        chat.search = to
+        return [result(1)]
+      }
+    }).then(({ asked, told }) => ({ asked: asked.map(({ path }) => path), told, asks }))
+  }
+  const off = "The user has turned web search off. Answer without it."
+  for (const mode of ["ask", "auto"]) {
+    const { asked, told, asks } = await turned(mode, undefined, [search("a"), search("b"), read(1)])
+    expect([asked, told.slice(1), asks]).toEqual([["query"], [off, off], mode === "ask" ? 1 : 0])
+  }
+  // It began by asking, so it goes on asking.
+  expect(await turned("ask", "auto", [search("a"), search("b")])).toMatchObject({ asks: 2 })
+  // It began without, and was then told to ask.
+  expect(await turned("auto", "ask", [search("a"), search("b")])).toMatchObject({ asks: 1 })
+})
+
+test("after four pictures there are no more, and it can still search", async () => {
+  const picture: Call = ["generate_image", { model: "painter", prompt: "a" }]
+  const { sent, asked, answer, kept } = await reply(
+    [picture, picture, picture, picture, picture, search("x"), "Noon."],
+    { pictures: true }
+  )
+  expect(kept).toBeArray()
+  const offered = sent.map((s) => s.tools.map((t: any) => t.function.name))
+  expect(offered[3]).toContain("generate_image")
+  expect(offered[4]).toEqual(["search_web", "read_page"])
+  expect(asked.map(({ path }) => path)).toEqual(["query"])
+  expect(answer.text).toBe("Noon.")
 })
 
 test("Stop ends a search and a question at once", async () => {

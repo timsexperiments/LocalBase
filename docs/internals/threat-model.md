@@ -81,15 +81,16 @@ Search results and web pages are hostile text that a model reads beside someone'
 | What a page might try | What stops or limits it |
 | --- | --- |
 | Have the model open an address with the chat in it | The model names a result by its number. The gateway opens only addresses that carry its own signature, made for that person within the last hour |
-| Have the model put the chat in search words | 200 characters a search and 5 searches a reply. "Ask me first" shows the words, and the person can change them |
-| Put a link or picture in the answer | A link to an address no search found becomes plain text, and web pictures aren't loaded |
+| Have the model put the chat in search words | 200 characters a search, which the gateway enforces, and 5 searches a reply, which only the page counts. "Ask me first" shows the words, and the person can change them |
+| Put a link or picture in the answer | A link to an address no search found becomes plain text. One that was found leads to that exact address, without anything the model added after a `#`. Web pictures aren't loaded |
 | Pass itself off as the person, or as LocalBase | Page text goes to the model as a tool's result, marked as data, between lines with a random word that the page can't know |
 | Reach this computer or its network | Pages go through `netguard/`, which checks the address when the connection is made, for each redirect too. Only the administrator's own search address may be private, and it may not redirect |
-| Use up time or memory | A page: 2 MiB, 15 seconds, 5 redirects, 20,000 characters of text, and 6 pages a reply. A search: 20 seconds and 8 results |
+| Use up time or memory | A page: 2 MiB, 15 seconds, 5 redirects, 20,000 characters of text. A search: 20 seconds and 8 results. The 6 pages a reply are counted only by the page |
 | Run something | Pages are turned into text by a scanner in the gateway. Nothing in them is run or loaded |
 
 What remains:
 
+- **The gateway doesn't count searches or pages.** The page does, for each reply. Someone with `web:search` who calls the API can make as many as they like.
 - **Search words can carry something from the chat** to the search service and the engines behind it. A page can ask for that, and the limits above only make it little. "Ask me first" doesn't cover the pages the model then opens.
 - **Which result the model opens is also a signal.** A site with many pages made for it can learn a little from the one that is read.
 - **The search service and each site see this computer's address.**
