@@ -33,7 +33,7 @@ export function openZip(bytes, limits = ZIP_LIMITS) {
   // ZIP64 is for archives and parts of 4 GiB, which no document that is read here can have.
   if ((end >= 20 && u32(end - 20) === ZIP64) || count === 0xffff || size === 0xffffffff || start === 0xffffffff) throw coded("odd");
   if (u16(end + 4) || u16(end + 6) || u16(end + 8) !== count) throw coded("odd"); // in several files
-  if (count > limits.entries) throw coded("swollen");
+  if (count > limits.entries) throw coded("odd");
   if (start + size !== end) throw damaged();
 
   const entries = new Map(), places = [];

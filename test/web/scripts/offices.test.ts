@@ -65,7 +65,7 @@ describe("the archive", () => {
       zip([{ name: "a.xml", content: "a".repeat(1001), says: { size: 1 } }]),
       "swollen"
     ],
-    ["too many entries", zip(Array.from({ length: 6 }, (_, i) => ({ name: `${i}`, content: "" }))), "swollen"],
+    ["too many entries", zip(Array.from({ length: 6 }, (_, i) => ({ name: `${i}`, content: "" }))), "odd"],
     ["one name twice", zip([a, { ...a, name: "A.xml" }]), "odd"],
     ["two entries in one place", zip([a, { ...a, name: "b.xml", says: { at: 0, localName: "b.xml" } }]), "odd"],
     ["another name before the part", says({ localName: "c.xml" }), "odd"],

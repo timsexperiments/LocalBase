@@ -73,7 +73,7 @@ const kindOf = (file) => {
 function whatFits({ section, unit }, read, count, detail, name) {
   if (detail?.share !== undefined) return `about its first ${Math.max(1, Math.min(99, Math.floor(detail.share * 100)))}%`;
   const before = `its first ${read === 1 ? unit : `${read} ${unit}s`} of ${count}`;
-  if (detail?.row) return `${read ? `${before}, and then ` : ""}${unit} ${name} up to row ${detail.row.toLocaleString("en-US")},`;
+  if (detail?.row) return `${read ? `${before}, and then ` : ""}${unit} ${name} up to row ${detail.row.toLocaleString("en-US")}${read ? "," : ""}`;
   if (!section) return "less than all of it";
   return read ? before : `less than its first ${unit}`;
 }
