@@ -127,8 +127,10 @@ export const lockAs = Effect.fnUntraced(function* (
     catch: (e) => refuse(e instanceof Error ? e.message : String(e))
   })
   const deadline = Date.now() + TRY_MS
-  while (!(yield* take)) {
-    if (holds(paths.lock) || Date.now() > deadline) {
+  for (;;) {
+    const last = Date.now() > deadline
+    if (yield* take) break
+    if (last || holds(paths.lock)) {
       const { owner: by } = ownerState(r)
       return yield* refuse(`another LocalBase gateway${by === undefined ? "" : ` (pid ${by.pid})`} is serving ${r.dir}`)
     }
@@ -149,7 +151,7 @@ export const lockAs = Effect.fnUntraced(function* (
     unlock(paths.lock)
     return yield* refuse(
       older > 0
-        ? `a gateway of an older LocalBase version (pid ${older}) is serving ${r.dir}. Stop it first: where it runs, or with local-base stop if it is the service`
+        ? `a gateway of an older LocalBase version (pid ${older}) is serving ${r.dir}. Stop it first: where it runs, or with local-base stop if it is the service. If that process is something else, as in a container whose gateway was killed, delete the folder ${paths.older}, then try again`
         : `a gateway of an older LocalBase version was serving ${r.dir}. If none runs any more, delete the folder ${paths.older}, then try again`
     )
   }

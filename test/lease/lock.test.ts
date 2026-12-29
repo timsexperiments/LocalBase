@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The lock that the operating system holds for a process: one at a time, and never longer than that process lives. */
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import {
@@ -69,6 +69,37 @@ test("that a disk can't give is an error, and counts as held", () => {
   fs.mkdirSync(path)
   expect(() => tryLock(path)).toThrow(LockUnavailable)
   expect([holds(path), isLocked(path)]).toEqual([false, true])
+})
+
+describe("on a file that can't be written", () => {
+  test.each([0o400, 0o444, 0o000])("mode %o is mended, and goes to one", async (mode) => {
+    const path = join(tempDir(), "lock.db")
+    fs.writeFileSync(path, "", { mode: 0o600 })
+    fs.chmodSync(path, mode)
+    await holder(path)
+    // A holder keeps it, even if the file is protected later.
+    fs.chmodSync(path, mode)
+    expect([isLocked(path), tryLock(path)]).toEqual([true, false])
+    expect(fs.statSync(path).mode & 0o777).toBe(0o600)
+  })
+
+  test.skipIf(process.platform !== "darwin")("and can't be mended, nobody gets it, and it counts as held", () => {
+    const path = join(tempDir(), "lock.db")
+    fs.writeFileSync(path, "", { mode: 0o600 })
+    Bun.spawnSync(["chflags", "uchg", path])
+    undo.push(() => void Bun.spawnSync(["chflags", "nouchg", path]))
+    expect(() => tryLock(path)).toThrow("can't be written")
+    expect([holds(path), isLocked(path)]).toEqual([false, true])
+  })
+})
+
+test("needs no other file, and leaves none after a kill", async () => {
+  const path = join(tempDir(), "lock.db")
+  const { p } = await holder(path)
+  expect(fs.readdirSync(join(path, ".."))).toEqual(["lock.db"])
+  p.kill("SIGKILL")
+  await p.exited
+  expect([fs.readdirSync(join(path, "..")), fs.statSync(path).size]).toEqual([["lock.db"], 0])
 })
 
 test("of an older version is its owner's until that is certainly dead", () => {

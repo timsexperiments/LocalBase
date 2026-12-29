@@ -20,7 +20,11 @@ const mine = new Map<string, Database>()
 export class LockUnavailable extends Error {}
 
 const problem = (path: string, code: string, e: unknown): LockUnavailable => {
-  if (code === "SQLITE_FULL" || code === "SQLITE_IOERR_WRITE")
+  if (code.startsWith("SQLITE_READONLY") || ["EROFS", "EACCES", "EPERM"].includes(code))
+    return new LockUnavailable(
+      `${path} can't be written, and LocalBase needs that to keep two programs apart. Its disk may be read-only, or the file protected or another user's.`
+    )
+  if (code === "SQLITE_FULL" || code === "SQLITE_IOERR_WRITE" || code === "ENOSPC")
     return new LockUnavailable(`There is no room left to lock ${path}. Free some disk space, then try again.`)
   if (code.startsWith("SQLITE_IOERR"))
     return new LockUnavailable(
@@ -29,16 +33,31 @@ const problem = (path: string, code: string, e: unknown): LockUnavailable => {
   return new LockUnavailable(`${path} can't be locked: ${e instanceof Error ? e.message : String(e)}.`)
 }
 
-/** Opens the lock's file and runs statement: the connection, or undefined if another holds the lock. */
-const attempt = (path: string, statement: string): Database | undefined => {
+/**
+ * Lets this account write its own lock file again, whatever took that away. Whether it can be written. This changes
+ * the mode without opening the file, so a lock this process holds stays.
+ */
+const writable = (path: string): boolean => {
+  try {
+    const { mode, uid } = fs.statSync(path)
+    if ((mode & 0o600) !== 0o600 && uid === process.getuid?.()) fs.chmodSync(path, 0o600)
+    fs.accessSync(path, fs.constants.W_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Opens the lock's file and runs the statements: the connection, or undefined if another holds the lock. */
+const attempt = (path: string, ...statements: ReadonlyArray<string>): Database | undefined => {
   // macOS would otherwise choose a kind of lock that a kill leaves behind on some disks.
   const vfs = { darwin: "?vfs=unix-posix", linux: "?vfs=unix" }[process.platform as string] ?? ""
   let db: Database | undefined
   try {
     const flags = constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_URI
     db = new Database(pathToFileURL(path).href + vfs, flags)
-    // Nothing is written, so there is nothing to keep a journal of.
-    for (const s of ["PRAGMA busy_timeout = 0", "PRAGMA journal_mode = OFF", statement]) db.run(s)
+    // Nothing is ever committed. The journal stays in memory, so that a lock needs no other file, nor room for one.
+    for (const s of ["PRAGMA busy_timeout = 0", "PRAGMA journal_mode = MEMORY", ...statements]) db.run(s)
     return db
   } catch (e) {
     db?.close()
@@ -54,9 +73,16 @@ export const holds = (path: string): boolean => mine.has(path)
 /** Takes the lock if nobody has it, this process included. Throws {@link LockUnavailable} if the disk can't. */
 export const tryLock = (path: string): boolean => {
   if (mine.has(path)) return false
-  // Private from its first moment. It is never opened this way once it exists, since this process may hold it.
-  if (!fs.existsSync(path)) fs.closeSync(fs.openSync(path, "a", 0o600))
-  const db = attempt(path, "BEGIN EXCLUSIVE")
+  try {
+    // Private from its first moment. It is never opened this way once it exists, since this process may hold it.
+    if (!fs.existsSync(path)) fs.closeSync(fs.openSync(path, "a", 0o600))
+  } catch (e) {
+    throw problem(path, e instanceof Error && "code" in e ? String(e.code) : "", e)
+  }
+  writable(path)
+  // A file that can't be written gets a shared lock from BEGIN EXCLUSIVE, which many can have. The change, never
+  // committed, fails there.
+  const db = attempt(path, "BEGIN EXCLUSIVE", "PRAGMA user_version = 0")
   if (db === undefined) return false
   mine.set(path, db)
   return true
@@ -72,6 +98,7 @@ export const unlock = (path: string): void => {
 export const isLocked = (path: string): boolean => {
   if (mine.has(path)) return true
   if (!fs.existsSync(path)) return false
+  if (!writable(path)) return true
   try {
     const db = attempt(path, "SELECT 1 FROM sqlite_master")
     db?.close()

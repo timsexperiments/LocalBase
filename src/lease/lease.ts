@@ -197,7 +197,9 @@ const waitFor = Effect.fnUntraced(function* (
   restore: <A, E, R>(e: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
 ) {
   const deadline = Date.now() + waitLimit(opts)
-  do {
+  for (;;) {
+    // Asked before the look, so that one follows even a pause of this process that lasts past the deadline.
+    const last = Date.now() >= deadline
     const got = yield* Effect.try({
       try: () => {
         if (!tryLock(p.lock)) return false
@@ -213,9 +215,9 @@ const waitFor = Effect.fnUntraced(function* (
       yield* writeRecord(p, operation)
       return new Lease(p)
     }
+    if (last) return yield* busy(p, canonicalRoot, operation)
     yield* restore(Effect.sleep(Duration.millis(LOOK_MS)))
-  } while (Date.now() < deadline)
-  return yield* busy(p, canonicalRoot, operation)
+  }
 })
 
 /** The operation lease of a canonical root, released when the scope closes. */

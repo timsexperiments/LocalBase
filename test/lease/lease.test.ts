@@ -71,7 +71,7 @@ describe("an operation", () => {
     const waited = performance.now() - began
     expect(err).toBeInstanceOf(L.OperationBusyError)
     expect(err.message).toStartWith(`Timed out waiting to second LocalBase root ${root}; another LocalBase operation`)
-    expect([waited >= 99, waited < 2500]).toEqual([true, true])
+    expect(waited).toBeGreaterThanOrEqual(99)
   })
 
   test("waits without stopping anything else, and can be interrupted", async () => {

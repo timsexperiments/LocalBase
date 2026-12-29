@@ -315,6 +315,7 @@ describe("the gateway's lock", () => {
       expect(fail(R.lock(r, "127.0.0.1", 1)).message).toContain(
         `(pid ${gateway.pid}) is serving ${r.dir}. Stop it first`
       )
+      expect(fail(R.lock(r, "127.0.0.1", 1)).message).toContain(`delete the folder ${dir}, then try again`)
       expect([fs.existsSync(dir), ok(R.inUse(r.dir))]).toEqual([true, true])
     })
 
