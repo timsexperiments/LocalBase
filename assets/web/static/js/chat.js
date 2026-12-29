@@ -625,11 +625,12 @@ function drawMessage(m) {
     if (canRetry(m))
       actions.append(iconButton("Try again", "Try again for this reply", () => retry(active)));
     if (m.text) actions.append(iconButton("Continue in a new chat", "Continue in a new chat", () => continueInNew(m)));
-    if (!m.text && !m.interrupted && !m.cut && !m.artifacts?.length) {
-      const none = document.createElement("span");
+    const elsewhere = waiting.has(active.id) && m.arriving !== undefined;
+    if (elsewhere || (!m.text && !m.interrupted && !m.cut && !m.artifacts?.length)) {
+      const none = document.createElement("p");
       none.className = "text-sm text-muted";
-      none.textContent = waiting.has(active.id) ? "The reply is arriving in another tab, or is next in line." : m.reasoning ? "The model thought about this, but gave no answer." : "No response received.";
-      actions.append(none);
+      none.textContent = elsewhere ? "The reply is arriving in another tab, or is next in line." : m.reasoning ? "The model thought about this, but gave no answer." : "No response received.";
+      article.append(none);
     }
     actions.prepend(...versionNav(m, "reply"));
     article.append(actions);
@@ -1146,7 +1147,7 @@ async function elsewhere(chat) {
 async function reply(conversation, model, instead, from) {
   let history = [...conversation.messages];
   const { text = "", reasoning, web: found, artifacts, at: began } = from ?? {};
-  const answer = { id: uuid(), role: "assistant", text, reasoning, web: structuredClone(found), artifacts, pending: true };
+  const answer = { id: uuid(), role: "assistant", text, reasoning, web: structuredClone(found), artifacts, arriving: from?.id ?? "", pending: true };
   const nothing = () => (from ? answer.text === text && answer.reasoning === reasoning && answer.web?.steps.length === found?.steps.length : isEmpty(answer));
   let cut;
   addMessage(conversation, answer);
@@ -1356,6 +1357,7 @@ function settle(conversation, work, cut, from, began) {
   if (answer) {
     answer.at = Date.now();
     answer.cut = cut;
+    delete answer.arriving;
     delete answer.pending;
     delete answer.pendingText;
     if (began && from?.at === began && conversation.all.includes(answer)) dropMessage(conversation, from, answer);
@@ -1407,6 +1409,14 @@ async function collect() {
     else if (runs.ACTIVE.has(run.status)) waiting.add(chat.id);
   }
   renderConversations();
+  // One that was arriving and has no run any more.
+  for (const chat of [...conversations]) for (const answer of chat.all) {
+    if (answer.arriving === undefined || live.has(chat.id) || runs.runOf(found, answer)) continue;
+    const { giveUp } = await loadReplay();
+    if (!(await giveUp({ chat, answer, runs, locks: navigator.locks, name: lockName(answer), busy: () => live.has(chat.id) }))) continue;
+    save(chat);
+    show(chat);
+  }
 }
 
 const loadReplay = () => import("./chat-replay.js");

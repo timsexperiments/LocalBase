@@ -26,6 +26,8 @@ describe("a saved chat", () => {
     const back = reread(chatOf([cut("1", "room"), cut("2", "full"), cut("3", "else")], { think: "on" }))
     expect([back.think, ...back.all.map((m: any) => m.cut)]).toEqual(["on", "room", "full", undefined])
     expect(back.all[0].rest).toBeUndefined()
+    const arriving = reread(chatOf([message("1", "assistant", "", { arriving: "" }), cut("2", "room")])).all
+    expect(arriving.map((m: any) => m.arriving)).toEqual(["", undefined])
     expect(reread(chatOf([message("1", "user", "hi")], { think: "yes" })).think).toBeUndefined()
   })
 

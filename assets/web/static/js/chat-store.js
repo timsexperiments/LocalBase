@@ -52,6 +52,8 @@ function parseMessage(m, seen, last) {
   if (isString(m.pick)) message.pick = m.pick;
   if (past(m.at)) message.at = past(m.at);
   if (m.interrupted === true) message.interrupted = true;
+  // While it arrives: the id of the reply it goes on from, or "". Older versions didn't say.
+  if (isString(m.arriving)) message.arriving = m.arriving;
   if (["room", "full"].includes(m.cut)) message.cut = m.cut;
   if (m.attachmentsMissing === true) message.attachmentsMissing = true;
   if (isString(m.reasoning)) message.reasoning = m.reasoning.slice(0, reasoningLimit + 1);
@@ -145,7 +147,7 @@ export function storedChat(c) {
     ...pick(c, ["id", "updated", "at", "dropped", ...FIELDS]),
     leaf: c.messages.at(-1)?.id,
     messages: c.all.map((m) => ({
-      ...pick(m, ["id", "role", "text", "parent", "pick", "at", "interrupted", "cut", "attachmentsMissing"]),
+      ...pick(m, ["id", "role", "text", "parent", "pick", "at", "interrupted", "cut", "arriving", "attachmentsMissing"]),
       ...(m.attachments?.length ? { attachments: m.attachments.map(parseFileRef) } : {}),
       ...(m.web ? { web: webOf(m.web) } : {}),
       ...(m.reasoning ? { reasoning: keptThoughts(m) } : {}),
@@ -194,7 +196,7 @@ export function mergeInto(chat, other, line) {
     }
     // One arriving here is its own.
     if (!mine.pending && isFurther(m, mine)) {
-      Object.assign(mine, { text: m.text, reasoning: m.reasoning, web: m.web, interrupted: m.interrupted, cut: m.cut, at: m.at });
+      Object.assign(mine, { text: m.text, reasoning: m.reasoning, web: m.web, interrupted: m.interrupted, cut: m.cut, arriving: m.arriving, at: m.at });
       changed = true;
     }
     if (m.pick && (turn || !mine.pick)) mine.pick = m.pick;

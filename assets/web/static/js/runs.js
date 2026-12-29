@@ -70,6 +70,9 @@ export async function create(route, body, place, signal) {
   return run;
 }
 
+/** The run that gets an answer of Chat, among those listed. */
+export const runOf = (found, answer) => found.find(({ place }) => place?.answer === answer.id);
+
 /** Status and the output so far. */
 export async function get(id) {
   return (await api(`${ROOT}/${encodeURIComponent(id)}`)).json();

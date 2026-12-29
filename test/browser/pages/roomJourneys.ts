@@ -70,6 +70,42 @@ export const ROOM_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "while another tab goes on from a reply, this one says so and offers nothing, and then has it all",
+    run: async ({ tab: a }) => {
+      const kept = await keepChats(a, true)
+      await openNewChat(a)
+      await sendMessage(a, "fake:room Half of ¦it, and the rest.")
+      await needNote(a, STOPS, "Continue")
+      const chat: string = await a.evaluate("location.pathname + location.search")
+      await a.withTabBeside(async (b) => {
+        await b.open(chat)
+        await needNote(b, STOPS, "Continue")
+        const { promise: seen, resolve: goOn } = Promise.withResolvers<void>()
+        const letThrough = await b.intercept("*/_localbase/runs/v1/chat/completions", async () => {
+          await seen
+          return undefined
+        })
+        await press(b, "Continue")
+        const said = `${LAST}.textContent.includes("The reply is arriving in another tab")`
+        // It stays on the version it was showing until someone turns to the new one.
+        const next = `${LAST}.querySelector(".versions [data-step='1']:not(:disabled)")`
+        await a.until("the version being written", `!!${next}`)
+        await a.evaluate(`${next}.click()`)
+        await a.until("a word about where the reply arrives", said)
+        const offered = `!!(${NOTE}) || !!${LAST}.querySelector("[aria-label='Try again for this reply']")`
+        need((await a.evaluate(offered)) === false, "something is offered for a reply that is arriving")
+        await a.capture("room-elsewhere")
+        goOn()
+        await ended(b, "Half of it, and the rest.")
+        await letThrough()
+        await ended(a, "Half of it, and the rest.")
+        need((await a.evaluate(said)) === false, "the reply is there, and still said to be arriving")
+        await needNoNote(a)
+      })
+      await keepChats(a, kept)
+    }
+  },
+  {
     name: "a model that can think does so only when asked, for that chat, and never ends without a word",
     run: async ({ tab, checks }) => {
       const kept = await keepChats(tab, true)
