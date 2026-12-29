@@ -22,7 +22,7 @@ const WRENCH = "[data-own-tools]"
 const SHEET = `document.querySelector("dialog[open]")`
 const BODY = `document.querySelector("#tools-body")`
 const LAST = `document.querySelector("[data-messages] article:last-child")`
-const STEPS = `[...${LAST}.querySelectorAll("[aria-label='What was done'] > li")].map((li) => (li.querySelector("summary") ?? li).textContent)`
+const STEPS = `[...${LAST}.querySelectorAll("[aria-label='What was done'] > li")].map((li) => li.querySelector(".step-line").textContent)`
 const ASKING = `${LAST}.querySelector("[data-own-ask]")`
 const INSTRUCTIONS_KEY = `"localbase.chat.instructions.v1." + document.documentElement.dataset.person`
 

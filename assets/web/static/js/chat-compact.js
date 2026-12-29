@@ -1,6 +1,7 @@
 // Folding a chat's earlier messages into a summary. Loaded when a chat first needs it; what to fold is
 // decided in chat-context.js.
 import { contextWindow, planFor } from "./chat-context.js";
+import { withoutCalls } from "./chat-markup.js";
 import { interruptedNote, phaseLabel, streamText, touch } from "./chat-core.js";
 
 function middle(text, limit) {
@@ -97,7 +98,8 @@ export async function compactChat({ chat, model, work, storage, post, instructio
     if (line) line.textContent = phaseLabel("compacting", (Date.now() - work.compactingSince) / 1000);
   }, 1000);
   try {
-    const { messages, compaction } = chat;
+    const { compaction } = chat;
+    const messages = withoutCalls(chat.messages);
     const context = contextWindow(storage, model);
     const plan = planFor({ chat, model, instructions, messages, compaction, context, force: true });
     if (!plan) return;

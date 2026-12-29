@@ -43,6 +43,7 @@ const startPage = new Function(
   const CSS = { escape: String }, list = { querySelector: nothing }, storage = undefined, catalog = [], permissions = [];
   const showError = say, showFailure = (e) => say(e.message), retry = nothing, continueReply = nothing;
   const post = nothing, media = undefined, mediaUrls = [], isRefusal = () => false;
+  const loadExtra = async () => {}, extra = { withoutCalls: (messages) => messages, said: () => "" }, page = {};
   const contextSizes = async () => ({ contextWindow: nothing, overflowContext: nothing, planFor: nothing });
   const instructionsOf = nothing, canChat = true, taken = new Set(), SessionRequiredError = class {};
   const runChat = async ({ post, signal, append, reasoning }) => streamText(await post({}, signal), append, reasoning);

@@ -141,7 +141,7 @@ export function together(web, own) {
 
 /**
  * The web for one reply, as runChat takes it. `answer.web` gets what is done as it happens: steps
- * ({kind, text, state, note}) and sources ({n, title, url, read}). changed(isWorking) is called at each
+ * ({kind, text, state, note, found}, found being the numbers of its sources) and sources ({n, title, url, read}). changed(isWorking) is called at each
  * step, and ask(step) resolves to the words a person allows, or to null.
  */
 export function webFor({ chat, answer, model, storage, instructions, signal, changed, ask, announce, outside = outsideText({ chat, model, storage, instructions }) }) {
@@ -216,6 +216,7 @@ export function webFor({ chat, answer, model, storage, instructions, signal, cha
       if (!source) known.set(next, (source = { n: next++, title, url }));
       source.ref = ref;
       if (!answer.web.sources.includes(source)) answer.web.sources.push(source);
+      (s.found ??= []).push(source.n);
       return `[${source.n}] ${title}\n${url}\n${snippet}`;
     });
     changed(false);
@@ -233,6 +234,7 @@ export function webFor({ chat, answer, model, storage, instructions, signal, cha
     const page = await request(s, "page", { ref: source.ref });
     if (page.failed) return page.failed;
     source.read = true;
+    s.found = [source.n];
     if (!answer.web.sources.includes(source)) answer.web.sources.push(source);
     changed(false);
     return hand(`Page [${source.n}]${page.cut ? ", its first part" : ""}.`, `${page.title}\n\n${page.text}`, history);

@@ -35,6 +35,10 @@ Choose the globe in a chat's message box and turn on **Search the web in this ch
 - **Search by itself:** the model searches when it needs to, and you see the words it used.
 - **Ask me first:** you see the words before they leave, and can change them or say no. The model then opens results without asking.
 
+A line above the answer says what was done, such as "Searched 2 times, read 3 pages". Open it to see each step and what it found.
+
+**If the model tries to search while search is off,** the reply says so and offers to turn on web search and try again. The button says so when it will ask you before each search, which it does unless your other chats search by themselves. A model can write its request into the answer as text. LocalBase never runs such text. It shows what the model tried, and the text itself when you open that line. The same button appears when you plainly ask for a web search, in English, in a chat that has it off.
+
 Numbers in the answer lead to its sources, listed below it. A source shows where the model looked. It doesn't prove that the answer is right, so open the ones that matter.
 
 For one reply, the model can search 5 times and read 6 pages, and only pages that its searches found. It doesn't read a page whose site forbids it in `robots.txt`.
@@ -65,4 +69,5 @@ Searches aren't logged, counted or exported. The words can be in the [run file](
 | The service can't be reached | Check that SearXNG runs, and the address. From another computer or a container, `127.0.0.1` means that one |
 | The service is busy, or refuses for now | Wait a little. If it goes on, look at SearXNG's `limiter` setting |
 | Nothing found, time after time | The engines may be refusing your SearXNG. Its own page says which |
+| The model tried to search, but wrote the request as text | Choose **Try again**. If it goes on, choose another model that uses tools |
 | The model says it can't search | Choose the globe. It says whether search is off in this chat, isn't set up, isn't allowed for you, or needs another model, and what to do |
