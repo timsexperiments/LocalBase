@@ -21,6 +21,7 @@
 - [Find and install models](user-catalog.md)
 - [Model licenses](model-licenses.md)
 - [Speech marking](speech-marking.md)
+- [Documents in Chat and Search](documents.md)
 - [Web search in Chat](web-search.md)
 - [Your own tools in Chat](tools.md)
 

@@ -1,7 +1,5 @@
-// Reads the text of a PDF in a worker of its own that ends with the file. documents.js loads this when
-// somebody chooses a PDF. document-pdf-worker.js says what the two send each other.
-
-const coded = (code) => Object.assign(new Error(code), { code });
+// Reads the text of a PDF in a worker. documents.js loads this when somebody chooses a PDF.
+import { coded, openInWorker } from "./document-worker.js";
 
 // The character maps that turn the codes of many PDFs in Chinese, Japanese and Korean into characters.
 // scripts/vendor-pdfjs.ts describes the file.
@@ -19,23 +17,7 @@ async function loadMaps() {
 }
 
 export async function open(data, { signal, askPassword }) {
-  const worker = new Worker(new URL("./document-pdf-worker.js", import.meta.url), { type: "module" });
-  let settle; // what the worker was last asked: { resolve, reject }
-  let stopped; // why it was stopped
-  const stop = (why) => {
-    stopped ??= why;
-    worker.terminate();
-    signal.removeEventListener("abort", onAbort);
-    settle?.reject(stopped);
-  };
-  const onAbort = () => stop(signal.reason);
-  signal.addEventListener("abort", onAbort);
-  const send = (message, transfer) => new Promise((resolve, reject) => {
-    if (stopped) return reject(stopped);
-    settle = { resolve, reject };
-    worker.postMessage(message, transfer);
-  });
-
+  // The worker asks for { map: name } or { password: again }.
   const answer = async ({ map, password }) => {
     if (map !== undefined) {
       try {
@@ -49,24 +31,6 @@ export async function open(data, { signal, askPassword }) {
     if (typed === null) throw coded("password");
     return typed;
   };
-  let started = false;
-  worker.addEventListener("message", ({ data }) => {
-    started = true;
-    if ("done" in data) settle.resolve(data.done);
-    else if ("failed" in data) settle.reject(coded(data.failed));
-    else if ("map" in data || "password" in data)
-      answer(data).then((given) => { if (!stopped) worker.postMessage({ answer: given }); }, stop);
-  });
-  worker.addEventListener("error", () => stop(coded(started ? "damaged" : "unavailable")));
-
-  try {
-    return {
-      count: await send({ open: data }, [data]),
-      read: (n, room) => send({ read: n, room }),
-      close: () => stop(coded("")),
-    };
-  } catch (e) {
-    stop(e);
-    throw signal.aborted || e.code ? e : coded("damaged");
-  }
+  const { opened, read, close } = await openInWorker("document-pdf-worker", { open: data }, { signal, answer });
+  return { count: opened, read, close };
 }

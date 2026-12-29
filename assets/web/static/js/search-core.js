@@ -13,7 +13,9 @@ export function splitText(text, { source = "", maxChars = LIMITS.passageChars } 
   const push = (start, end) => out.push({ text: text.slice(start, end), start, end, source });
   for (const [a, b] of paragraphs(text)) {
     if (b - a <= maxChars) { push(a, b); continue; }
-    for (const [s, e] of group(sentences(text, a, b), maxChars, (span) => group(wordsIn(text, span[0], span[1]), maxChars))) push(s, e);
+    // A table's rows stay whole.
+    const smaller = text.startsWith("| ", a) ? lines : sentences;
+    for (const [s, e] of group(smaller(text, a, b), maxChars, (span) => group(wordsIn(text, span[0], span[1]), maxChars))) push(s, e);
   }
   return out;
 }
@@ -70,6 +72,8 @@ function sentences(text, a, b) {
   spans.push(trim(text, from, b));
   return spans.filter(([s, e]) => e > s);
 }
+
+const lines = (text, a, b) => [...text.slice(a, b).matchAll(/.+/g)].map((m) => [a + m.index, a + m.index + m[0].length]);
 
 // wordsIn are the spans of [a, b) with no space in them.
 function wordsIn(text, a, b) {

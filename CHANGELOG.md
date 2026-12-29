@@ -13,6 +13,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **You can use another chat while a reply arrives.** The reply goes on, a dot marks its chat, and it is there when you return, up to three at a time.
 - **Paste or drop files** into Chat.
 - **Chat and Search read PDFs.** The text is taken out in your browser, page by page, so an answer can name a page and Search says which page a passage is on. Protected PDFs ask for their password. LocalBase says which pages have no readable text, such as scans, when a form has ticked boxes, which it doesn't read, when something typed into a form may be missing, and when a PDF has more text than fits.
+- **Chat and Search read Word, Excel and PowerPoint files** (.docx, .xlsx and .pptx, and .docm, .xlsm and .pptm without their macros), also in your browser. Headings, lists and tables keep their shape, cells keep their place, and Search says which sheet or slide a passage is on. Raised text and equations are written so that they can't be read as another number, or left out with a note. Pictures, and the words in charts and diagrams, aren't read. See [documents in Chat and Search](docs/documents.md).
 - **Instructions:** tell the model how to answer, for one chat or for every chat, under Chat settings.
 - **Export a chat as Markdown**, and back up or restore every chat in Settings.
 - **Chat offers to keep chats on this device** once, after a first reply. It stays off unless you choose it.

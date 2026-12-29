@@ -88,7 +88,7 @@ describe("serving assets", () => {
     expect(await cache(imported.replace(/[0-9a-f]{12}/, "000000000000"))).toEqual([200, "no-store"])
   })
 
-  test("what a script imports from the vendored files carries its version too, and pdf.js's worker reaches nothing", async () => {
+  test("what a script imports from the vendored files carries its version too, and what reads documents reaches nothing", async () => {
     const { body } = await app.get("/app/chat")
     const src = /src="([^"]+\/js\/chat\.js)"/.exec(body)![1]!
     const headers = async (name: string) => {
@@ -97,7 +97,11 @@ describe("serving assets", () => {
     }
     const kept = ["text/javascript; charset=utf-8", "public, max-age=31536000, immutable"]
     expect(await headers("vendor/pdfjs-6.5.438.min.mjs")).toEqual([...kept, CSP])
-    expect(await headers("js/document-pdf-worker.js")).toEqual([...kept, "default-src 'none'; script-src 'self'"])
+    for (const worker of ["pdf", "office"])
+      expect(await headers(`js/document-${worker}-worker.js`)).toEqual([
+        ...kept,
+        "default-src 'none'; script-src 'self'"
+      ])
   })
 
   test("a tab left open over an update loads the whole page when it follows a link", async () => {
