@@ -58,7 +58,7 @@ export const chatModels = Effect.fnUntraced(function* (u: UI) {
       name: CatalogSpec.name(s),
       ready: c.ready,
       default: c.id === def.modelId,
-      context: s.contextWindowTokens ?? 0,
+      context: (yield* replyContext(llm, c.id, c.ready)) || (s.contextWindowTokens ?? 0),
       inputs,
       vision: inputs.includes("image"),
       tools: can(caps, "tool-calling")
@@ -70,15 +70,19 @@ export const chatModels = Effect.fnUntraced(function* (u: UI) {
   return out.sort((a, b) => rank(a) - rank(b))
 })
 
-const importedChatModel = Effect.fnUntraced(function* (llm: LLMView, library: Library, e: Entry, ready: boolean) {
-  const caps = yield* library.capabilities(e)
-  // A reply gets its share of what the engine is started with, which can be far less than the file allows.
+/** A reply's share of the context the engine is started with, which can be far less than the model allows, or 0. */
+const replyContext = Effect.fnUntraced(function* (llm: LLMView, id: string, ready: boolean) {
   const running = llm.running()
-  let plan = running.modelId === e.model.id ? running.plan : undefined
+  let plan = running.modelId === id ? running.plan : undefined
   if (plan === undefined && ready && llm.plan !== undefined) {
-    const planned = yield* Effect.result(llm.plan(e.model.id))
+    const planned = yield* Effect.result(llm.plan(id))
     if (Result.isSuccess(planned)) plan = planned.success
   }
+  return plan?.budget.effective_context ?? 0
+})
+
+const importedChatModel = Effect.fnUntraced(function* (llm: LLMView, library: Library, e: Entry, ready: boolean) {
+  const caps = yield* library.capabilities(e)
   const inputs = [...caps.inputModalities]
   const model: ChatModel = {
     id: e.model.id,
@@ -88,7 +92,7 @@ const importedChatModel = Effect.fnUntraced(function* (llm: LLMView, library: Li
     ready,
     default: false,
     vision: inputs.includes("image"),
-    context: plan?.budget.effective_context ?? 0
+    context: yield* replyContext(llm, e.model.id, ready)
   }
   return model
 })
