@@ -54,7 +54,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Security
 
-- **Stored secrets are encrypted,** so a copy of the database no longer gives them away: the Hugging Face token, OTLP headers, tool servers' secrets, sign-in client secrets, the SMTP password and download headers. It is automatic, and the key is a private file outside the data directory. It doesn't protect against software running as your account. A container needs [a folder for the key](docs/secrets.md#in-a-container). Backups still hold secrets as plain text.
+- **Stored secrets are encrypted,** so a copy of the database no longer gives them away: the Hugging Face token, OTLP headers, tool servers' secrets, sign-in client secrets, the SMTP password and download headers. It is automatic, and the key is a private file outside the data directory. It doesn't protect against software running as your account. A container needs [a folder for the key](docs/secrets.md#in-a-container).
 - **Backups can have a password.** `local-base backup` asks for one, and then encrypts the whole file with your secrets in it, so that it restores on another computer. A forgotten password can't be recovered. For scripts there is `--password-file`. See [backup](docs/backup.md).
 - **`local-base secrets status` and `secrets forget`** say which stored secrets can't be read, and clear them if the key is lost.
 - **The image and speech backends require a key on macOS and Linux.** Before, a web page open on the same computer could use them.
