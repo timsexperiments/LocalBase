@@ -11,7 +11,7 @@ import type { ChildProcessSpawner } from "effect/process"
 import { type Input, type Model, modelJson, project, query } from "../../../meta/meta.ts"
 import { marshal } from "../../../shared/json.ts"
 import { type Entry, hasFiles } from "../../../library/library.ts"
-import { can, importCapabilities, type Resolved } from "../../../runtime/capabilities.ts"
+import { can, type Resolved } from "../../../runtime/capabilities.ts"
 import { hasTask, modelKind, modelSource } from "../../../models/model.ts"
 import { READ_LIBRARY, ReadError } from "../../../store/errors.ts"
 import type { Voice } from "../../../store/records.ts"
@@ -171,7 +171,7 @@ export const modelMetadata = (
     }
     const imported = []
     for (const e of Result.isSuccess(imports) ? imports.success : []) {
-      const caps = yield* importCapabilities(h.opts.store, h.opts.catalog, e)
+      const caps = yield* library!.capabilities(e)
       if (caps.readProblem !== undefined) problems.push(caps.readProblem)
       imported.push(importedJSON(e, caps))
     }

@@ -64,7 +64,11 @@ export const addWithTemplate = async (l: Library, id: string, template?: string)
   await run(l.addDefinition(model({ id, name: `My ${id}`, tasks: ["chat"], variants })))
   placeImport(l, id)
   const more = template === undefined ? {} : { "tokenizer.chat_template": template }
-  writeGGUF(join(importedDir(l.root.dir, id), "w.gguf"), { "general.architecture": "llama", ...more })
+  writeGGUF(join(importedDir(l.root.dir, id), "w.gguf"), {
+    "general.architecture": "llama",
+    "llama.context_length": 100_000,
+    ...more
+  })
 }
 /** Three to compare: one that has tools, one that doesn't, and one that doesn't say. */
 export const addEachKind = async (l: Library) => {

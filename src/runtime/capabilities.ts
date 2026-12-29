@@ -21,13 +21,14 @@ import {
 } from "../catalog/spec.ts"
 import { type CapabilityHeader, readCapabilityHeaderSync } from "../gguf/gguf.ts"
 import { makeFetch } from "../localhttp/localhttp.ts"
-import type { Model } from "../models/model.ts"
+import type { Artifact, Model } from "../models/model.ts"
 import { readSafetensorsSync, SafetensorsError } from "../models/safetensors.ts"
 import { toSpec } from "../models/toSpec.ts"
 import { READ_CAPABILITIES, ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"
 import type { RuntimeCapabilities } from "../store/records.ts"
 import type { Endpoint } from "./access.ts"
+import { perFile } from "../shared/fileCache.ts"
 import { compareBytes } from "../shared/order.ts"
 
 /** A capability's opinion: true (supported) or false (ruled out); absent means the source can't tell. */
@@ -119,6 +120,9 @@ const engineCapabilities = (s: Spec): Detected => {
   }
   return detected()
 }
+
+/** Reading one takes up to a tenth of a second, mostly its vocabulary, and every model list asks. */
+const capabilityHeader = perFile(readCapabilityHeaderSync, (h) => h !== undefined)
 
 const LONG_CONTEXT_TOKENS = 128 * 1024
 
@@ -249,7 +253,7 @@ const diffusersDetect = (path: string): Detected | undefined => {
 
 type DetectionCache = Map<string, { readonly sig: string; readonly d: Detected }>
 
-/** Detection per path while size and mtime are unchanged; GGUF headers are re-read. */
+/** Detection per path while size and mtime are unchanged; GGUF headers have a cache of their own. */
 const DetectionCache = Context.Reference<DetectionCache>("localbase/runtime/DetectionCache", {
   defaultValue: () => new Map()
 })
@@ -273,13 +277,13 @@ const detectFromFiles = (cache: DetectionCache, s: Spec, dir: string): Detected 
   const primaryPath = join(dir, primary(s)?.filename ?? "")
   switch (s.kind) {
     case "llm": {
-      const h = readCapabilityHeaderSync(primaryPath)
+      const h = capabilityHeader(primaryPath)
       if (h === undefined) return undefined
       const d = ggufCapabilities(s, h)
       d.inputModalities = ["text"]
       const a = projector(s)
       if (a !== undefined) {
-        const p = readCapabilityHeaderSync(join(dir, a.filename))
+        const p = capabilityHeader(join(dir, a.filename))
         if (p !== undefined) {
           if (p.hasVisionEncoder) {
             d.inputModalities.push("image")
@@ -482,20 +486,29 @@ export const capabilitiesFor = Effect.fnUntraced(function* (
 
 /**
  * An imported model's capabilities, from the same sources. Its definition lists none, so nothing in them
- * disagrees with it.
+ * disagrees with it. They are those of `variantId` when its files are here, else of the first variant whose are.
+ * Library.capabilities knows which is selected.
  */
 export const importCapabilities = Effect.fnUntraced(function* (
   st: Store | undefined,
   cat: Catalog | undefined,
-  { model, dir }: { readonly model: Model; readonly dir: string }
+  { model, dir }: { readonly model: Model; readonly dir: string },
+  variantId = ""
 ) {
-  const specs = model.variants.flatMap((v) => toSpec(model, v) ?? [])
+  const here = ({ filename, sizeBytes }: Artifact) => {
+    const st = statSync(join(dir, filename), { throwIfNoEntry: false })
+    return st?.isFile() === true && (sizeBytes === 0 || st.size === sizeBytes)
+  }
+  const specs = model.variants
+    .toSorted((a, b) => Number(b.id === variantId) - Number(a.id === variantId))
+    // It runs without what it doesn't need, such as a projector.
+    .flatMap((v) => toSpec(model, { ...v, artifacts: v.artifacts.filter((a) => a.required || here(a)) }) ?? [])
   let found: Resolved | undefined
   for (const s of specs) {
-    const here = yield* installation(s, dir)
-    if (found !== undefined && !here.complete) continue
+    const { complete } = yield* installation(s, dir)
+    if (found !== undefined && !complete) continue
     found = { ...(yield* capabilitiesFor(st, cat, s, dir)), mismatches: [] }
-    if (here.complete) break
+    if (complete) break
   }
   return found ?? NOTHING_KNOWN
 })

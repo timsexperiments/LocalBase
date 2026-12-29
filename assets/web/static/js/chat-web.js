@@ -70,7 +70,9 @@ export const unavailable = (state) => ({
 /** What to do about a model that can't use tools: choose one Chat has, or for who `manages` models, get one. */
 export const otherModel = (models, manages) => {
   const able = models.find((m) => m.ready && m.tools);
+  const unknown = models.find((m) => m.ready && m.tools === undefined);
   return able ? `Choose one that “Uses tools”, such as ${able.name}.`
+  : unknown ? `It isn’t known yet whether ${unknown.name} can. Choose it to find out.`
   : `None of the models in Chat can use tools. ${manages ? "Add one that does under Models." : `${askOwner} add one that does.`}`;
 };
 

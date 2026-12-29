@@ -197,10 +197,12 @@ describe("an import", () => {
     await addEachKind(library)
     const app = openApp(await libraryComputer(library, []))
     const chat = /id="chat-models">(.*?)<\/script>/.exec((await app.get("/app/chat")).body)?.[1] ?? "[]"
-    const offered = JSON.parse(chat) as Array<{ id: string; tools?: boolean }>
+    const offered = JSON.parse(chat) as Array<{ id: string; tools?: boolean; context?: number }>
     const tools = Object.fromEntries(offered.map((m) => [m.id, m.tools]))
     expect(tools).toMatchObject({ able: true, plain: false })
     expect(tools["unsaid"]).toBeUndefined()
+    // What a reply gets here, not the 100,000 that its file allows.
+    expect(offered.find((m) => m.id === "able")?.context).toBe(8192)
     const page = async (id: string) => (await app.get(`/app/models/m/${id}`)).main
     const unknown = "don’t say whether it can use tools"
     expectText(await page("able"), ['aria-label="Capabilities"'], [unknown])

@@ -8,7 +8,7 @@ import type { Spec } from "../../catalog/spec.ts"
 import type { Library } from "../../library/library.ts"
 import type { MachineMemory } from "../../memory/host.ts"
 import type { Endpoint } from "../../runtime/access.ts"
-import { capabilitiesFor, has, importCapabilities, type Resolved } from "../../runtime/capabilities.ts"
+import { capabilitiesFor, has, type Resolved } from "../../runtime/capabilities.ts"
 import type { NotInstalledError, RuntimeFailure } from "../../runtime/errors.ts"
 import { type Fit, modelFit } from "../../runtime/fit.ts"
 import type { LLMPlan } from "../../runtime/plan.ts"
@@ -128,10 +128,10 @@ export class Handler {
 
   /** An imported model's, by id. A failure means the library couldn't be read. */
   importedCapabilities(id: string): Effect.Effect<Resolved | undefined, unknown> {
-    const { library, store, catalog } = this.opts
+    const { library } = this.opts
     if (library === undefined) return Effect.succeed(undefined)
     return Effect.flatMap(library.importedById(id), (e) =>
-      e === undefined ? Effect.succeed(undefined) : importCapabilities(store, catalog, e)
+      e === undefined ? Effect.succeed(undefined) : library.capabilities(e)
     )
   }
 

@@ -24,6 +24,7 @@ import {
   type Variant
 } from "./model.ts"
 import { compareBytes } from "../shared/order.ts"
+import { perFile } from "../shared/fileCache.ts"
 import { readAt, withFile } from "../shared/readAt.ts"
 import { jsonReader } from "../shared/schema.ts"
 import { readSafetensorsSync, SafetensorsError } from "./safetensors.ts"
@@ -238,8 +239,13 @@ const refuse = (ff: FileFacts, why: string): FileFacts => ({
   splitCount: 0
 })
 
+const ggufHeader = perFile(
+  (path) => readHeaderSync(path, keepInspectKey),
+  (values) => !(values instanceof GgufError)
+)
+
 const inspectGGUF = (path: string): FileFacts => {
-  const values = readHeaderSync(path, keepInspectKey)
+  const values = ggufHeader(path)
   let ff = facts({ format: of("gguf", SOURCE_INSPECT) })
   let nameIndex = 0
   let nameCount = 0

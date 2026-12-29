@@ -342,7 +342,11 @@ test("without tools, or once it isn't allowed any more, a chat is told why it do
     "Small can’t use tools, so it answers without searching the web. None of the models in Chat can use tools. "
   expect(web.whyNot(true, plain, [plain], false)).toBe(none + "Whoever runs this LocalBase can add one that does.")
   expect(web.whyNot(true, plain, [plain], true)).toBe(none + "Add one that does under Models.")
-  expect(web.whyNot(true, { ...plain, tools: undefined }, [plain])).toBeUndefined() // it isn't known, so it may try
+  const unsaid = { ...plain, name: "New", tools: undefined }
+  expect(web.whyNot(true, plain, [plain, unsaid], true)).toBe(
+    "Small can’t use tools, so it answers without searching the web. It isn’t known yet whether New can. Choose it to find out."
+  )
+  expect(web.whyNot(true, unsaid, [plain])).toBeUndefined() // it isn't known, so it may try
   expect(web.whyNot(false, MODEL, [able])).toContain("isn’t available to you")
 })
 

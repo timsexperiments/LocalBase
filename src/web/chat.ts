@@ -9,11 +9,11 @@ import { Effect, Result } from "effect"
 import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
 import { chatCandidates } from "../library/chatCandidates.ts"
-import type { Entry } from "../library/library.ts"
-import { capabilitiesFor, has, importCapabilities, can } from "../runtime/capabilities.ts"
+import type { Entry, Library } from "../library/library.ts"
+import { capabilitiesFor, has, can } from "../runtime/capabilities.ts"
 import { managesRoles } from "./adminState.ts"
 import type { DefaultChoice } from "../runtime/llm.ts"
-import type { UI } from "./core.ts"
+import type { LLMView, UI } from "./core.ts"
 import type { Req, Res } from "./http.ts"
 import { installedBytes } from "./models.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
@@ -63,13 +63,21 @@ export const chatModels = Effect.fnUntraced(function* (u: UI) {
       tools: has(caps, "tool-calling")
     })
   }
-  for (const c of cands) if (c.entry !== undefined) out.push(yield* importedChatModel(u, c.entry, c.ready))
+  for (const c of cands)
+    if (c.entry !== undefined) out.push(yield* importedChatModel(llm, u.d.library!, c.entry, c.ready))
   const rank = (m: ChatModel) => (m.ready && m.default ? 0 : m.ready ? 1 : 2)
   return out.sort((a, b) => rank(a) - rank(b))
 })
 
-const importedChatModel = Effect.fnUntraced(function* (u: UI, e: Entry, ready: boolean) {
-  const caps = yield* importCapabilities(u.d.store, u.d.catalog, e)
+const importedChatModel = Effect.fnUntraced(function* (llm: LLMView, library: Library, e: Entry, ready: boolean) {
+  const caps = yield* library.capabilities(e)
+  // A reply gets its share of what the engine is started with, which can be far less than the file allows.
+  const running = llm.running()
+  let plan = running.modelId === e.model.id ? running.plan : undefined
+  if (plan === undefined && ready && llm.plan !== undefined) {
+    const planned = yield* Effect.result(llm.plan(e.model.id))
+    if (Result.isSuccess(planned)) plan = planned.success
+  }
   const inputs = [...caps.inputModalities]
   const model: ChatModel = {
     id: e.model.id,
@@ -79,7 +87,7 @@ const importedChatModel = Effect.fnUntraced(function* (u: UI, e: Entry, ready: b
     ready,
     default: false,
     vision: inputs.includes("image"),
-    context: Math.max(0, ...e.model.variants.map((v) => v.contextLength.value))
+    context: plan?.budget.effective_context ?? 0
   }
   return model
 })
