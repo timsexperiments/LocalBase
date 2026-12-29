@@ -953,13 +953,14 @@
     @apply fixed inset-x-0 z-20 border-t border-line bg-canvas px-[max(0.75rem,env(safe-area-inset-left))] pt-2 pb-2 lg:sticky lg:bottom-0 lg:mt-6 lg:border-0 lg:px-0 lg:pb-4;
     bottom: calc(var(--lb-tabbar-h) + 1px + env(safe-area-inset-bottom)); /* the bar and its top border */
   }
-  @media (min-width: 768px) {
-    .lab-dock {
-      bottom: 0;
-    }
-  }
   html[data-typing] .lab-dock {
     bottom: var(--lb-kb);
+  }
+  @media (min-width: 768px) {
+    .lab-dock,
+    html[data-typing] .lab-dock {
+      bottom: 0;
+    }
   }
   /* The Lab uses Chat's composer box: options in one row that scrolls
      sideways, then the field with its round action. */
