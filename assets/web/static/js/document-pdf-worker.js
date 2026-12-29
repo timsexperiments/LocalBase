@@ -156,7 +156,7 @@ const LONGEST = 1600; // pixels: small print stays sharp, and a small model stil
 
 /**
  * Draws a page as a JPEG picture. `covered` is the share of the page that pictures in it take up, up to 1.
- * `known` is true when the page has invisible text, which is how a scan that was read before keeps its words.
+ * `known` is true when the page has text that isn’t drawn, which is how a scan that was read before keeps its words.
  * There is no picture when the page is blank.
  */
 async function draw(n) {
