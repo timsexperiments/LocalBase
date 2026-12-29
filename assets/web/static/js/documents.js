@@ -9,8 +9,9 @@
 // has ticked boxes, unsure when something typed into a form may be missing, and notes the codes of what
 // else there is to say of it. Or it fails with tooMuchText past room, in characters or bytes, and may say
 // where it was in `detail`. It stops at signal, and throws an error with a code from `says`.
-// One that can draw a section as a picture has draw(n), which gives { jpeg, covered }: covered is the share
-// of the section that pictures take up, and there is no jpeg when it is blank.
+// One that can draw a section as a picture has draw(n), which gives { jpeg, covered, known }: covered is
+// the share of the section that pictures take up, known is true when the words of a scan are in its text
+// already, and there is no jpeg when the section is blank.
 
 const MiB = 1024 * 1024;
 const kinds = {
@@ -175,13 +176,13 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
     /** The picture of a section that is a scan, if it is one. */
     const scanOf = async (n, text) => {
       if (!see || !reader.draw || text.length >= FEW) return;
-      const { jpeg, covered } = await reader.draw(n).catch((e) => {
+      const { jpeg, covered, known } = await reader.draw(n).catch((e) => {
         halt.signal.throwIfAborted();
         if (e?.code) throw e; // the worker has ended
         return {};
       });
       // One without any text can also have its words as drawings.
-      return !text || covered > 0.5 ? jpeg : undefined;
+      return !text || (covered > 0.5 && !known) ? jpeg : undefined;
     };
     /** Has the model read a scan. That takes as long as it takes, and not from the time for the file. */
     const readScan = async (jpeg) => {

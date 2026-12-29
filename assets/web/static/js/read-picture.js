@@ -3,7 +3,7 @@
 import { streamText } from "./chat-core.js";
 import { api, jsonRequest } from "./tools.js";
 
-const ASK = "Write out all the text in this picture of a page, exactly as it stands and in its order. Write a table as a Markdown table. Where you can’t make something out, write [unreadable]. Add nothing of your own. If there is no text, write only: NO TEXT";
+const ASK = "Write out all the text in this picture of a page, exactly as it stands and in its order. Write plain text, and a table as a Markdown table. Use no HTML. Where you can’t make something out, write [unreadable]. Add nothing of your own. If there is no text, write only: NO TEXT";
 const TOKENS = 2000; // a page packed with small print has about 1,500
 
 const dataUrl = (jpeg) => new Promise((resolve, reject) => {
@@ -28,6 +28,6 @@ export async function readPicture(model, jpeg, signal) {
     text += piece;
     pieces++;
   });
-  text = text.trim();
+  text = text.trim().replace(/^```\w*\n([^]*?)\n?(```)?$/, "$1").trim(); // some models put it in a code block
   return { text: /^\W*no text\W*$/i.test(text) ? "" : text, partial: pieces >= TOKENS - 1 };
 }

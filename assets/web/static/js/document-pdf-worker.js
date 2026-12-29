@@ -3,7 +3,7 @@
 // each other. This one's questions are { map: name } and { password: again }.
 // serveAsset lets this worker load scripts from here and reach nothing else.
 import "./promise-with-resolvers.js";
-import { getDocument } from "../vendor/pdfjs-6.5.438.min.mjs";
+import { getDocument, OPS } from "../vendor/pdfjs-6.5.438.min.mjs";
 import { WorkerMessageHandler } from "../vendor/pdfjs-worker-6.5.438.min.mjs";
 
 // Where pdf.js looks for its parser before it starts a worker for it.
@@ -155,8 +155,9 @@ async function read(n, room) {
 const LONGEST = 1600; // pixels: small print stays sharp, and a small model still has room for the page
 
 /**
- * Draws a page as a JPEG picture. `covered` is the share of the page that pictures in it take up. There is no
- * picture when the page is blank.
+ * Draws a page as a JPEG picture. `covered` is the share of the page that pictures in it take up, up to 1.
+ * `known` is true when the page has invisible text, which is how a scan that was read before keeps its words.
+ * There is no picture when the page is blank.
  */
 async function draw(n) {
   const page = await pdf.getPage(n);
@@ -171,11 +172,14 @@ async function draw(n) {
     drawImage.apply(context, drawn);
   };
   await page.render({ canvas: null, canvasContext: context, viewport }).promise;
+  // What was drawn, step by step, is only kept inside pdf.js.
+  const known = [...page._intentStates.values()].some(({ operatorList }) =>
+    operatorList?.fnArray.some((step, i) => step === OPS.setTextRenderingMode && operatorList.argsArray[i][0] === 3));
   page.cleanup();
   const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-  if (data.every((value, i) => Math.abs(value - data[i % 4]) < 8)) return { done: { covered: 0 } };
+  if (data.every((value, i) => Math.abs(value - data[i % 4]) < 8)) return { done: { covered: 0, known } };
   const jpeg = await (await canvas.convertToBlob({ type: "image/jpeg", quality: 0.9 })).arrayBuffer();
-  return { done: { jpeg, covered: covered / (canvas.width * canvas.height) }, give: [jpeg] };
+  return { done: { jpeg, known, covered: Math.min(1, covered / (canvas.width * canvas.height)) }, give: [jpeg] };
 }
 
 // weighText gets each piece of a page's text before pdf.js puts them together. pdf.js then writes ligatures
