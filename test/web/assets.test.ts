@@ -28,6 +28,19 @@ describe("embedded files", () => {
     expect(Object.keys(TEMPLATE_FILES).sort()).toEqual(filesUnder(join(WEB, "templates")))
   })
 
+  test("have no form that htmx posts and that could go into the page's address before it does", () => {
+    const forms = filesUnder(join(WEB, "templates")).flatMap((name) =>
+      [...fs.readFileSync(join(WEB, "templates", name), "utf8").matchAll(/<form\b(?:[^>"]|"[^"]*")*>/g)].map(
+        ([tag]) => tag
+      )
+    )
+    const posted = forms.filter((tag) => tag.includes("hx-post="))
+    expect(posted.length).toBeGreaterThan(0)
+    expect(posted.filter((tag) => !tag.includes('method="post"'))).toEqual([])
+    // htmx takes over new forms once an answer has settled: with a delay, a quick click would come first.
+    expect(fs.readFileSync(join(WEB, "templates/layout.html"), "utf8")).toContain('"defaultSettleDelay":0')
+  })
+
   test("hold the vendored bytes their pins name", () => {
     const pins = fs
       .readFileSync(join(STATIC, "vendor/PINS"), "utf8")

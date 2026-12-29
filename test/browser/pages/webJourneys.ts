@@ -96,6 +96,16 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       await openNewChat(tab)
       need(!(await tab.evaluate(`!!document.querySelector("${GLOBE}")`)), "Chat offers web search while it is off")
       await tab.open("/app/settings")
+      // Pressed the moment the answer's form is there, before anything else can run: it must be htmx's already.
+      await tab.evaluate(`new MutationObserver((_, observer) => {
+        if (!document.querySelector("#web-search [role=alert]")) return
+        observer.disconnect()
+        ${fill("#web-search-address", web.search)}
+        ${click("#web-search button[value=test]")}
+      }).observe(document.body, { childList: true, subtree: true })`)
+      await act(web.withoutJson, "save")
+      await says("It works: 2 results")
+      need((await tab.evaluate("location.search")) === "", "the form went into the page's address")
       await act(web.withoutJson, "save")
       await says("add json under search, formats")
       const typed = await tab.evaluate(`document.querySelector("#web-search-address").value`)

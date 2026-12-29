@@ -50,13 +50,13 @@
         {{template "sheet-head" (dict "ID" (printf "voice-%s-title" .ID) "Title" .Name)}}
         <div class="grid gap-4 px-4 pb-2">
           <a class="btn btn-quiet w-full" href="/app/studio/speech?voice={{.ID}}">Use in Speech</a>
-          <form class="grid gap-2" hx-post="/app/voices/{{.ID}}/rename" hx-target="#voice-list" hx-swap="outerHTML">
+          <form method="post" class="grid gap-2" hx-post="/app/voices/{{.ID}}/rename" hx-target="#voice-list" hx-swap="outerHTML">
             <label class="grid gap-1"><span class="field-label">Name</span>
               <input class="input" name="name" required maxlength="48" value="{{.Name}}" autocomplete="off"></label>
             <button type="submit" class="btn btn-quiet">Rename</button>
           </form>
           <p class="text-sm text-muted">In the speech API, this voice is <code class="break-all">{{.ID}}</code>.</p>
-          <form hx-post="/app/voices/{{.ID}}/delete" hx-target="#voice-list" hx-swap="outerHTML">
+          <form method="post" hx-post="/app/voices/{{.ID}}/delete" hx-target="#voice-list" hx-swap="outerHTML">
             {{template "confirm" (dict "Label" "Delete voice" "Action" "delete" "Confirm" "Delete" "Text" "The voice and its recording are deleted.")}}
           </form>
         </div>

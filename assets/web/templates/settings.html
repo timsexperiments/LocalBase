@@ -87,7 +87,7 @@
   <h2 id="update-check-title" class="list-label">Updates</h2>
   <div class="list-group">
     {{if and .CanManage .State}}
-    <form hx-post="/app/settings/update-check" hx-trigger="change" hx-target="#update-check" hx-swap="outerHTML">
+    <form method="post" hx-post="/app/settings/update-check" hx-trigger="change" hx-target="#update-check" hx-swap="outerHTML">
       <label class="setting-row cursor-pointer">
         {{template "update-check-words"}}
         <input type="checkbox" class="switch" id="update-check-switch" name="enabled" value="on" {{if .State.Enabled}}checked{{end}}>
@@ -121,7 +121,7 @@
 <section id="context-size" aria-labelledby="context-size-title">
   <h2 id="context-size-title" class="list-label">Context size</h2>
   <div class="list-group">
-    <form class="grid gap-1 px-4 py-3" hx-post="/app/settings/context-size" hx-trigger="change" hx-target="#context-size" hx-swap="outerHTML">
+    <form method="post" class="grid gap-1 px-4 py-3" hx-post="/app/settings/context-size" hx-trigger="change" hx-target="#context-size" hx-swap="outerHTML">
       <label for="context-size-input" class="field-label">How much of a conversation chat models take in</label>
       <select id="context-size-input" name="size" class="input" aria-describedby="context-size-help">
         <option value="auto">Automatic: as much as fits in memory</option>
@@ -145,7 +145,7 @@
         <span class="block text-sm text-muted">Downloads gated repositories you have accepted, with a higher rate limit. A <a class="text-link" href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener noreferrer">read token</a> is enough; a saved one is never shown again.</span></span>
       {{if .Status}}<span class="pill {{if .Status.Configured}}pill-ok{{end}}">{{if eq .Source "saved"}}Saved{{else if eq .Source "env"}}From HF_TOKEN{{else}}Not set{{end}}</span>{{end}}
     </div>
-    <form class="grid gap-3 px-4 py-3" hx-post="/app/settings/hf-token" hx-target="#hf-token" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <form method="post" class="grid gap-3 px-4 py-3" hx-post="/app/settings/hf-token" hx-target="#hf-token" hx-swap="outerHTML" hx-disabled-elt="find button">
       <div class="grid gap-1">
         <label for="hf-token-input" class="field-label">{{if eq .Source "saved"}}Replace token{{else}}New token{{end}}</label>
         <input id="hf-token-input" class="input" type="password" name="token" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="hf_…" maxlength="256" required>
@@ -172,7 +172,7 @@
         <span class="block text-sm text-muted">Goes through a <a class="text-link" href="https://docs.searxng.org/admin/installation.html" target="_blank" rel="noopener noreferrer">SearXNG</a> of your own, a search service you run yourself. Most public ones refuse this. Give yours the <code>json</code> format, under <code>search</code>, <code>formats</code> in its <code>settings.yml</code>.</span></span>
       <span class="pill {{if .Address}}pill-ok{{end}}">{{if .Address}}On{{else}}Off{{end}}</span>
     </div>
-    <form class="grid gap-3 px-4 py-3" hx-post="/app/settings/web-search" hx-target="#web-search" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <form method="post" class="grid gap-3 px-4 py-3" hx-post="/app/settings/web-search" hx-target="#web-search" hx-swap="outerHTML" hx-disabled-elt="find button">
       <div class="grid gap-1">
         <label for="web-search-address" class="field-label">SearXNG address</label>
         <input id="web-search-address" class="input" type="url" name="address" value="{{.Typed}}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://192.168.1.20:8080" maxlength="2000" required aria-describedby="web-search-help">
@@ -198,7 +198,7 @@
       {{with $.Reason}}<span class="block text-sm text-muted">{{.}}</span>{{end}}</span></div>{{end}}
     {{if .CanManage}}
     {{/* Each choice saves as soon as it changes (no Save button to scroll to). */}}
-    <form class="grid gap-3 px-4 py-3" hx-post="/app/settings/default-models" hx-trigger="change" hx-target="#default-models" hx-swap="outerHTML">
+    <form method="post" class="grid gap-3 px-4 py-3" hx-post="/app/settings/default-models" hx-trigger="change" hx-target="#default-models" hx-swap="outerHTML">
       {{range $i, $cur := .Slots}}
       <div class="grid gap-1">
         <label for="default{{$i}}" class="field-label">{{if eq $i 0}}First choice{{else if eq $i 1}}If it doesn’t fit{{else}}Then{{end}}</label>
@@ -221,7 +221,7 @@
 <section id="computer-name" aria-labelledby="computer-name-title">
   <h2 id="computer-name-title" class="list-label">This computer</h2>
   <div class="list-group">
-    <form class="grid gap-3 px-4 py-3" hx-post="/app/settings/computer-name" hx-target="#computer-name" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <form method="post" class="grid gap-3 px-4 py-3" hx-post="/app/settings/computer-name" hx-target="#computer-name" hx-swap="outerHTML" hx-disabled-elt="find button">
       <div class="grid gap-1">
         <label for="computer-name-input" class="field-label">Computer name</label>
         <input id="computer-name-input" class="input" name="name" value="{{.Name}}" maxlength="64" autocomplete="off" placeholder="{{.Fallback}}">

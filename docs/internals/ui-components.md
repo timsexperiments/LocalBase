@@ -71,4 +71,6 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | Preparing a chosen picture, `picture.js` | Image, Video |
 | Results and batches, `.decide-*` | Decisions |
 
+A form that htmx posts also has `method="post"`. A click before the scripts are ready would otherwise put its fields, a token among them, into the page's address.
+
 Text in the interface doesn't name particular models.
