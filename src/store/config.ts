@@ -6,6 +6,8 @@ import type { SqlClient } from "effect/sql"
 import { createHash } from "node:crypto"
 import { errorText } from "../shared/errors.ts"
 import { NOT_CONFIGURED_MESSAGE, NotConfiguredError, StoreError } from "./errors.ts"
+import { sealChanged } from "../secrets/vault.ts"
+import { HF_TOKEN, OTEL_HEADERS, type SecretDatabase } from "./secrets.ts"
 import { deleteSetting, type SettingValue, setSetting, setting } from "./settings.ts"
 import { transaction } from "./transactions.ts"
 
@@ -33,6 +35,7 @@ export interface Config {
   /** kind -> active id */
   active: Record<string, string>
   allowExperimental: boolean
+  /** A secret, as otelHeaders is: still encrypted when its key isn't here, so use it through secrets/envelope's usable. */
   hfToken: string
   installMissingModels: boolean
   /** "auto" | "1".."4" */
@@ -174,7 +177,7 @@ const fromRow = (row: Row): Config => {
 }
 
 /** The config row, or NotConfiguredError without one. */
-export const loadConfig = Effect.fnUntraced(function* (sql: Sql) {
+export const loadConfig = Effect.fnUntraced(function* ({ sql, secrets }: SecretDatabase) {
   const rows = yield* sql.unsafe<Row>(`SELECT ${CONFIG_COLUMNS} FROM config WHERE id = 'default'`)
   const row = rows[0]
   if (row === undefined) return yield* new NotConfiguredError({ message: NOT_CONFIGURED_MESSAGE })
@@ -186,10 +189,12 @@ export const loadConfig = Effect.fnUntraced(function* (sql: Sql) {
     c.selected[kind] = ids
   }
   if (c.active["llm"] === "") return yield* new StoreError({ message: "config active_llm_model is empty" })
-  const stored = yield* setting(sql, DEFAULT_LLMS_KEY)
-  if (stored !== undefined) {
+  c.hfToken = yield* secrets.open(c.hfToken, HF_TOKEN)
+  c.otelHeaders = yield* secrets.open(c.otelHeaders, OTEL_HEADERS)
+  const list = yield* setting(sql, DEFAULT_LLMS_KEY)
+  if (list !== undefined) {
     // Anything but a list leaves the active LLM alone as the default.
-    const ids = yield* attempt("", () => parseIds(stored)).pipe(Effect.orElseSucceed(() => undefined))
+    const ids = yield* attempt("", () => parseIds(list)).pipe(Effect.orElseSucceed(() => undefined))
     if (ids !== undefined && ids.length >= 2) c.defaultLlms = ids
   }
   return c
@@ -204,7 +209,11 @@ export const hasConfig = (sql: Sql) =>
 const b2i = (b: boolean) => (b ? 1 : 0)
 
 /** saveConfig's statements, inside a caller's transaction. */
-const writeConfig = Effect.fnUntraced(function* (sql: Sql, c: Config) {
+const writeConfig = Effect.fnUntraced(function* ({ sql, secrets }: SecretDatabase, c: Config) {
+  const [before] = yield* sql<{ hf_token: string; otel_headers: string }>`
+    SELECT hf_token, otel_headers FROM config WHERE id = 'default'`
+  const hfToken = yield* sealChanged(secrets, c.hfToken, before?.hf_token ?? "", HF_TOKEN)
+  const otelHeaders = yield* sealChanged(secrets, c.otelHeaders, before?.otel_headers ?? "", OTEL_HEADERS)
   const sel = KINDS.map((kind) => JSON.stringify(c.selected[kind] ?? []))
   yield* sql.unsafe(
     `INSERT INTO config (id, ${CONFIG_COLUMNS}) VALUES ('default',
@@ -238,11 +247,11 @@ const writeConfig = Effect.fnUntraced(function* (sql: Sql, c: Config) {
       ...sel,
       b2i(c.allowExperimental),
       ...KINDS.map((kind) => c.active[kind] ?? ""),
-      c.hfToken,
+      hfToken,
       b2i(c.installMissingModels),
       c.parallel,
       c.otelEndpoint,
-      c.otelHeaders,
+      otelHeaders,
       c.otelSampleRatio,
       c.systemReserve.percent,
       c.systemReserve.minimumGb,
@@ -258,7 +267,7 @@ const writeConfig = Effect.fnUntraced(function* (sql: Sql, c: Config) {
 })
 
 /** Writes the config row (insert or replace every column) and the default list, together. */
-export const saveConfig = (sql: Sql, c: Config) => transaction(sql, writeConfig(sql, c))
+export const saveConfig = (db: SecretDatabase, c: Config) => transaction(db.sql, writeConfig(db, c))
 
 // The listener and the memory policy are read once at startup, so saving a change to them records the
 // new settings' fingerprint; a gateway that becomes ready with exactly those settings clears it.
@@ -311,12 +320,13 @@ const markPending = (sql: Sql, c: Config) =>
  * Saves the config and settings and, when the listener or memory policy changed, records a pending
  * restart. Nothing is saved unless all of it is.
  */
-export const saveConfigMarking = (sql: Sql, c: Config, settings: ReadonlyArray<SettingValue> = []) =>
+export const saveConfigMarking = (db: SecretDatabase, c: Config, settings: ReadonlyArray<SettingValue> = []) =>
   transaction(
-    sql,
+    db.sql,
     Effect.gen(function* () {
+      const { sql } = db
       const previous = yield* savedStatic(sql)
-      yield* writeConfig(sql, c)
+      yield* writeConfig(db, c)
       if (previous !== staticFingerprint(c)) yield* markPending(sql, c)
       for (const v of settings) yield* setSetting(sql, v.key, v.value)
     })

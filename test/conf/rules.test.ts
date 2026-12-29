@@ -89,7 +89,7 @@ describe("the model a running gateway activates", () => {
     const holder = { config: () => config, setConfig: (next: Config) => void (config = next) }
     try {
       if (saved !== undefined) await run(st.saveConfig(saved))
-      await run(recordActive(root, st.sql, holder, kind, id))
+      await run(recordActive(root, st, holder, kind, id))
       return { config, saved: await run(st.loadConfig()) }
     } finally {
       await run(st.close)

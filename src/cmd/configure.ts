@@ -199,7 +199,10 @@ const configure = (c: Ctx, e: Env, overrides: Overrides | undefined, existingRoo
   Effect.gen(function* () {
     const before = e.config
     const cfg = Store.cloneConfig(before)
-    const input = configureInputOf(c, existingRoot, memoryGB(e), yield* secretOf(environment.hfToken))
+    const hfToken = yield* secretOf(environment.hfToken)
+    const noKey = existingRoot || hfToken === "" ? undefined : yield* storeOf(e).secrets.check
+    if (noKey !== undefined) c.error`Warning: ${environment.hfToken.name} was not saved. ${noKey.message}`
+    const input = configureInputOf(c, existingRoot, memoryGB(e), noKey === undefined ? hfToken : "")
     const merged = mergeInput(cfg, input, overrides, e.catalog)
     for (const w of merged.warnings) c.error`${w}`
     if (merged.error !== undefined) return yield* Effect.fail(inputError(merged.error))

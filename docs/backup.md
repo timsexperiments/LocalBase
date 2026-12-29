@@ -9,7 +9,7 @@ local-base --root ~/restored restore <file>       # restore it
 
 ## Privacy: a backup is a secret
 
-By default it holds your Hugging Face token, OTLP headers, sign-in client secrets, SMTP password, download credentials and the secrets of people's tool servers, **in plain text, and it is not encrypted**. Anyone who can read the file can use them. The command says so every time.
+By default it holds your Hugging Face token, OTLP headers, sign-in client secrets, SMTP password, download credentials and the secrets of people's tool servers, **in plain text, and it is not encrypted**, though they [are encrypted](secrets.md) in the data directory. That is how a restore on another computer brings them back. Anyone who can read the file can use them. The command says so every time.
 
 - **It is a private file:** 0600, in a 0700 directory beside the root (`~/.local/share/local-base-backups/`). `--output` chooses another place, but not inside the root or in a directory other users can change, and it never overwrites a file.
 - **LocalBase never uploads it.** There is no route, no page and no sync. Nothing in this feature uses the network.
@@ -42,6 +42,8 @@ While it works, it uses a private directory named `.local-base-temporary-…`, b
 | Sessions and sign-in links | A restore signs everyone out |
 | Measured memory | Measured on one machine, and measured again on the next load |
 | What the last check for a newer version found | Not a setting. A file could use it to show a version and link of its own as available. A restored root with the check on asks again |
+| The key to stored secrets, and `encryption.json` | The backup holds the secrets themselves. A restore encrypts them again, with the key of the computer it runs on |
+| Secrets that can't be decrypted | Nothing here can read them. `backup` names each, with how to enter it again |
 | Old files from an earlier restore | They hold secrets |
 | SQLite's working files (`local-base.db-wal`, `-shm`, `-journal`) | The backup copies through SQLite, so it holds only finished writes |
 
@@ -162,7 +164,7 @@ Tests cover backup and restore on scratch data, with a fake backend and tiny mod
 
 ## What this can't protect against
 
-- **Plaintext secrets at rest:** a backup holds the same secrets a root holds, and anyone who can read it can use them.
+- **Someone who can read the backup:** it holds the root's secrets as plain text, so they can use them.
 - **A parent directory other users can write to** can swap the root, or the backups directory beside it. Owner and mode checks don't protect against that.
 - **A backup someone else made or changed.** Nothing signs a backup, and the checksums find damage, not tampering. Restore refuses what LocalBase couldn't have written, and the report shows what decides who can sign in, who has which role, which keys work, what runs as you, where downloads go and what the root does by itself. A file made to mislead can hold all of that in a form LocalBase could have written, so the report is what you decide on, and:
   - **A command to put a secret back is built from what the file says,** checked and quoted, so read where it would send the secret before you run it.

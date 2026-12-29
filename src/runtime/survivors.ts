@@ -74,6 +74,17 @@ export const processIdentity = (pid: number): { readonly start: string; readonly
   return exe === "" ? undefined : { start, exe }
 }
 
+/** The command line of a process, or undefined if this system doesn't say. */
+export const processCommand = (pid: number): string | undefined => {
+  if (process.platform === "win32") return undefined
+  if (process.platform !== "linux") return run("ps", ["-ww", "-o", "args=", "-p", String(pid)])?.trim()
+  try {
+    return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim() || undefined
+  } catch {
+    return undefined
+  }
+}
+
 const signalOK = (target: number, signal: NodeJS.Signals | 0): boolean => {
   try {
     process.kill(target, signal)

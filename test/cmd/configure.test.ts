@@ -152,7 +152,7 @@ test("models activated at once are all saved and in force", async () => {
     Effect.gen(function* () {
       let config = cloneConfig(yield* st.loadConfig())
       const running = { config: () => config, setConfig: (next: Config) => void (config = next) }
-      const activations = Object.entries(want).map(([kind, id]) => recordActive(cli.dir, st.sql, running, kind, id))
+      const activations = Object.entries(want).map(([kind, id]) => recordActive(cli.dir, st, running, kind, id))
       yield* Effect.all(activations, { concurrency: "unbounded" })
       expect((yield* st.loadConfig()).active).toEqual(want)
       expect(config.active).toEqual(want)

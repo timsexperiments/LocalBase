@@ -5,7 +5,6 @@
  * `config` row in `<root>/local-base.db`.
  */
 import { Context, Effect, Layer, Option, Redacted } from "effect"
-import { SqlClient } from "effect/sql"
 import { existsSync } from "node:fs"
 import { type OtelConfig, readOtelEnvironment, resolveOtel } from "../obs/otelresolve.ts"
 import { signalEndpoint } from "../obs/otlpconfig.ts"
@@ -83,9 +82,8 @@ const pick = <A>(...candidates: ReadonlyArray<A | undefined>): A | undefined =>
  * must belong to this root and its models must validate against the root's catalog.
  */
 export const resolveSettings = Effect.fnUntraced(function* (flags: ServeFlags, paths: RootPaths) {
-  const sql = yield* SqlClient.SqlClient
   const cat = yield* loadRoot(paths.root)
-  const cfg = yield* loadConfig(sql)
+  const cfg = yield* loadConfig(yield* Store.Service)
   if (cfg.root !== paths.root) {
     return yield* new InvalidError({
       root: paths.root,

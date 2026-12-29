@@ -21,14 +21,14 @@ Export is off until you set an endpoint. When on, it sends logs, traces and metr
 
 ## What is stored, and where
 
-Everything is under the data directory, `~/.local/share/local-base` by default, which is created readable by your user only (0700). **Nothing is encrypted at rest**, and copies of the database hold its secrets. See [where secrets live](secrets.md).
+Everything is under the data directory, `~/.local/share/local-base` by default, which is created readable by your user only (0700). **The secrets in it are encrypted, and nothing else is.** The key is kept outside it. See [where secrets live](secrets.md).
 
 | What | Where | Notes |
 | --- | --- | --- |
-| Settings | `local-base.db` (0600) | **Your Hugging Face token and OTLP headers, if you set them, are stored here in plain text** |
+| Settings | `local-base.db` (0600) | Your Hugging Face token and OTLP headers, if you set them, are encrypted |
 | API keys | `local-base.db` | Stored as hashes. The secret is shown once |
-| People's own tool servers | `local-base.db` | Each server's address, tools and choices, and who signed in to add it. **A secret for one is stored in plain text.** They go when that person is removed or that key is revoked |
-| Browser sign-in secrets | `ui-access.json` (0600) | Provider secrets |
+| People's own tool servers | `local-base.db` | Each server's address, tools and choices, and who signed in to add it. A secret for one is encrypted. They go when that person is removed or that key is revoked |
+| Browser sign-in secrets | `ui-access.json` (0600) | Provider secrets, encrypted |
 | Logs | `logs/` | Redacted, with no prompts or responses. Rotated at 10 MiB, five archives. With `--log-level debug`, they also hold what each backend prints, and a backend can print parts of a prompt, so only turn that on for a while, and look before sharing those logs. `logs/audit.jsonl` also keeps who changed what, by id, rotated the same way |
 | **Usage totals** | `local-base.db` | **On by default.** Hourly counts, tokens and durations per key or person, route, model and status, kept 30 days. Never prompts, replies, IP addresses or request bodies. See [usage and activity](usage.md), which also shows how to turn it off or clear it |
 | **Backups** | Where you write them, on this computer | **A backup holds secrets in plain text.** It's written only to this computer, and nothing uploads it. Keep it private. See [backup and restore](backup.md) |

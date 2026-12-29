@@ -56,6 +56,10 @@ A failed install prints a reason. See [install failures](install-failures.md).
 - **Locked out.** The local CLI still works: use `local-base access` from the machine that holds the data directory.
 - **API key refused in the browser.** That's expected: the browser accepts only sign-in sessions.
 
+## Stored secrets can't be decrypted
+
+The message names the key's file and what is wrong with it. Another `HOME` or user looks for it in another place. Put the key back, or, if it is gone for good, run `local-base secrets forget` and enter the secrets again. See [if the key is lost](secrets.md#if-the-key-is-lost).
+
 ## The database was refused
 
 `This database was not made by this version of LocalBase, so it was left unchanged` means the data directory belongs to another version or program. Move it aside and start a new one. `A newer LocalBase wrote this database` means you need the newer version.

@@ -22,6 +22,7 @@ import { initCommand, keysCommand } from "./keys.ts"
 import { logsCommand } from "./logs.ts"
 import { maintenanceCommands } from "./maintenance.ts"
 import { modelsCommand } from "./models.ts"
+import { secretsCommand } from "./secrets.ts"
 import { serveCommand } from "./serve.ts"
 import { serviceCommands } from "./service.ts"
 import { smokeCommand } from "./smoke.ts"
@@ -52,6 +53,7 @@ export const commands = (): Array<Cmd> => [
   connectCommand(),
   usageCommand(),
   upgradeCommand(),
+  secretsCommand(),
   backupCommand(),
   restoreCommand(),
   accessCommand(),

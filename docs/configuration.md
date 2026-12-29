@@ -23,8 +23,9 @@ LocalBase keeps everything in one directory: `~/.local/share/local-base`, or `%L
 | `voices/` | Custom voice recordings |
 | `logs/` | Redacted logs, and the audit log |
 | `runs/` | Output of runs from the web interface, kept for a short time in plain text |
-| `ui-access.json`, `email-delivery.json` | Browser sign-in and SMTP settings, with their secrets |
-| `credentials/` | Headers for private downloads |
+| `ui-access.json`, `email-delivery.json` | Browser sign-in and SMTP settings, with their secrets encrypted |
+| `credentials/` | Headers for private downloads, encrypted |
+| `encryption.json` | Which key encrypts the secrets. The key itself is [somewhere else](secrets.md#the-key) |
 | `cache/` | The catalog feed and Hugging Face answers |
 
 ## Addresses and ports
@@ -78,6 +79,7 @@ An empty variable counts as unset. One that isn't valid stops the command with a
 | `LOCALBASE_RELEASE_URL` | URL | GitHub releases | Where `upgrade` downloads a release from |
 | `LOCALBASE_RELEASE_API_URL` | URL | the GitHub API | Where `upgrade` looks up the latest release |
 | `LOCALBASE_DEVICE_ID` | text | derived from the machine's ID | Identifies this computer for choices saved per device, such as placement |
+| `LOCALBASE_SECRETS_KEY_FILE` | path | see [the key](secrets.md#the-key) | File that holds the key to stored secrets, for a container. It is made if it isn't there |
 | `HF_TOKEN` | secret |  | Hugging Face token, used when none is saved |
 | `HF_ENDPOINT` | http or https URL | `https://huggingface.co` | Hugging Face address, or a mirror's |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | http or https URL | the saved setting | Collector to export [telemetry](operations.md#telemetry) to |

@@ -7,7 +7,7 @@
  * This module holds the service's identity, its manifest and its definition; manager.ts runs
  * launchctl and systemctl, and status.ts reads what the gateway says.
  */
-import { otelForService, platformVariable } from "../conf/environment.ts"
+import { variablesForService, platformVariable } from "../conf/environment.ts"
 import { taskFile, TASK_MANAGER } from "../windows/task.ts"
 import { Effect } from "effect"
 import { createHash } from "node:crypto"
@@ -226,7 +226,7 @@ export interface Definition {
 /** The definition for inv serving rootDir with token, in this platform's form. */
 export const newDefinition = Effect.fnUntraced(function* (rootDir: string, inv: Invocation, token: string) {
   const m = yield* metadataFor(rootDir)
-  const otel = yield* otelForService
+  const variables = yield* variablesForService
   if (m.manager === TASK_MANAGER && !compiled())
     return yield* new ServiceError({ message: "Windows background tasks require the compiled local-base.exe" })
   const contents =
@@ -237,11 +237,11 @@ export const newDefinition = Effect.fnUntraced(function* (rootDir: string, inv: 
           installMissing: inv.arguments.includes("--install-missing"),
           token,
           serviceId: m.serviceId,
-          otel
+          variables
         })
       : m.manager === "launchd"
-        ? yield* renderLaunchd(m, inv, rootDir, token, otel)
-        : renderSystemd(m, inv, rootDir, token, otel)
+        ? yield* renderLaunchd(m, inv, rootDir, token, variables)
+        : renderSystemd(m, inv, rootDir, token, variables)
   return {
     metadata: m,
     contents,

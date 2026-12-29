@@ -75,7 +75,7 @@ The gateway makes every request, not your browser. A tool server gets the inputs
 
 What goes in and comes out isn't logged, counted or exported. The [run file](privacy.md#what-is-stored-and-where) that holds a reply while it is made can hold what the model sent, for up to 30 minutes after. A saved chat keeps the first 4,000 characters of each.
 
-Your secret is [stored in plain text](secrets.md) in LocalBase's database. The page never shows it again, and changing the server's address to another site asks you to type it again.
+Your secret is [encrypted](secrets.md) in LocalBase's database, though whoever runs LocalBase can still get at it. The page never shows it again, and changing the server's address to another site asks you to type it again.
 
 **A key inside an address isn't treated as a secret.** Some services give you an address with the key in it, such as `https://tools.example/mcp?key=…`. LocalBase shows that address on the page and in a restore's report, and keeps it in every backup, `--exclude-secrets` included. If the server takes the key in a header, put it under **Secret** instead.
 

@@ -164,7 +164,7 @@ describe("invitations", () => {
     const st = await storeWith(chatAndBoss())
     const server = { name: "N", address: "https://n.example/", ownNetwork: false, header: "", secret: "s" }
     const adds = (id: string, issuer = "", subject = "", email = "") =>
-      run(addToolServer(st.sql, { id, issuer, subject, email }, id, server, { tools: [], leftOut: 0 }))
+      run(addToolServer(st, { id, issuer, subject, email }, id, server, { tools: [], leftOut: 0 }))
     const team = "https://team.cloudflareaccess.com"
     const link = magicIssuer(TEST_ORIGIN)
     for (const [email, issuer] of [
