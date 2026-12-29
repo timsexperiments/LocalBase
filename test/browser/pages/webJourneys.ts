@@ -99,8 +99,8 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       // Pressed the moment the answer's form is there, before anything else can run: it must be htmx's already.
       await tab.evaluate(`new MutationObserver((_, observer) => {
         if (!document.querySelector("#web-search [role=alert]")) return
-        observer.disconnect()
-        ${fill("#web-search-address", web.search)}
+        observer.disconnect();
+        ${fill("#web-search-address", web.search)};
         ${click("#web-search button[value=test]")}
       }).observe(document.body, { childList: true, subtree: true })`)
       await act(web.withoutJson, "save")
