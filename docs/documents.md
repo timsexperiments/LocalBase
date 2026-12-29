@@ -45,15 +45,17 @@ Your browser takes the sound out of the file and sends it to your LocalBase in p
 
 - **Times:** each line begins with the time it was said at, such as [12:40], about every 15 seconds and after every pause. Ask for the time to find the place in the recording. LocalBase doesn't play the recording.
 - **Only words are written out.** Tone, music and other sounds are not, nor who is speaking: the model can only tell that from what is said.
-- **Check what matters in the recording itself.** A transcription model can get words, names and numbers wrong. A larger one makes fewer mistakes, but more often gets stuck on a sentence. LocalBase then listens to that part again in shorter pieces, which nearly always helps.
+- **Check what matters in the recording itself.** A transcription model can get words, names and numbers wrong. A larger one makes fewer mistakes. Any of them can get stuck on a sentence and repeat it. LocalBase then has that part written out again in shorter pieces.
 - **Without speech** there is nothing to attach, and LocalBase says so. A minute or more without speech is marked in the text and named. Very quiet speech can be missed.
 - **If the model fails on the way**, what it has written is kept, and LocalBase says from where the rest is missing. Cancel ends it at any time.
 
-| | Chrome and Edge | Safari |
+| | Chrome | Safari |
 | --- | --- | --- |
 | `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac`, `.ogg`, `.opus`, `.webm` | Yes | Yes |
 | The sound of a video: `.mp4` | Yes | Yes |
-| `.mov` | Yes | Not always |
+| `.mov` | Yes | No |
+
+Firefox hasn't been tried. A browser that can't read a file says so, and nothing is attached.
 
 A recording can be up to 90 minutes and 500 MiB. How much of it fits depends on the chat's model: a context of 32,768 tokens has room for a bit over an hour of steady talk, and one of 8,192 for about 13 minutes. LocalBase says so before it starts. What fits is attached, and the rest is named.
 
