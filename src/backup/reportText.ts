@@ -63,6 +63,7 @@ export const backupJSON = (res: Result) => {
   if (res.output !== "") out["output"] = res.output
   if (res.bytes !== 0) out["bytes"] = res.bytes
   if (res.dryRun) out["dryRun"] = true
+  out["encrypted"] = res.encrypted
   out["warning"] = res.warning
   if (res.cautions.length > 0) out["cautions"] = res.cautions
   out["manifest"] = rawJSON(marshal(manifestValue(res.manifest)))
@@ -249,12 +250,19 @@ export const reportLines = (report: Report): Lines => {
       ? `This makes a new root at ${rep.target}.`
       : `This replaces the settings of ${rep.target}. Its models stay, and its old files are kept.`,
     `The backup was made ${m.createdAt} by version ${m.version}. It holds ${rep.keys.total} API keys (${keys}) and ${rep.users} users.`,
+    ...(rep.encrypted ? ["It is encrypted with a password."] : []),
     rep.secrets.length > 0 ? `Secrets in it: ${rep.secrets.join(", ")}.` : `It holds no secrets.`,
     ...(rep.secretsUnlisted.length > 0
       ? [
           `Its own list of secrets leaves out ${rep.secretsUnlisted.join(", ")}, so it may have been changed after it was made.`
         ]
       : []),
+    ...section(
+      rep.newRoot
+        ? "Secrets it leaves out, for you to enter again after the restore:"
+        : "Secrets it leaves out. This root's own are replaced too, so you enter these again after the restore:",
+      rep.putBack.map((p) => `  ${p.name}`)
+    ),
     ...catalogLines(rep.catalog),
     ...downloadLines(rep.downloadCredentials),
     ...rep.rules,

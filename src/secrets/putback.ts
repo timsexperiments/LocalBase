@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The commands that put back what --exclude-secrets left out. */
+/** The commands that put back the secrets a backup left out. */
 import { validIssuer, validOrigin } from "../auth/urls.ts"
 import { Schema, type Types } from "effect"
 import { sparseText, sparseTexts, text } from "../shared/schema.ts"
 import type { SecretColumn } from "../store/secrets.ts"
 
 /**
- * Names something --exclude-secrets took out, and how to put it back. It never holds a
+ * Names a secret a backup leaves out, and how to put it back. It never holds a
  * value. A restore builds its command from the fields, checked, and never prints restore, which a file
  * can say anything in.
  */
@@ -30,7 +30,7 @@ const nothingRemoved = Schema.decodeSync(RemovedSecretSchema)({})
 
 export const removedSecret = (r: Partial<RemovedSecret>): RemovedSecret => ({ ...nothingRemoved, ...r })
 
-// Kinds of secret that --exclude-secrets takes out, as a file records them.
+// Kinds of secret a backup can leave out, as a file records them.
 export const KIND_HF_TOKEN = "hf-token"
 export const KIND_OTLP_HEADERS = "otel-headers"
 export const KIND_OIDC = "oidc"
@@ -146,7 +146,7 @@ export const putBackCommand = (
 }
 
 /**
- * A secret a file says --exclude-secrets left out, and the command this version built for it, if it could
+ * A secret a file says was left out, and the command this version built for it, if it could
  * check every part.
  */
 export interface PutBack {

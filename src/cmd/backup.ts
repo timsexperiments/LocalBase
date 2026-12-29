@@ -4,21 +4,24 @@
  * `backup` and `restore`: write a root's settings to one private file, and
  * restore them from one, after a report a person reads before anything changes.
  */
-import { Effect } from "effect"
+import { Effect, Redacted } from "effect"
 import * as audit from "../audit/audit.ts"
 import { cautionAboutPorts, create, stage, undo } from "../backup/backup.ts"
+import { passwordProblem } from "../backup/encryption.ts"
 import { backupJSON, manifestLines, nextLines, printableReport, reportJSON, reportLines } from "../backup/reportText.ts"
 import { inputf, type Ctx } from "../cli/cli.ts"
 import * as lease from "../lease/lease.ts"
 import { bytesText } from "../memory/gib.ts"
 import * as root from "../root/root.ts"
+import { shellQuote } from "../root/secure.ts"
 import { Version } from "../version/version.ts"
 import type { Cmd } from "./common.ts"
+import { askNewPassword, canAsk, givenPassword, passwordFileOption, passwordSource } from "./password.ts"
 import { confirm } from "./prompt.ts"
 
 export const backupCommand = (): Cmd => ({
   name: "backup",
-  summary: "Write this root's settings to one private file",
+  summary: "Write this root's settings to one private file, encrypted if you give it a password",
   options: [
     {
       name: "output",
@@ -28,14 +31,21 @@ export const backupCommand = (): Cmd => ({
     {
       name: "exclude-secrets",
       bool: true,
-      help: "Leave out tokens, client secrets, the SMTP password and download credentials"
+      help: "Leave out tokens, client secrets, the SMTP password and download credentials, and ask for no password. Without a password this is what happens anyway"
+    },
+    passwordFileOption,
+    {
+      name: "unencrypted-secrets",
+      bool: true,
+      help: "Put your secrets in it without a password. Anyone who can read the file can use them"
     },
     { name: "dry-run", bool: true, help: "Say what it would hold, and write nothing" }
   ],
   examples: [
     "local-base backup",
     "local-base backup --dry-run",
-    "local-base backup --exclude-secrets --output ~/local-base.lbbackup"
+    "local-base backup --password-file ~/backup-password --output ~/local-base.lbbackup",
+    "local-base backup --exclude-secrets"
   ],
   run: runBackup
 })
@@ -50,6 +60,10 @@ export const restoreCommand = (): Cmd => ({
       name: "dry-run",
       bool: true,
       help: "Check the file and print its report, and change nothing. The report doesn't show everything a file can change"
+    },
+    {
+      ...passwordFileOption,
+      help: "A file that holds only the password of an encrypted backup, or - for stdin. Without it, a terminal asks"
     },
     {
       name: "replace",
@@ -87,9 +101,31 @@ const saysWhenInterrupted =
       })
     )
 
+/** The options that say what happens to secrets. */
+const ABOUT_SECRETS = ["password-file", "exclude-secrets", "unencrypted-secrets"]
+
+/** What a backup does with secrets: encrypts them with a password, leaves them out, or holds them as text. */
+const protection = (c: Ctx) =>
+  Effect.gen(function* () {
+    const chosen = ABOUT_SECRETS.filter((name) => (name === "password-file" ? c.has(name) : c.bool(name)))
+    if (chosen.length > 1) return yield* inputf(`Give only one of ${chosen.map((n) => "--" + n).join(" and ")}.`)
+    if (c.bool("unencrypted-secrets")) return { excludeSecrets: false }
+    const given = yield* givenPassword(c)
+    if (given !== undefined) {
+      const problem = passwordProblem(Redacted.value(given))
+      if (problem !== "") return yield* inputf(problem)
+      return { password: given, passwordOption: " --password-file " + shellQuote(c.string("password-file")) }
+    }
+    // Before the root is locked, since a person can take their time.
+    const ask = chosen.length === 0 && !c.bool("dry-run") && canAsk(c)
+    const password = ask ? yield* askNewPassword(c) : undefined
+    return password === undefined ? { excludeSecrets: true } : { password }
+  })
+
 const runBackup = (c: Ctx) =>
   Effect.gen(function* () {
     const r = yield* root.open(yield* root.resolve(c.global.root))
+    const how = yield* protection(c)
     const res = yield* lease
       .withOperation(
         r.dir,
@@ -97,7 +133,7 @@ const runBackup = (c: Ctx) =>
         create({
           root: r,
           output: c.string("output"),
-          excludeSecrets: c.bool("exclude-secrets"),
+          ...how,
           dryRun: c.bool("dry-run"),
           version: Version,
           now: new Date()
@@ -106,13 +142,16 @@ const runBackup = (c: Ctx) =>
       .pipe(saysWhenInterrupted(c, "Interrupted. Nothing was kept, and its working files are gone."))
     // On stderr, so it is seen even when the output goes somewhere else.
     for (const line of res.warning.split("\n")) c.error`${line}`
+    if (how.excludeSecrets === true && !c.bool("exclude-secrets") && res.manifest.secretsRemoved.length > 0) {
+      c.error`To keep your secrets in a backup, give it a password: run this at a terminal, or with --password-file <file>.`
+    }
     for (const caution of res.cautions) c.error`${caution}`
     if (res.dryRun) c.info`Dry run: nothing was written. It would go to ${res.output}.`
     else c.info`Wrote ${res.output} (${bytesText(res.bytes)}), private to you.`
     for (const line of manifestLines(res.manifest)) c.info`${line}`
     if (!res.dryRun) {
       c.info`To restore it: local-base --root <directory> restore ${res.output}`
-      yield* audit.make(r).backupCreated(res.manifest.secretNames.length > 0, res.bytes)
+      yield* audit.make(r).backupCreated(res.manifest.secretNames.length > 0, res.encrypted, res.bytes)
     }
     return backupJSON(res)
   })
@@ -129,8 +168,9 @@ const runRestore = (c: Ctx) =>
     }
     if (c.args.length !== 1) return yield* inputf("restore needs the backup file: local-base restore <file>")
     const file = c.args[0] ?? ""
+    const passwords = yield* passwordSource(c)
     return yield* Effect.acquireUseRelease(
-      stage(file, target, c.bool("replace"), c.strings("bring-back-key")).pipe(
+      stage(file, target, c.bool("replace"), c.strings("bring-back-key"), {}, passwords).pipe(
         saysWhenInterrupted(c, RESTORE_INTERRUPTED)
       ),
       (s) =>

@@ -21,7 +21,7 @@ import {
   maxBytesOf
 } from "./layout.ts"
 import { decodeManifest, type File, FORMAT, type Manifest } from "./manifest.ts"
-import { GzipReader, type TarReader, TarReader as Tar, TYPE_REG } from "./tar.ts"
+import { GzipReader, type Source, type TarReader, TarReader as Tar, TYPE_REG } from "./tar.ts"
 import { jsonReader, text } from "../shared/schema.ts"
 
 const SHA256_HEX = /^[0-9a-f]{64}$/
@@ -208,12 +208,12 @@ const unpack = (gz: GzipReader, dir: string) =>
   })
 
 /**
- * Reads a whole backup from fd into dir. Every entry must be one the manifest lists, of the size and hash it
+ * Reads a whole archive into dir. Every entry must be one the manifest lists, of the size and hash it
  * says, and within limits that are constants.
  */
-export const extract = (fd: number, dir: string): Effect.Effect<Manifest, Refused | BackupError> =>
+export const extract = (from: Source, dir: string): Effect.Effect<Manifest, Refused | BackupError> =>
   Effect.acquireUseRelease(
-    readSync(() => new GzipReader(fd), notABackup),
+    readSync(() => new GzipReader(from), notABackup),
     (gz) => unpack(gz, dir),
     (gz) => Effect.sync(() => gz.close())
   )

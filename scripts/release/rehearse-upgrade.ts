@@ -391,6 +391,21 @@ const backsUpAndRestores = async () => {
   const elsewhere = await localBaseOn(other, "restore", "--yes", backup)
   const names = await localBaseOn(other, "keys", "list")
   check("restore into a new root", elsewhere.code === 0 && names.output.includes("rehearsal"), elsewhere.output)
+
+  const password = join(scratch, "backup-password")
+  const encrypted = join(scratch, "encrypted.lbbackup")
+  fs.writeFileSync(password, "a rehearsal's password\n", { mode: 0o600 })
+  await must("backup", "--output", encrypted, "--password-file", password)
+  const third = join(scratch, "third-root")
+  const without = await localBaseOn(third, "restore", "--yes", encrypted)
+  check(
+    "an encrypted backup needs its password",
+    without.code === 1 && without.output.includes("is encrypted"),
+    without.output
+  )
+  const opened = await localBaseOn(third, "restore", "--yes", "--password-file", password, encrypted)
+  const back = await localBaseOn(third, "keys", "list")
+  check("its password restores it", opened.code === 0 && back.output.includes("rehearsal"), opened.output)
 }
 
 const cleanUp = async () => {

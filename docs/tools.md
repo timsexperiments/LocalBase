@@ -77,7 +77,7 @@ What goes in and comes out isn't logged, counted or exported. The [run file](pri
 
 Your secret is [encrypted](secrets.md) in LocalBase's database, though whoever runs LocalBase can still get at it. The page never shows it again, and changing the server's address to another site asks you to type it again.
 
-**A key inside an address isn't treated as a secret.** Some services give you an address with the key in it, such as `https://tools.example/mcp?key=…`. LocalBase shows that address on the page and in a restore's report, and keeps it in every backup, `--exclude-secrets` included. If the server takes the key in a header, put it under **Secret** instead.
+**A key inside an address isn't treated as a secret.** Some services give you an address with the key in it, such as `https://tools.example/mcp?key=…`. LocalBase shows that address on the page and in a restore's report, and keeps it in every backup, also one that leaves secrets out. If the server takes the key in a header, put it under **Secret** instead.
 
 Removing a server deletes its secret. All of someone's servers go when an administrator removes that person, and all of a key's when it is revoked. Taking away a role or a permission, or disabling a person, only stops their use.
 

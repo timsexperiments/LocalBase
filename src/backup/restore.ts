@@ -12,6 +12,7 @@ import { InUseError } from "../store/errors.ts"
 import { type LiveFacts, readRootFacts } from "./commit.ts"
 import { isBusy, isUnfinishedWrite, retryBusy } from "./db.ts"
 import { failure, messageOf, Refused, refuse } from "./errors.ts"
+import { NO_PASSWORD, openArchive, type PasswordSource } from "./encryption.ts"
 import { commitStaged, type Done } from "./journal.ts"
 import { CHANGED_KEY_LINE, HELD_KEY_LINE, newTemporary, REVOKED_LINE, SIGN_OUT_LINE, sweep } from "./layout.ts"
 import type { Options } from "./options.ts"
@@ -57,16 +58,17 @@ export class Staged {
 /**
  * Reads a backup into a private directory and checks all of it. It changes nothing else, so a dry run is
  * stage and discard. bringBack names keys to take the backup's version of, where the root being replaced has
- * its own.
+ * its own. passwords opens an encrypted backup.
  */
-export const stage = (
+export const stage = <E = never>(
   file: string,
   targetDir: string,
   replace: boolean,
   bringBack: ReadonlyArray<string> = [],
-  o: Options = {}
-): Effect.Effect<Staged, Refused | Error> =>
-  stageRestore(file, targetDir, replace, bringBack, o).pipe(
+  o: Options = {},
+  passwords: PasswordSource<E> | typeof NO_PASSWORD = NO_PASSWORD
+): Effect.Effect<Staged, Refused | Error | E> =>
+  stageRestore(file, targetDir, replace, bringBack, o, passwords).pipe(
     Effect.catchIf(
       (e) => isBusy(e),
       (e) => {
@@ -77,13 +79,14 @@ export const stage = (
     )
   )
 
-const stageRestore = (
+const stageRestore = <E>(
   file: string,
   targetDir: string,
   replace: boolean,
   bringBack: ReadonlyArray<string>,
-  o: Options
-): Effect.Effect<Staged, Refused | Error> =>
+  o: Options,
+  passwords: PasswordSource<E>
+): Effect.Effect<Staged, Refused | Error | E> =>
   Effect.gen(function* () {
     if (process.getuid?.() === 0) {
       return yield* refuse(
@@ -93,6 +96,23 @@ const stageRestore = (
     const target = yield* canonical(targetDir)
     const state = yield* checkTarget(target, replace)
     state.opts = o
+    // Before opening, since opening a file this way also tightens it, which would hide this.
+    const info = lstat(file)
+    if (info !== undefined && info.isFile() && writableByOthers(info)) {
+      return yield* refuse(
+        "Refusing to use %s: other users can change it, and restoring it decides who can sign in and what runs as you. If you trust it, run: chmod go-w '%s'",
+        file,
+        file
+      )
+    }
+    const fd = yield* Effect.acquireRelease(
+      openOwnedRegular(file, fs.constants.O_RDONLY).pipe(
+        Effect.mapError((e) => (e instanceof UnsafeFileError ? new Refused({ why: e.message }) : e))
+      ),
+      (fd) => Effect.sync(() => fs.closeSync(fd))
+    )
+    // The root is read after this, since a person can take their time over a password.
+    const { archive, encrypted } = yield* openArchive(fd, passwords)
     if (!state.newRoot && state.hasData) {
       const r = yield* Effect.result(readRoot(join(target, "local-base.db"), o))
       if (r._tag === "Failure") {
@@ -109,21 +129,6 @@ const stageRestore = (
         }
       }
     }
-    // Before opening, since opening a file this way also tightens it, which would hide this.
-    const info = lstat(file)
-    if (info !== undefined && info.isFile() && writableByOthers(info)) {
-      return yield* refuse(
-        "Refusing to use %s: other users can change it, and restoring it decides who can sign in and what runs as you. If you trust it, run: chmod go-w '%s'",
-        file,
-        file
-      )
-    }
-    const fd = yield* Effect.acquireRelease(
-      openOwnedRegular(file, fs.constants.O_RDONLY).pipe(
-        Effect.mapError((e) => (e instanceof UnsafeFileError ? new Refused({ why: e.message }) : e))
-      ),
-      (fd) => Effect.sync(() => fs.closeSync(fd))
-    )
     const place = existingAncestor(dirname(target))
     const swept = sweep(place)
     const dir = yield* newTemporary(place, "restore")
@@ -133,7 +138,7 @@ const stageRestore = (
         if (!ok) fs.rmSync(dir, { recursive: true, force: true })
       })
     )
-    const m = yield* extract(fd, dir)
+    const m = yield* extract(archive, dir)
     // Before the report, so that a change made while it's written is seen as one, and never missed.
     let live: LiveFacts | undefined
     if (!state.newRoot && state.hasData && state.liveErr === undefined && state.liveDB !== undefined) {
@@ -148,6 +153,7 @@ const stageRestore = (
       }
     }
     const report = yield* validate(dir, target, m, state, bringBack)
+    report.encrypted = encrypted
     report.cautions.push(...swept)
     report.rules = [SIGN_OUT_LINE, HELD_KEY_LINE]
     if (!report.newRoot) report.rules.push(REVOKED_LINE, CHANGED_KEY_LINE)
