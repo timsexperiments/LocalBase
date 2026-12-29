@@ -16,7 +16,7 @@ LocalBase encrypts the secrets it stores, with a key it keeps outside the data d
 | API keys | `local-base.db` | SHA-256 only. The key is shown once and can't be recovered |
 | Browser sessions, magic links | `local-base.db` | SHA-256 of the token only |
 | CSRF key | `runtime/ui-csrf.key` | Raw key, of use only with this gateway |
-| Instance and service tokens | `runtime/gateway.lock/owner.json`. The service token is also in `service/manifest.json` and the launchd plist or systemd unit | Plain text. They only prove to the CLI which gateway is answering |
+| Instance and service tokens | `runtime/gateway.json`. The service token is also in `service/manifest.json` and the launchd plist or systemd unit | Plain text. They only prove to the CLI which gateway is answering |
 | `OTEL_*` variables set when the service was installed | The launchd plist, the systemd unit, or `service/` on Windows | Plain text |
 
 **A [backup](backup.md) with a password holds the secrets too,** encrypted with that password, so that it works on another computer. Without one it leaves them out, unless you ask for them as plain text. It never holds the key.

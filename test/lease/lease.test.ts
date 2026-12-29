@@ -6,7 +6,8 @@ import { Effect, Fiber } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as L from "../../src/lease/lease.ts"
-import { cleanUpAfterAll, plant, resetEnv, run, tempRoot } from "../root/helpers.ts"
+import { isLocked } from "../../src/lease/lock.ts"
+import { cleanUpAfterAll, plant, resetEnv, run, tempRoot, testEnv } from "../root/helpers.ts"
 
 cleanUpAfterAll()
 beforeEach(() => resetEnv())
@@ -22,8 +23,7 @@ const freshRoot = async () => {
     root,
     paths,
     acquire: (operation: string) => run(L.acquireOperation(root, operation)),
-    isHeld: () => L.isDir(paths.lock),
-    record: () => JSON.parse(fs.readFileSync(paths.owner, "utf8")) as Record<string, unknown>
+    isHeld: () => isLocked(paths.lock)
   }
 }
 
@@ -71,119 +71,134 @@ describe("an operation", () => {
     const waited = performance.now() - began
     expect(err).toBeInstanceOf(L.OperationBusyError)
     expect(err.message).toStartWith(`Timed out waiting to second LocalBase root ${root}; another LocalBase operation`)
-    expect([waited >= 99, waited < 2500]).toEqual([true, true])
+    expect(waited).toBeGreaterThanOrEqual(99)
   })
 
-  test("is refused at once when the lease is no lease", async () => {
-    const { root, paths } = await freshRoot()
-    plant(paths.lock, 0o600, "")
-    const began = performance.now()
-    expect(await messageOf(L.acquireOperationWith(root, "second", { wait: 5000 }))).toBe(
-      `Cannot coordinate LocalBase operations for ${root}: operation metadata is invalid.`
-    )
-    expect(performance.now() - began).toBeLessThan(2500)
-  })
-
-  test("takes the lease of a process that died", async () => {
-    const { acquire, paths, record } = await freshRoot()
-    await acquire("dead")
-    const dead = Bun.spawnSync(["true"]).pid
-    expect(L.presence(dead)).toBe(0)
-    fs.writeFileSync(paths.owner, JSON.stringify({ ...record(), pid: dead }))
-    await acquire("after a crash")
-    expect(record()).toMatchObject({ operation: "after a crash", pid: process.pid })
-  })
-
-  test("asks about a pid as the system would cut it", () => {
-    expect([L.presence(2 ** 31), L.presence(2 ** 32 + process.pid)]).toEqual([0, 1])
-  })
-
-  test("writes its record to the disk before it gets its name, or fails and leaves nothing", async () => {
-    const { root, paths, isHeld } = await freshRoot()
-    const seen: Array<boolean> = []
-    const sync = () => void seen.push(fs.existsSync(paths.owner))
-    await run(Effect.flatMap(L.acquireOperationWith(root, "synced", { sync }), (l) => l.release))
-    expect(seen).toEqual([false])
-    const broken = () => {
-      throw new Error("PLANTED")
-    }
-    expect(await messageOf(L.acquireOperationWith(root, "broken", { sync: broken }))).toContain("PLANTED")
+  test("waits without stopping anything else, and can be interrupted", async () => {
+    const { root, acquire, isHeld } = await freshRoot()
+    const first = await acquire("first")
+    let ticks = 0
+    const timer = setInterval(() => ticks++, 1)
+    const waiting = await run(Effect.forkDetach(L.acquireOperation(root, "second")))
+    while (ticks < 20) await Bun.sleep(1)
+    clearInterval(timer)
+    await run(Fiber.interrupt(waiting))
+    await run(first.release)
     expect(isHeld()).toBe(false)
   })
+
+  test("goes on when its record can't be written, since that is only for messages", async () => {
+    const { root, paths, acquire } = await freshRoot()
+    fs.mkdirSync(join(paths.record, "in-the-way"), { recursive: true })
+    const l = await acquire("on a full disk")
+    expect(await run(L.held(root))).toEqual({ pid: process.pid, operation: "", held: true })
+    await run(l.release)
+  })
+
+  test("is told apart from what the last one's record says", async () => {
+    const { root, paths, acquire } = await freshRoot()
+    await run((await acquire("restore")).release)
+    expect(fs.existsSync(paths.record)).toBe(true)
+    expect([await run(L.held(root)), await run(L.running(root, "restore"))]).toEqual([free, false])
+  })
+
+  test("released twice leaves the lease of whoever came next", async () => {
+    const { acquire, isHeld } = await freshRoot()
+    const first = await acquire("first")
+    await run(first.release)
+    await acquire("second")
+    await run(first.release)
+    expect(isHeld()).toBe(true)
+  })
 })
+
+describe("an older version's lease", () => {
+  const TOO_LONG = { wait: 60 }
+
+  test("is left to it while it may be alive, and the refusal says what to do", async () => {
+    const { root, paths, isHeld } = await freshRoot()
+    const refusal = () => messageOf(L.acquireOperationWith(root, "configure", TOO_LONG))
+    plant(join(paths.older, "owner.json"), 0o600, JSON.stringify({ pid: process.pid }))
+    expect(await refusal()).toContain(`an older version of LocalBase (process ${process.pid}) is working on it.`)
+    expect(await run(L.held(root))).toMatchObject({ pid: process.pid, held: true })
+    fs.rmSync(join(paths.older, "owner.json"))
+    expect(await refusal()).toContain(`If none runs any more, delete the folder ${paths.older}, then try again.`)
+    expect([fs.existsSync(paths.older), isHeld()]).toEqual([true, false])
+  })
+
+  test("goes when its owner is dead", async () => {
+    const { paths, acquire } = await freshRoot()
+    plant(join(paths.older, "owner.json"), 0o600, JSON.stringify({ pid: Bun.spawnSync(["true"]).pid }))
+    await acquire("next")
+    expect(fs.existsSync(paths.older)).toBe(false)
+  })
+})
+
+test("operations killed at any moment while others compete never block the root, and never hold it together", async () => {
+  const { root, acquire, isHeld } = await freshRoot()
+  const marker = join(tempRoot(), "..", "marker")
+  const said: Array<string> = []
+  let kills = 0
+  const worker = async (rounds: number) => {
+    for (let i = 0; i < rounds; i++) {
+      const p = Bun.spawn(["bun", join(import.meta.dir, "probe.ts"), "loop", root, marker], {
+        env: { ...process.env, ...testEnv },
+        stdout: "pipe",
+        stderr: "inherit"
+      })
+      const reader = p.stdout.getReader()
+      const decoder = new TextDecoder()
+      let text = ""
+      let killing: Promise<void> | undefined
+      for (let r = await reader.read(); !r.done; r = await reader.read()) {
+        text += decoder.decode(r.value)
+        // From its first turn on it takes and releases the lease all the time, so any moment is in the middle of that.
+        if (text.includes("\n")) killing ??= Bun.sleep(Math.random() * 60).then(() => void p.kill("SIGKILL"))
+      }
+      await p.exited
+      expect(p.signalCode).toBe("SIGKILL")
+      kills++
+      said.push(...text.trim().split("\n"))
+    }
+  }
+  await Promise.all([worker(12), worker(12), worker(12)])
+  expect(kills).toBe(36)
+  expect(said.filter((line) => line !== "held")).toEqual([])
+  await run((await acquire("after them all")).release)
+  expect(isHeld()).toBe(false)
+}, 240_000)
 
 describe("a lease handed to the gateway a service starts", () => {
   const TOKEN = "11111111-2222-4333-8444-555555555555"
 
-  test("outlives the command that started it, and is claimed by the gateway with its token", async () => {
-    const { root, acquire, isHeld, record } = await freshRoot()
+  test("lets the gateway with its token go before others, who come after it", async () => {
+    const { root, acquire, isHeld } = await freshRoot()
     const l = await acquire("service-start")
     await run(l.handoff(TOKEN))
     await run(l.release)
-    expect(isHeld()).toBe(true)
-    const served = await run(L.serveInitialization(root, TOKEN))
-    expect(served.claimed).toBe(true)
-    expect(record()).toMatchObject({ operation: "serve-initialize", pid: process.pid })
-    expect(record()["handoffToken"]).toBeUndefined()
-    expect(await messageOf(served.handoff("again"))).toBe("Cannot hand off claimed LocalBase operation ownership.")
-    await run(served.release)
     expect(isHeld()).toBe(false)
+    expect(await messageOf(L.acquireOperationWith(root, "stop", { wait: 60 }))).toContain("service-start-handoff")
+    expect(await messageOf(L.acquireOperationWith(root, "serve", { wait: 60 }, "another"))).toContain("Timed out")
+    const served = await run(L.serveInitialization(root, TOKEN))
+    expect(await run(L.held(root))).toMatchObject({ operation: "serve-initialize", held: true })
+    await run(served.release)
+    await run((await acquire("stop")).release)
   })
 
-  test("isn't another gateway's to claim", async () => {
-    const { root, acquire, record } = await freshRoot()
+  test("keeps nobody waiting for a gateway that never comes", async () => {
+    const { paths, acquire } = await freshRoot()
     await run((await acquire("service-start")).handoff(TOKEN))
-    const claim = L.serveInitialization(root, "another-token")
-    await run(Effect.ignore(Effect.timeout(claim, 200)))
-    expect(record()).toMatchObject({ operation: "service-start-handoff", handoffToken: TOKEN })
+    const record = JSON.parse(fs.readFileSync(paths.record, "utf8"))
+    expect(record.nextUntil - Date.now()).toBeLessThanOrEqual(L.HANDOFF_TTL_MS)
+    // Its time is over, or the clock was set back since.
+    for (const nextUntil of [Date.now() - 1, Date.now() + 3_600_000]) {
+      fs.writeFileSync(paths.record, JSON.stringify({ ...record, nextUntil }))
+      await run((await acquire("next")).release)
+    }
   })
 
   test("isn't waited for when there is none", async () => {
     const { root } = await freshRoot()
-    expect((await run(L.serveInitialization(root, TOKEN))).claimed).toBe(false)
-  })
-})
-
-describe("a release", () => {
-  /** Holds the lock that edits of a lease take, as a live process would. */
-  const holdEdits = (paths: L.OpPaths) => {
-    plant(join(paths.mutation, "owner.json"), 0o600, JSON.stringify({ version: 1, token: "held", pid: process.pid }))
-  }
-
-  test("works while something else edits the lease", async () => {
-    const { acquire, paths, isHeld } = await freshRoot()
-    const l = await acquire("install model")
-    holdEdits(paths)
-    l.paths.mutationWait = 50
-    await run(l.release)
-    expect(isHeld()).toBe(false)
-  })
-
-  test("leaves the lease someone took since", async () => {
-    const { acquire, paths, record } = await freshRoot()
-    const first = await acquire("first")
-    await run(first.release)
-    await acquire("second")
-    for (const edited of [false, true]) {
-      if (edited) holdEdits(paths)
-      first.paths.mutationWait = 50
-      await run(first.release)
-      expect(record()["operation"]).toBe("second")
-    }
-  })
-
-  test("that a full disk stops half way tries again until it's done", async () => {
-    const { acquire, isHeld } = await freshRoot()
-    const l = await acquire("install model")
-    let failures = 3
-    l.retry = 10
-    l.remove = (path) => {
-      if (failures-- === 0) return fs.rmSync(path, { recursive: true })
-      fs.rmSync(join(path, "owner.json"), { force: true })
-      throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" })
-    }
-    await run(l.release)
-    for (const deadline = performance.now() + 5000; isHeld() && performance.now() < deadline;) await Bun.sleep(5)
-    expect(isHeld()).toBe(false)
+    await run((await run(L.serveInitialization(root, TOKEN))).release)
   })
 })

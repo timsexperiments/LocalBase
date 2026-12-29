@@ -10,7 +10,7 @@ import { basename, dirname, join } from "node:path"
 import * as lease from "../lease/lease.ts"
 import { checkRootFiles } from "../obs/rootfiles.ts"
 import { RESTORE_JOURNAL_NAME } from "../root/files.ts"
-import { clearStale, lock, ownerState } from "../root/lock.ts"
+import { clearStale, gatewayPaths, lock, ownerState } from "../root/lock.ts"
 import { init as initRoot, openForUndo } from "../root/root.ts"
 import { readOwnedRegular, removeAbandonedWrites, writePrivateAtomic } from "../safefile/safefile.ts"
 import { encryptFiles } from "../secrets/files.ts"
@@ -277,7 +277,8 @@ export const undo = (dir: string, j: Journal, release: () => void, o: Options) =
       // journal must not be able to delete a root.
       quietly(() => fs.rmSync(join(dir, ".localbase-root.json")))
       quietly(() => fs.rmSync(join(dir, RECORD_NAME)))
-      quietly(() => fs.rmSync(join(dir, "runtime", "gateway.lock"), { recursive: true, force: true }))
+      for (const path of [gatewayPaths(dir).lock, gatewayPaths(dir).record])
+        quietly(() => fs.rmSync(path, { force: true }))
       quietly(() => fs.rmdirSync(join(dir, "runtime")))
       quietly(() => fs.rmdirSync(dir))
     }

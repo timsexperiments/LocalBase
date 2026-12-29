@@ -43,8 +43,14 @@ import {
   verifiedOwnerState
 } from "./status.ts"
 
-/** How long a manager command, a stop or an ownership release may take. */
-export const MANAGER_TIMEOUT_MS = 10_000
+/**
+ * How long a manager command, a stop or an ownership release may take. The service's definition gives the gateway 15
+ * seconds to stop, for which `launchctl bootout` and `systemctl stop` wait, and a busy computer takes longer.
+ */
+export const MANAGER_TIMEOUT_MS = 45_000
+
+/** How long a failed stop looks for what became of the service. */
+const LOOK_MS = 10_000
 
 /** What one manager command printed and exited with. */
 export interface CommandResult {
@@ -95,16 +101,19 @@ export const systemRunner =
         orElse: () =>
           Effect.fail(
             new ServiceError({
-              message: `${basename(cmd)} timed out after ${MANAGER_TIMEOUT_MS}ms. Use foreground "local-base serve" until the user service manager is available.`
+              message: `${basename(cmd)} didn't answer within ${MANAGER_TIMEOUT_MS / 1000} seconds. This computer may be very busy.`
             })
           )
       })
     )
   }
 
+/** Exists where systemd runs. */
+export const SYSTEMD = "/run/systemd/system"
+
 /** What to do when systemctl can't reach this user's manager. */
 const systemdUnavailable = (): string =>
-  fs.existsSync("/run/systemd/system")
+  fs.existsSync(SYSTEMD)
     ? `The systemd user manager for this account isn't running. Sign in as this user directly, not through su or sudo, or run "sudo loginctl enable-linger $USER", then try again. To run without a service: local-base serve`
     : "This system doesn't run systemd, so there is no service to manage. Run LocalBase in the foreground, or from whatever starts your programs: local-base serve"
 
@@ -176,16 +185,14 @@ export const waitStopped = Effect.fnUntraced(function* (
     // asking for proof would take a gateway still shutting down for one gone.
     const { state } = ownerState(r)
     const survivors: Array<string> = []
-    if (state !== "active") {
+    const gone = state !== "active" && state !== "unknown"
+    if (gone) {
       for (const p of ports) if (yield* listening(p)) survivors.push(String(p))
     }
-    if (state !== "active" && survivors.length === 0) return
+    if (gone && survivors.length === 0) return
     if (Date.now() > deadline) {
       return yield* new StillRunningError({
-        message:
-          state === "active"
-            ? "the gateway did not stop"
-            : "something still listens on backend port " + survivors.join(", ")
+        message: gone ? "something still listens on backend port " + survivors.join(", ") : "the gateway did not stop"
       })
     }
     yield* sleep(200)
@@ -266,7 +273,8 @@ export class Manager {
       if (m.manager === TASK_MANAGER) return yield* observeTask(g.runner, m)
       if (m.manager === "launchd") {
         const d = yield* Effect.result(g.run(m, "print", domain()))
-        if (d._tag === "Failure" || d.success.code !== 0) {
+        if (d._tag === "Failure") return yield* d.failure
+        if (d.success.code !== 0) {
           return yield* new ServiceError({
             message:
               'The launchd GUI user domain is unavailable. Sign in to a macOS user session or use foreground "local-base serve".'
@@ -309,6 +317,7 @@ export class Manager {
           "--no-pager"
         )
       )
+      if (shown._tag === "Failure" && fs.existsSync(SYSTEMD)) return yield* shown.failure
       if (shown._tag === "Failure" || shown.success.code !== 0) {
         return yield* new ServiceError({ message: systemdUnavailable() })
       }
@@ -393,7 +402,7 @@ export class Manager {
         yield* sleep(50)
       }
       return yield* new ServiceError({
-        message: `${m.manager} did not stop ${m.serviceId} within ${MANAGER_TIMEOUT_MS}ms.`
+        message: `${m.manager} did not stop ${m.serviceId} within ${MANAGER_TIMEOUT_MS / 1000} seconds.`
       })
     })
   }
@@ -409,7 +418,7 @@ export class Manager {
       yield* assertControllable(r, m, token, "stop")
       yield* Effect.ignore(clearStale(r))
       const { state, owner: o } = yield* verifiedOwnerState(r)
-      const obs = yield* g.observe(m)
+      const obs = yield* g.sayingWhatBecame(r, m, alsoDisable, g.observe(m))
       if (
         (state === "active" || state === "unknown") &&
         o !== undefined &&
@@ -421,9 +430,39 @@ export class Manager {
           message: `Cannot stop LocalBase for ${r.dir}: the recorded managed gateway is not controlled by the current ${m.manager} instance. No process was signaled.`
         })
       }
-      yield* g.stopManager(m, alsoDisable)
-      yield* waitOwnerGone(r)
+      yield* g.sayingWhatBecame(r, m, alsoDisable, Effect.andThen(g.stopManager(m, alsoDisable), waitOwnerGone(r)))
     })
+  }
+
+  /** A step of stopping a service that, if it fails, says what state the service is in then. */
+  private sayingWhatBecame<A>(r: Root, m: Metadata, alsoDisable: boolean, step: Effect.Effect<A, ServiceError>) {
+    return Effect.catch(step, (e) =>
+      Effect.flatMap(this.afterFailedStop(r, m, alsoDisable), (now) =>
+        Effect.fail(new ServiceError({ message: `${e.message} ${now}` }))
+      )
+    )
+  }
+
+  /** What became of a service whose stop failed. */
+  private afterFailedStop(r: Root, m: Metadata, alsoDisable: boolean): Effect.Effect<string> {
+    return this.observe(m).pipe(
+      Effect.timeout(Duration.millis(LOOK_MS)),
+      Effect.match({
+        onFailure: () => "Whether the service still runs isn't known. To see: local-base status",
+        onSuccess: (o) => {
+          if (o.stopping) return "The service is still stopping. To see when it has: local-base status"
+          if (!stopped(o, m)) return `The service is still ${o.active ? "running" : "loaded"}. Try again.`
+          const { state, owner } = ownerState(r)
+          if (state === "active" || state === "unknown") {
+            const pid = owner === undefined ? "" : ` (process ${owner.pid})`
+            return `The service is unloaded, but its gateway${pid} is still running. It may be finishing: look again with local-base status`
+          }
+          return alsoDisable && o.enabled !== false
+            ? "The service has stopped, but isn't disabled, so it may start again at the next login. Run it again: local-base stop"
+            : "The service has stopped."
+        }
+      })
+    )
   }
 
   /**
@@ -702,7 +741,7 @@ const waitOwnerGone = Effect.fnUntraced(function* (r: Root) {
   while (Date.now() < deadline) {
     const { state, detail } = ownerState(r)
     if (state === "missing") return
-    if (state === "stale" && (yield* Effect.result(clearStale(r)))._tag === "Success") return
+    if (state === "stale") yield* clearStale(r)
     if (state === "invalid") {
       return yield* new ServiceError({
         message: `Gateway ownership became invalid while stopping ${r.dir}: ${detail}.`
@@ -711,7 +750,7 @@ const waitOwnerGone = Effect.fnUntraced(function* (r: Root) {
     yield* sleep(50)
   }
   return yield* new ServiceError({
-    message: `LocalBase gateway for ${r.dir} did not release ownership within ${MANAGER_TIMEOUT_MS}ms. No process was signaled because its identity could not be proven.`
+    message: `LocalBase gateway for ${r.dir} did not release ownership within ${MANAGER_TIMEOUT_MS / 1000} seconds. No process was signaled because its identity could not be proven.`
   })
 })
 
