@@ -29,8 +29,20 @@ function unstuck(text) {
   }
 }
 
+// Makes llama.cpp avoid repeating what is longer than 30 tokens. Not used at first: it could also change a
+// long number or a line that is on the page twice.
+const VARIED = { dry_multiplier: 0.5, dry_allowed_length: 30, dry_penalty_last_n: 1024 };
+
 /** Gives { text, partial }: partial when the model stopped before the end of the page. */
 export async function readPicture(model, jpeg, signal) {
+  const url = await dataUrl(jpeg);
+  const first = await write({}, model, url, signal);
+  const { text, partial } = first.stuck ? await write(VARIED, model, url, signal) : first;
+  const words = text.trim().replace(/^```\w*\n([^]*?)\n?(```)?$/, "$1").trim(); // some models put it in a code block
+  return { text: /^\W*no text\W*$/i.test(words) ? "" : words, partial };
+}
+
+async function write(sampling, model, url, signal) {
   let text = "", pieces = 0, read;
   const response = await api("/v1/chat/completions", jsonRequest({
     model,
@@ -38,7 +50,8 @@ export async function readPicture(model, jpeg, signal) {
     temperature: 0,
     max_tokens: TOKENS,
     chat_template_kwargs: { enable_thinking: false },
-    messages: [{ role: "user", content: [{ type: "text", text: ASK }, { type: "image_url", image_url: { url: await dataUrl(jpeg) } }] }],
+    ...sampling,
+    messages: [{ role: "user", content: [{ type: "text", text: ASK }, { type: "image_url", image_url: { url } }] }],
   }, signal)).catch((e) => {
     if (!overflowContext(e.message)) throw e;
     throw new Error("A scanned page doesn’t fit in what this model can take in at once. Whoever runs LocalBase can raise the context limit, or let the model answer one request at a time.");
@@ -52,6 +65,5 @@ export async function readPicture(model, jpeg, signal) {
     if (e !== stuck) throw e;
     text = read;
   });
-  text = text.trim().replace(/^```\w*\n([^]*?)\n?(```)?$/, "$1").trim(); // some models put it in a code block
-  return { text: /^\W*no text\W*$/i.test(text) ? "" : text, partial: read !== undefined || pieces >= TOKENS - 1 };
+  return { text, stuck: read !== undefined, partial: read !== undefined || pieces >= TOKENS - 1 };
 }

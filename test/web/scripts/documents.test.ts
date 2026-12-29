@@ -240,6 +240,20 @@ test.each([
   expect(sent.messages[0].content[1].image_url.url).toStartWith("data:image/jpeg;base64,")
 })
 
+test("a model that got stuck tries again, and only then is kept from repeating", async () => {
+  const sent: Array<any> = []
+  const answers = [Array.from({ length: 300 }, () => "- "), ["- - -\nThe rest."]]
+  globals({
+    FileReader: Reader,
+    fetch: async (_: string, { body }: { body: string }) => {
+      sent.push(JSON.parse(body))
+      return events(...answers[sent.length - 1]!.map((content) => delta({ content })), "[DONE]")
+    }
+  })
+  expect(await readPicture("m", new ArrayBuffer(1))).toEqual({ text: "- - -\nThe rest.", partial: false })
+  expect(sent.map((body) => "dry_multiplier" in body)).toEqual([false, true])
+})
+
 test("a model with too little room for a page says what to change", async () => {
   const error = { message: "request (2181 tokens) exceeds the available context size (2048 tokens), try increasing it" }
   globals({ FileReader: Reader, fetch: async () => Response.json({ error }, { status: 400 }) })
