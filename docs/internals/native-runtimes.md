@@ -48,7 +48,7 @@ On a computer with an NVIDIA GPU, a model is planned for one GPU (`plannedGpu` i
 
 When `--list-devices` doesn't show the planned GPU, NVIDIA's Vulkan driver is missing. `src/runtime/hostPlacement.ts` then plans models for llama-server on the CPU, as on a computer without a GPU, and asks again after a minute. The other backends refuse to load.
 
-None of this has run on a real NVIDIA GPU.
+On Vulkan this has run on one computer with one NVIDIA GPU, and not with two of the same model. On CUDA it has run on none.
 
 ## Release a runtime
 

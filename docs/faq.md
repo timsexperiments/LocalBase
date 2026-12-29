@@ -19,7 +19,7 @@ Yes: [import it](user-catalog.md) from Hugging Face, a link or a local file. The
 There is an unsigned [Windows x64 preview](install.md#windows-x64-preview).
 
 **Does it work with NVIDIA GPUs?**
-Nobody has checked it on real hardware yet. See [what runs where](platforms.md).
+Chat, images and transcription ran on one Linux computer with one. Speech crashed there. See [what was tried](platforms.md#linux-with-an-nvidia-gpu).
 
 **Is it safe to expose to the internet?**
 Only through an authenticated HTTPS proxy or tunnel, with a sign-in provider set up. See [authentication](authentication.md).
