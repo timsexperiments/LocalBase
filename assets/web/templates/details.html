@@ -55,6 +55,13 @@
   <p class="page-lead">{{range $i, $t := $m.Tasks}}{{if $i}}, {{end}}{{$t}}{{end}} · imported · <code class="text-sm wrap-anywhere">{{$m.ID}}</code></p>
   {{template "main-action" .}}
   {{range $m.Variants}}{{with (index $.Inspection .ID).Missing}}<p class="notice notice-error mt-3" role="alert">Missing files: {{range $i, $f := .}}{{if $i}}, {{end}}{{$f}}{{end}}</p>{{end}}{{end}}
+  {{if or .Imported.Capabilities .Imported.ToolsUnknown}}
+  <section class="group-card mt-5" aria-labelledby="about-h">
+    <h2 id="about-h" class="group-title">About</h2>
+    {{with .Imported.Capabilities}}<ul class="mt-2 flex flex-wrap gap-1.5" aria-label="Capabilities">{{range .}}<li class="badge">{{capability .}}</li>{{end}}</ul>{{end}}
+    {{if .Imported.ToolsUnknown}}<p class="mt-2 text-sm text-muted">Its files don’t say whether it can use tools. LocalBase finds out when it first runs.</p>{{end}}
+  </section>
+  {{end}}
   <details class="disclosure mt-5"{{if needsBackend .Backend}} open{{end}}>
   <summary>Advanced</summary>
   <div class="mt-2 grid grid-cols-1 gap-3 min-[700px]:grid-cols-2">

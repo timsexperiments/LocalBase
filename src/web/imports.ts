@@ -17,7 +17,8 @@ import { cancelImport, chooseBackend, type ImportRequest, resolveImport, startIm
 import type { Job } from "../library/jobs.ts"
 import { type Entry, type Library, NotFoundError } from "../library/library.ts"
 import type { Inspection } from "../models/inspect.ts"
-import { type Fact, type Model, TASKS, known } from "../models/model.ts"
+import { type Fact, hasTask, type Model, TASKS, known } from "../models/model.ts"
+import { can, importCapabilities } from "../runtime/capabilities.ts"
 import { boundedText } from "../obs/event.ts"
 import { newId } from "../root/root.ts"
 import * as Auth from "../auth/auth.ts"
@@ -364,7 +365,6 @@ const modelView = (m: Model) => ({
   ID: m.id,
   Name: m.name,
   Tasks: m.tasks,
-  Capabilities: m.capabilities,
   Origin: m.origin,
   License: m.license,
   Variants: m.variants.map((v) => ({
@@ -540,11 +540,16 @@ const DETAILS_PARTS: DetailsParts = {
       const sel = yield* Effect.result(l.selection(entry))
       const backend = Result.isSuccess(sel) ? backendView(u, entry.model.id, sel.success) : undefined
       if (!entry.imported) return { backend }
+      const caps = yield* importCapabilities(u.d.store, u.d.catalog, entry)
       return {
         backend,
         imported: {
           Entry: entry,
-          Imported: { Model: modelView(entry.model) },
+          Imported: {
+            Model: modelView(entry.model),
+            Capabilities: caps.capabilities.map((c) => c.id),
+            ToolsUnknown: hasTask(entry.model, "chat") && can(caps, "tool-calling") === undefined
+          },
           Inspection: inspectionView(l.inspect(entry))
         }
       }
