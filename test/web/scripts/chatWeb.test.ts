@@ -6,7 +6,7 @@ import { chatOf, delta, events, MemoryStorage, script, useGlobals } from "./supp
 
 const turn = await script("chat-run")
 const web = await script("chat-web")
-const view = await script("chat-web-view")
+const view = await script("chat-steps")
 const store = await script("chat-store")
 const backup = await script("chat-backup")
 const context = await script("chat-context")
@@ -139,7 +139,7 @@ test("searches, reads a result by its number, and answers with what it was given
     { path: "page", body: { ref: "ref-a" } }
   ])
   expect(answer.text).toBe("At noon [1].")
-  expect(lines(answer)).toEqual(["Searched for “tide times”", "Read tides.example"])
+  expect(lines(answer)).toEqual(["Searched the web for “tide times”", "Read tides.example"])
   expect(answer.web.sources).toMatchObject([
     { n: 1, title: "Tide tables", url: SITE, read: true },
     { n: 2, title: "Title 2", url: "https://site2.example/" }
@@ -205,11 +205,11 @@ test("“ask me first” sends the words the person left, and nothing without a 
   expect(states).toEqual(["asking"])
   expect(said.asked.map(({ body }) => body)).toEqual([{ query: "tides" }])
   expect(JSON.stringify(said.told)).not.toContain("secret")
-  expect(lines(said.answer)).toEqual(["Searched for “tides”"])
+  expect(lines(said.answer)).toEqual(["Searched the web for “tides”"])
 
   let times = 0
   const no = await reply([search("a"), search("b"), "Without."], { search: "ask", ask: async () => (times++, null) })
-  expect([no.asked, times, lines(no.answer)]).toEqual([[], 1, ["Didn’t search for “a”"]])
+  expect([no.asked, times, lines(no.answer)]).toEqual([[], 1, ["Didn’t search the web for “a”"]])
   expect(no.told).toEqual(Array(2).fill("The user chose not to search. Answer without it."))
 })
 
@@ -267,7 +267,7 @@ test("Stop ends a search and a question at once", async () => {
       }
     })
     expect(String(kept)).toContain("stopped")
-    expect([sent.length, lines(answer)]).toEqual([1, ["Stopped searching for “x”"]])
+    expect([sent.length, lines(answer)]).toEqual([1, ["Stopped searching the web for “x”"]])
   }
 })
 
@@ -278,13 +278,13 @@ test("a failed or empty search is shown, and the reply goes on", async () => {
     found: error("web_search_unreachable", "It can’t be reached.", 502)
   })
   expect([lines(down.answer), down.answer.text]).toEqual([
-    ["Couldn’t search for “x”: It can’t be reached."],
+    ["Couldn’t search the web for “x”: It can’t be reached."],
     "Without."
   ])
   const denied = await reply([search("x")], { found: error("insufficient_permissions", "Nope", 403) })
-  expect(lines(denied.answer)).toEqual(["Couldn’t search for “x”: This account may not search the web."])
+  expect(lines(denied.answer)).toEqual(["Couldn’t search the web for “x”: This account may not search the web."])
   const nothing = await reply([search("x")], { found: () => [] })
-  expect(lines(nothing.answer)).toEqual(["Searched for “x”: nothing found"])
+  expect(lines(nothing.answer)).toEqual(["Searched the web for “x”: nothing found"])
   const blocked = await reply([search("x"), read(1)], {
     page: error("web_page_blocked", "It asks not to be read.", 422)
   })

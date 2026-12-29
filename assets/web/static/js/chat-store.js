@@ -75,9 +75,9 @@ const webStates = ["done", "failed", "declined"];
 function webOf({ steps, sources }) {
   const each = (list, ...texts) => (Array.isArray(list) ? list : []).filter((v) => isObject(v) && texts.every((k) => isString(v[k]) && v[k].length <= 2048));
   return {
-    steps: each(steps, "text").map(({ kind, text, state, note, input, result }) => ({
+    steps: each(steps, "text").map(({ kind, text, state, note, input, result, found }) => ({
       kind: ["page", "tool"].includes(kind) ? kind : "search", text, state: webStates.includes(state) ? state : "stopped", ...(isString(note) ? { note: note.slice(0, 500) } : {}),
-      ...(kind === "tool" ? cutEach({ input, result }) : {}),
+      ...(kind === "tool" ? cutEach({ input, result }) : Array.isArray(found) ? { found: found.filter(Number.isInteger).slice(0, 50) } : {}),
     })),
     sources: each(sources, "title", "url").filter(({ n, url }) => n > 0 && Number.isInteger(n) && isAddress(url))
       .map(({ n, title, url, read }) => ({ n, title, url, ...(read === true ? { read } : {}) })),

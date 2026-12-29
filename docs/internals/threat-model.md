@@ -114,6 +114,7 @@ Someone with `tools:manage` names a server on the internet, and the gateway send
 | Run a program here | There is no way to. Servers that run as a command aren't supported |
 | Have the model call a tool unseen | The gateway refuses a call that isn't marked as approved unless its person always allows that tool. The page shows the whole input first, with characters that don't show spelled out |
 | Have one approval run a tool twice | A call is sent again only after a 404 to a request that named a session, which means that the session was gone. Any other refusal ends it |
+| Have the model write a call into its answer | A call counts only when the engine returns it as one. One found in the text is never run: Chat says what it was for, and shows it as text on request |
 | Change a tool after it was allowed | What was allowed is a digest of its title, description, inputs and marks. The gateway looks again when its list is over 10 minutes old, and refuses the old version |
 | Pose as another tool, or as LocalBase's own | The model sees `<server>__<tool>`, with the name the person chose. LocalBase's own have no two underscores. Titles and descriptions have hidden characters removed, and the tool's real name stands beside a title that differs |
 | Instruct the model from an answer | It is marked as data like a web page, between lines with a random word. From then on in that chat, an address the model writes is text, not a link, and no picture loads |
