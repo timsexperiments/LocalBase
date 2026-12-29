@@ -14,6 +14,7 @@ import { ALL_PAGES, expectedChecks, Ledger, type Matrix } from "./ledger.ts"
 import { checkMatrix, PageChecks } from "./matrix.ts"
 import { checkPeople } from "./people.ts"
 import { MODEL_JOURNEYS } from "./modelsJourneys.ts"
+import { OFFICE_JOURNEYS } from "./officeJourneys.ts"
 import { PDF_JOURNEYS } from "./pdfJourneys.ts"
 import { report, type Results } from "./report.ts"
 import { takeScreenshots } from "./screenshots.ts"
@@ -44,6 +45,7 @@ const chosenJourneys = () => {
     ...STUDIO_JOURNEYS,
     ...SEARCH_JOURNEYS,
     ...PDF_JOURNEYS,
+    ...OFFICE_JOURNEYS,
     ...WEB_JOURNEYS
   ]
   const only = list("E2E_JOURNEYS")

@@ -284,6 +284,11 @@ Only for its looks`
     })
   })
 
+  test("empty paragraphs take none of the room", async () => {
+    const body = "<w:p/>".repeat(5000) + paragraph("a word")
+    expect((await word(docx(body), 100)).text).toBe("a word")
+  })
+
   test("more text than fits is refused with how much of it did", async () => {
     const body = Array.from({ length: 400 }, () => paragraph("é".repeat(1000))).join("")
     const refused = await word(docx(body), 100_000).catch((e: any) => e)
@@ -439,6 +444,13 @@ describe("PowerPoint", () => {
       ["1. one\n2. two\n\n| Boat | Length |\n| --- | --- |\n| Osprey | 12 |", true],
       ["", false]
     ])
+  })
+
+  test("notes are read from a plain text box too, as LibreOffice writes them", async () => {
+    const box = "<p:notes xmlns:p='p' xmlns:a='a'><p:spTree>" + shape("Wave.") + "</p:spTree></p:notes>"
+    const more = [{ name: "ppt/notesSlides/notesSlide1.xml", content: box }]
+    const { texts } = await sections(pptx([{ shapes: shape("x"), notes: "" }], { more }), "pptx")
+    expect(texts[0].text).toBe("x\n\nSpeaker notes:\n\nWave.")
   })
 
   test("a slide that is missing doesn't take the others with it", async () => {

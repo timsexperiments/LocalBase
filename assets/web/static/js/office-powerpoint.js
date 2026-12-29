@@ -30,7 +30,7 @@ export async function openPowerPoint(file, main) {
       const texts = [slide.text()];
       const notes = (await file.relations(path)).ofType("notesSlide")[0]?.path;
       if (notes && file.has(notes)) {
-        const spoken = shapes({ ...options, only: "body" });
+        const spoken = shapes(options, false);
         await file.read(notes, { child: (name) => (name === "spTree" ? spoken.handler : undefined) });
         const text = spoken.text();
         if (text) texts.push(`Speaker notes:\n\n${text}`);
@@ -42,14 +42,14 @@ export async function openPowerPoint(file, main) {
 
 const REPEATED = ["dt", "ftr", "hdr", "sldNum", "sldImg"];
 
-// shapes reads everything on a slide. With `only`, just the placeholders of that type.
-function shapes(options) {
+// shapes reads everything on a slide or its notes. `points` says that its main text is a list.
+function shapes(options, points = true) {
   const titles = [], texts = [];
   const handler = {
     child(name) {
       switch (name) {
         case "sp": case "cxnSp": return shape();
-        case "graphicFrame": return options.only ? null : {
+        case "graphicFrame": return {
           child(name, attribute) {
             if (name === "tbl") return slideTable(options, texts);
             if (name === "graphicData" && /\/(chart|chartex|diagram)$/i.test(attribute("uri") ?? "")) options.found.add("charts");
@@ -66,8 +66,8 @@ function shapes(options) {
         if (name === "ph") type = attribute("type") ?? "";
         if (name !== "txBody") return;
         // The type comes first, in the shape's properties.
-        if (REPEATED.includes(type) || (options.only && type !== options.only)) return null;
-        text = paragraphs(options, !options.only && ["", "body", "obj"].includes(type));
+        if (REPEATED.includes(type)) return null;
+        text = paragraphs(options, points && ["", "body", "obj"].includes(type));
         return text.handler;
       },
       end() {
@@ -110,7 +110,7 @@ function paragraphs({ take }, points = false) {
           if (!text) return;
           if (typeof mark === "number") mark = `${(counts[level] = (counts[level] ?? mark - 1) + 1)}.`;
           mark ??= points || level ? "-" : "";
-          take(60);
+          take(mark ? 2 * level + mark.length + 2 : 1);
           lines.push({ text, mark, level });
         },
       };

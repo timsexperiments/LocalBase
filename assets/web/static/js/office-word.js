@@ -221,7 +221,7 @@ function paragraph(options, before, { goOn, finish }) {
       const marked = text ? lists.next(id, state.list.level ?? style?.list?.level ?? 0) : null;
       const heading = level >= 0 && level < 9;
       const indent = "  ".repeat(marked?.level ?? 0);
-      take(24 + (marked ? marked.mark.length + (indent.length + 2) * text.split("\n").length : 0));
+      take((heading ? level + 2 : 0) + (marked ? marked.mark.length + (indent.length + 2) * text.split("\n").length : 0));
       let line = text;
       if (heading) line = `${"#".repeat(Math.min(6, level + 1))} ${marked && marked.mark !== "-" ? `${marked.mark} ` : ""}${text.replace(/\s*\n\s*/g, " ")}`;
       else if (marked) line = `${indent}${marked.mark} ${text.replace(/\n/g, `\n${indent}  `)}`;

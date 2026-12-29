@@ -312,22 +312,26 @@ const swollen = async (name: string, before: string, unit: string, times: number
   return { name, content: Buffer.concat(chunks), raw: { size: size >>> 0, crc } }
 }
 
+const sheet = (inside: string, times: number) =>
+  swollen("xl/worksheets/sheet1.xml", `<worksheet ${EXCEL}><sheetData>`, inside, times, "</sheetData></worksheet>")
+
+/** A workbook of nothing but empty cells, that takes seconds to read: the most there can be in one sheet. */
+export const slowXlsx = async () =>
+  xlsx([{ name: "Data", data: "" }], { more: [await sheet(`<row r="1"><c r="A1"/></row>`, 9_500_000)] })
+
 /** Files made to use up time or memory. Each is small, or as small as it can be. */
 export const hostileOffices = async (): Promise<Readonly<Record<string, Uint8Array>>> => {
   const documentStart = `<w:document ${WORD}><w:body>`
   const documentEnd = "</w:body></w:document>"
-  const sheet = (inside: string, times: number) =>
-    swollen("xl/worksheets/sheet1.xml", `<worksheet ${EXCEL}><sheetData>`, inside, times, "</sheetData></worksheet>")
   const one = [{ name: "Data", data: "" }]
   const word = async (unit: string, times: number) =>
     docx("", { more: [await swollen("word/document.xml", documentStart, unit, times, documentEnd)] })
   return {
-    "bomb.docx": await word(paragraph(" ".repeat(1000)), 1 << 20),
+    "bomb.docx": await word(`<w:p w:x="${" ".repeat(1000)}"/>`, 300_000),
     "deep.docx": docx("<w:sdt>".repeat(100_000)),
-    "empty-tags.docx": await word("<w:p/>", 40_000_000),
+    "empty-tags.docx": await word("<w:p/>", 5_000_000),
     "one-tag.docx": docx(`<w:p w:x="${"x".repeat(20 << 20)}"/>`),
     "million-rows.xlsx": xlsx(one, { more: [await sheet(`<row><c s="1"/><c s="1"/></row>`, 1_048_576)] }),
-    "sheet-bomb.xlsx": xlsx(one, { more: [await sheet(`<row r="1"><c r="A1"/></row>`, 20_000_000)] }),
     "strings.xlsx": xlsx(one, {
       more: [
         await swollen(
