@@ -6,7 +6,7 @@ import {
   phaseLabel, showVersion, steerAbortReason, streamText, titleFrom, touch, versionsOf, visibleMessages,
 } from "./chat-core.js";
 import * as store from "./chat-store.js";
-import { attachmentAccept, chatRequestError } from "./attachments.js";
+import { attachmentAccept } from "./attachments.js";
 import { showMarkdown } from "./markdown.js";
 import { SessionRequiredError, api, jsonRequest, modelGenerationSettings } from "./tools.js";
 import * as runs from "./runs.js";
@@ -928,7 +928,7 @@ function tooMany() {
 
 async function send(text) {
   const chat = active;
-  await filesReady;
+  const [request] = await Promise.all([import("./chat-request.js").catch(() => {}), filesReady]);
   if (chat !== active) return false;
   const work = liveHere();
   if (work && !work.answer) return false;
@@ -941,7 +941,8 @@ async function send(text) {
   const replaced = editing ? conversation.messages.indexOf(editing) : -1;
   let problem;
   try {
-    problem = chatRequestError([...(replaced < 0 ? conversation.messages : conversation.messages.slice(0, replaced)), user], model);
+    if (!request) throw new Error("LocalBase can’t be reached. Send the message again in a moment.");
+    problem = request.chatRequestError([...(replaced < 0 ? conversation.messages : conversation.messages.slice(0, replaced)), user], model);
   } catch (e) {
     problem = e.message;
   }
@@ -1463,14 +1464,9 @@ async function reattach(run, conversation, answer) {
 
 /** A new chat with this one's words and files up to a reply, so another direction leaves it as it is. */
 async function continueInNew(last) {
-  await filesReady;
   const from = active;
-  const kept = from.messages.slice(0, from.messages.indexOf(last) + 1);
-  const { model, instructions, settings, search, compaction } = from;
-  const title = `${from.title.replace(/ \(continued\)$/, "").slice(0, 48)} (continued)`;
-  const chat = { ...fresh(), title, model, instructions, settings, search, ...(kept.some((m) => m.id === compaction?.through) ? { compaction } : {}) };
-  for (const { pick, ...m } of kept)
-    addMessage(chat, { ...m, ...(m.attachments ? { attachments: m.attachments.map(({ stored, ...a }) => ({ ...a, id: uuid() })) } : {}) });
+  const [{ continued }] = await Promise.all([import("./chat-continue.js"), filesReady]);
+  const chat = continued(from, last, fresh());
   conversations.unshift(chat);
   save(chat);
   open(chat.id);

@@ -2,7 +2,6 @@
 // chat model, PNG/JPEG/WebP images for models that accept images. Files are
 // read in the browser (chat-files.js) and sent inline. A model
 // here is the page's chat model JSON: {inputs: ["text", "image", …]}.
-import { messageToChat } from "./chat-core.js";
 
 export const textExtensions = ["txt", "md", "csv", "tsv", "json", "jsonl", "yaml", "yml", "xml", "log", "js", "jsx", "ts", "tsx", "py", "go", "rs", "java", "c", "h", "cpp", "css", "html", "sql", "sh", "toml"];
 export const imageTypes = ["image/png", "image/jpeg", "image/webp"];
@@ -37,25 +36,5 @@ export function attachmentError(attachments, model) {
     if (!supports(model, a.kind)) return `Choose a model that supports ${a.kind} inputs, or remove ${a.name}.`;
   if (attachments.reduce((bytes, a) => bytes + (a.kind === "text" ? a.size : 0), 0) > attachmentLimits.totalTextBytes)
     return "Text attachments must total 256 KiB or less.";
-  return null;
-}
-
-export function conversationAttachmentError(messages, model) {
-  // A file that is gone isn't sent, so it can't stop the rest.
-  const sent = messages.map((m) => (m.attachments ?? []).filter((a) => !a.gone));
-  const retainedError = attachmentStorageError(sent.flat());
-  if (retainedError) return retainedError;
-  for (const attachments of sent) {
-    const error = attachmentError(attachments, model);
-    if (error) return error;
-  }
-  return null;
-}
-
-export function chatRequestError(messages, model) {
-  const problem = conversationAttachmentError(messages, model);
-  if (problem) return problem;
-  if (encodedBytes(JSON.stringify(messages.flatMap(messageToChat))) > attachmentLimits.requestBytes)
-    return "This conversation is too large to send. Start a new conversation with a shorter prompt or fewer attachments.";
   return null;
 }
