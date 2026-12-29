@@ -21,6 +21,8 @@ let toKeep = 256 * MiB;
 let toUnpack = 1536 * MiB;
 // One stream stays whole while it is read, or while others are put after it.
 const STREAM = 128 * MiB;
+// A picture in a page may have this many pixels: a large sheet at 600 dots an inch has 35 million.
+const PIXELS = 50_000_000;
 
 let refused = false;
 function refuse() {
@@ -54,7 +56,8 @@ const askInTurn = (question) => (asking = asking.then(() => ask(question)));
 addEventListener("message", async ({ data }) => {
   if ("answer" in data) return answer(data.answer);
   try {
-    postMessage({ done: await (data.open ? open(data.open) : read(data.read, data.room)) });
+    const { done, give } = data.draw ? await draw(data.draw) : { done: await (data.open ? open(data.open) : read(data.read, data.room)) };
+    postMessage({ done }, { transfer: give ?? [] });
   } catch (e) {
     postMessage({ failed: e?.code === "tooMuchText" ? e.code : "" });
   }
@@ -67,14 +70,41 @@ class Maps {
   }
 }
 
+// What pdf.js draws on here, where there is no page to make canvases or filters in.
+class Canvases {
+  create(width, height) {
+    const canvas = new OffscreenCanvas(width, height);
+    return { canvas, context: canvas.getContext("2d", { willReadFrequently: true }) };
+  }
+  reset({ canvas }, width, height) {
+    Object.assign(canvas, { width, height });
+  }
+  destroy(made) {
+    this.reset(made, 0, 0);
+    made.canvas = made.context = null;
+  }
+  getNoAlphaContext(canvas) {
+    return canvas.getContext("2d", { alpha: false, willReadFrequently: true });
+  }
+}
+class Filters {}
+for (const name of ["addFilter", "addHCMFilter", "addAlphaFilter", "addLuminosityFilter", "addKnockoutFilter", "addHighlightHCMFilter", "addSelectionHCMFilter", "addSelectionFilter"])
+  Filters.prototype[name] = () => "none";
+Filters.prototype.createSelectionStyle = () => null;
+Filters.prototype.destroy = () => {};
+
 async function open(data) {
   const task = getDocument({
     data,
     verbosity: 0,
     BinaryDataFactory: Maps,
     useWorkerFetch: false,
-    // Nothing is drawn, so nothing that only drawing needs may run.
+    CanvasFactory: Canvases,
+    FilterFactory: Filters,
+    maxImageSize: PIXELS,
+    // Without WebAssembly, which this worker may not run, pdf.js loads what unpacks scans from here.
     useWasm: false,
+    wasmUrl: new URL("../vendor/pdfjs-6.5.438/", import.meta.url).href,
     disableWorkerRendering: true,
     disableFontFace: true,
     useSystemFonts: false,
@@ -120,6 +150,32 @@ async function read(n, room) {
   const { text, partial } = readable([lines.text(), ...now.written].filter(Boolean).join("\n\n"));
   page.cleanup();
   return { text, partial: partial || now.partial, ticked: now.ticked, unsure: now.unsure };
+}
+
+const LONGEST = 1600; // pixels: small print stays sharp, and a small model still has room for the page
+
+/**
+ * Draws a page as a JPEG picture. `covered` is the share of the page that pictures in it take up. There is no
+ * picture when the page is blank.
+ */
+async function draw(n) {
+  const page = await pdf.getPage(n);
+  const { width, height } = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: LONGEST / Math.max(width, height) });
+  const { canvas, context } = new Canvases().create(Math.ceil(viewport.width), Math.ceil(viewport.height));
+  let covered = 0;
+  const drawImage = context.drawImage;
+  context.drawImage = (...drawn) => {
+    const [w, h] = drawn.slice(-2), { a, b, c, d } = context.getTransform();
+    if (drawn.length > 3) covered += Math.abs((a * d - b * c) * w * h);
+    drawImage.apply(context, drawn);
+  };
+  await page.render({ canvas: null, canvasContext: context, viewport }).promise;
+  page.cleanup();
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  if (data.every((value, i) => Math.abs(value - data[i % 4]) < 8)) return { done: { covered: 0 } };
+  const jpeg = await (await canvas.convertToBlob({ type: "image/jpeg", quality: 0.9 })).arrayBuffer();
+  return { done: { jpeg, covered: covered / (canvas.width * canvas.height) }, give: [jpeg] };
 }
 
 // weighText gets each piece of a page's text before pdf.js puts them together. pdf.js then writes ligatures
