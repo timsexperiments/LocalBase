@@ -18,7 +18,7 @@ const Artifact = Schema.Struct({
   filename: text,
   expectedSizeBytes: integer,
   sha256: text,
-  /** primary | supplementary */
+  /** primary | supplementary, and projector in an entry made from an import */
   role: text,
   /** Where this file comes from, when not the entry's own repository. */
   source: Schema.optionalKey(Schema.Struct({ repositoryUrl: text, revision: text }))
@@ -297,7 +297,9 @@ export const artifactSize = (s: SpecFields, filename: string): number =>
 export const projector = (s: SpecFields): Artifact | undefined =>
   s.kind !== "llm"
     ? undefined
-    : s.artifacts.find((a) => a.role === "supplementary" && a.filename.toLowerCase().includes("mmproj"))
+    : s.artifacts.find(
+        (a) => a.role === "projector" || (a.role === "supplementary" && a.filename.toLowerCase().includes("mmproj"))
+      )
 
 /** An artifact's own repository and revision, "" where the entry's apply. */
 export const artifactSource = (a: Artifact): { readonly repositoryUrl: string; readonly revision: string } =>

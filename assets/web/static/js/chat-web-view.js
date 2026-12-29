@@ -87,8 +87,10 @@ export function openWeb({ state, chat, model, models, standard, changed }) {
   const alwaysRow = make("label", "flex min-h-11 cursor-pointer items-center gap-3", always, make("span", "", "Start new chats with this on"));
 
   const unable = make("p", "notice", `${model?.name ?? "This model"} can’t use tools, so it can’t search. ${otherModel(models, managesModels())}`);
-  if (managesModels() && !models.some((m) => m.ready && m.tools)) unable.append(" ", Object.assign(make("a", "text-link", "See models"), { href: "/app/models" }));
-  unable.hidden = !model || model.tools;
+  if (managesModels() && !models.some((m) => m.ready && m.tools !== false)) unable.append(" ", Object.assign(make("a", "text-link", "See models"), { href: "/app/models" }));
+  unable.hidden = model?.tools !== false;
+  const unknown = make("p", "text-sm text-muted", `It isn’t known yet whether ${model?.name} can use tools, which searching needs. LocalBase finds out when it first runs.`);
+  unknown.hidden = !model || model.tools !== undefined;
 
   const set = () => {
     choices.hidden = alwaysRow.hidden = !toggle.checked;
@@ -100,7 +102,7 @@ export function openWeb({ state, chat, model, models, standard, changed }) {
   always.addEventListener("change", set);
   choices.hidden = alwaysRow.hidden = !toggle.checked;
 
-  show(row, unable, choices, alwaysRow,
+  show(row, unable, unknown, choices, alwaysRow,
     make("p", "text-sm text-muted", "Only the search words leave this LocalBase, never the chat. The model writes them, so they can repeat something you said. The search service and each page it reads see this LocalBase’s internet address."));
 }
 

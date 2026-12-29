@@ -1952,6 +1952,17 @@
                           "kind": {"type": "string", "enum": ["llm", "stt", "tts", "image", "video"]},
                           "tasks": {"type": "array", "items": {"type": "string"}},
                           "installed": {"type": "boolean", "description": "Whether all the files are here."},
+                          "capabilities": {
+                            "type": "array",
+                            "description": "What its files say it can do, or what its runtime reported.",
+                            "items": {
+                              "type": "object",
+                              "properties": {"id": {"type": "string"}, "source": {"type": "string", "description": "`detected` or `runtime`."}},
+                              "required": ["id", "source"]
+                            }
+                          },
+                          "inputModalities": {"type": "array", "items": {"type": "string"}},
+                          "toolCalling": {"type": ["boolean", "null"], "description": "Null while it isn't known: its files don't say, and it hasn't run here yet."},
                           "source": {
                             "type": "object",
                             "properties": {
@@ -1962,7 +1973,7 @@
                             "required": ["kind"]
                           }
                         },
-                        "required": ["id", "name", "kind", "tasks", "installed", "source"]
+                        "required": ["id", "name", "kind", "tasks", "installed", "capabilities", "inputModalities", "toolCalling", "source"]
                       }
                     }
                   },

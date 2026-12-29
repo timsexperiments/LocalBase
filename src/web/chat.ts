@@ -8,11 +8,12 @@ import { join } from "node:path"
 import { Effect, Result } from "effect"
 import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
-import { type ChatCandidate, chatCandidates } from "../library/chatCandidates.ts"
-import { capabilitiesFor, has } from "../runtime/capabilities.ts"
+import { chatCandidates } from "../library/chatCandidates.ts"
+import type { Entry, Library } from "../library/library.ts"
+import { capabilitiesFor, has, can } from "../runtime/capabilities.ts"
 import { managesRoles } from "./adminState.ts"
 import type { DefaultChoice } from "../runtime/llm.ts"
-import type { UI } from "./core.ts"
+import type { LLMView, UI } from "./core.ts"
 import type { Req, Res } from "./http.ts"
 import { installedBytes } from "./models.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
@@ -26,7 +27,8 @@ interface ChatModel {
   readonly default: boolean
   readonly vision: boolean
   readonly inputs: ReadonlyArray<string>
-  readonly tools: boolean
+  /** undefined when it isn't known yet */
+  readonly tools: boolean | undefined
   readonly context: number
 }
 
@@ -62,31 +64,34 @@ export const chatModels = Effect.fnUntraced(function* (u: UI) {
       tools: has(caps, "tool-calling")
     })
   }
-  out.push(...importedChatModels(cands))
+  for (const c of cands)
+    if (c.entry !== undefined) out.push(yield* importedChatModel(llm, u.d.library!, c.entry, c.ready))
   const rank = (m: ChatModel) => (m.ready && m.default ? 0 : m.ready ? 1 : 2)
   return out.sort((a, b) => rank(a) - rank(b))
 })
 
-/** The imported models among cands; ready when a variant has all its files. */
-const importedChatModels = (cands: ReadonlyArray<ChatCandidate>): Array<ChatModel> => {
-  const out: Array<ChatModel> = []
-  for (const c of cands) {
-    const e = c.entry
-    if (e === undefined) continue
-    const vision = e.model.capabilities.includes("vision")
-    out.push({
-      id: e.model.id,
-      name: e.model.name === "" ? e.model.id : e.model.name,
-      inputs: vision ? ["text", "image"] : ["text"],
-      tools: e.model.capabilities.includes("tools"),
-      ready: c.ready,
-      default: false,
-      vision,
-      context: 0
-    })
+const importedChatModel = Effect.fnUntraced(function* (llm: LLMView, library: Library, e: Entry, ready: boolean) {
+  const caps = yield* library.capabilities(e)
+  // A reply gets its share of what the engine is started with, which can be far less than the file allows.
+  const running = llm.running()
+  let plan = running.modelId === e.model.id ? running.plan : undefined
+  if (plan === undefined && ready && llm.plan !== undefined) {
+    const planned = yield* Effect.result(llm.plan(e.model.id))
+    if (Result.isSuccess(planned)) plan = planned.success
   }
-  return out
-}
+  const inputs = [...caps.inputModalities]
+  const model: ChatModel = {
+    id: e.model.id,
+    name: e.model.name === "" ? e.model.id : e.model.name,
+    inputs,
+    tools: can(caps, "tool-calling"),
+    ready,
+    default: false,
+    vision: inputs.includes("image"),
+    context: plan?.budget.effective_context ?? 0
+  }
+  return model
+})
 
 /** The installed, selected transcription model dictation uses. */
 const dictationModel = (u: UI): string => {

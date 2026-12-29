@@ -45,6 +45,7 @@ import type { Root } from "../root/root.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { executable, hasPinnedRuntime, ownPrograms, pinnedTag, resolveBinary } from "../runtime/binaries.ts"
 import { failure, LaunchError, ModelNotFoundError, RuntimeError, type RuntimeFailure } from "../runtime/errors.ts"
+import { importCapabilities } from "../runtime/capabilities.ts"
 import type { Gate, GateAnswer, Target } from "../runtime/target.ts"
 import type { Store } from "../store/handle.ts"
 import { quoted } from "../termsafe/termsafe.ts"
@@ -238,6 +239,16 @@ export class Library {
     return Effect.suspend(() => {
       const { registry, deviceId, store } = this
       return selectionOf({ registry, deviceId, store, host: this.host() }, e)
+    })
+  }
+
+  /** What an import can do: the variant that runs here, by its files and what the engine said of it. */
+  capabilities(e: Entry) {
+    const self = this
+    return Effect.gen(function* () {
+      const picked = e.model.variants.length > 1 ? yield* Effect.result(self.selection(e)) : undefined
+      const variantId = picked !== undefined && Result.isSuccess(picked) ? picked.success.variantId : ""
+      return yield* importCapabilities(self.store, self.catalog, e, variantId)
     })
   }
 

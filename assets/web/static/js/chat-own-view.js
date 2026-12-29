@@ -101,7 +101,7 @@ export async function openOwn({ chat, model, storage, changed }) {
     update();
   }));
   const unable = make("p", "notice", `${model?.name ?? "This model"} can’t use tools. Choose a model that “Uses tools”.`);
-  unable.hidden = !model || model.tools;
+  unable.hidden = model?.tools !== false;
   show(unable, make("div", "", ...groups.map((g) => g.node)), room,
     note("The model asks you before it uses a tool, unless you always allow it. What it sends goes to that tool’s server, and can repeat something you said here."),
     link("btn btn-quiet w-full", "Manage tools"));

@@ -10,6 +10,7 @@ import type { HostProvider } from "../../../src/memory/host.ts"
 import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
 import type { RuntimeFailure } from "../../../src/runtime/errors.ts"
 import { cleanupStack } from "../../fixture.ts"
+import { addEachKind, newTestLibrary } from "../../library/helpers.ts"
 import { run, StepHost } from "../../runtime/llmtest.ts"
 import {
   type Answer,
@@ -394,6 +395,21 @@ describe("a lookup that fails is not an answer about what was looked up", () => 
     await Effect.runPromise(own.store.saveImportedModel("imported-embed", row))
     const r = await own.post(CHAT, imported("imported-embed"))
     expect([r.status, r.body.includes("is imported for embeddings, not chat")]).toEqual([400, true])
+  })
+
+  test("tools are refused for an imported model that is known not to use them", async () => {
+    const library = await newTestLibrary()
+    await addEachKind(library)
+    const own = await newGateway({ fake: true, noAuth: true, library })
+    const tools = [{ type: "function", function: { name: "look_up", parameters: closed({ q: text }) } }]
+    const codeFor = async (model: string) => retryable(await own.post(CHAT, chat({ model, tools })))[1]
+    expect(await codeFor("plain")).toBe(UNSUPPORTED)
+    for (const model of ["able", "unsaid"]) expect([model, await codeFor(model)]).not.toEqual([model, UNSUPPORTED])
+    const { data } = JSON.parse((await own.as(undefined, "GET", "/v1/models")).body) as {
+      data: Array<Record<string, unknown>>
+    }
+    const able = data.find((m) => m["id"] === "able")
+    expect(able?.["capabilities"]).toEqual([{ id: "tool-calling", source: "detected" }])
   })
 })
 

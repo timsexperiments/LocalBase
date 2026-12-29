@@ -271,6 +271,8 @@ test("a model without tools, or a person who may not use theirs, is told and sti
   const unable = await reply(["Hi."], { model: { tools: false } })
   expect(unable.warnings[0]).toStartWith("Small can’t use tools, so it answers without yours.")
   expect([unable.gateway, names(unable.sent[0]), unable.answer.text]).toEqual([[], [], "Hi."])
+  const unsaid = await reply(["Hi."], { model: { tools: undefined } })
+  expect([unsaid.warnings, names(unsaid.sent[0]).length > 0]).toEqual([[], true])
   const denied = await reply(["Hi."], { servers: () => refusal("insufficient_permissions", "No", 403) })
   expect(denied.warnings[0]).toStartWith("Your own tools aren’t available to you any more")
   expect(denied.answer.text).toBe("Hi.")

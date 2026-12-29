@@ -93,7 +93,7 @@ const ready = async (servers, signal) => (await (await api(`${base}/ready`, json
  * to "once", "always" or null. keep() is called when the chat has let go of tools that are gone.
  */
 export async function ownFor({ chat, answer, model, storage, outside, signal, changed, ask, announce, warn, keep = () => {} }) {
-  if (!model.tools) return void warn(`${model.name} can’t use tools, so it answers without yours. Choose a model that “Uses tools”.`);
+  if (model.tools === false) return void warn(`${model.name} can’t use tools, so it answers without yours. Choose a model that “Uses tools”.`);
   const asked = [...new Set(chat.own.map(serverOf))];
   let servers;
   try {

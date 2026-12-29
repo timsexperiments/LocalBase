@@ -15,7 +15,7 @@ import type { LLMPlan } from "../../../src/runtime/plan.ts"
 import type { Service } from "../../../src/runtime/service.ts"
 import { cloneConfig, type Config, emptyConfig } from "../../../src/store/config.ts"
 import { tinyChat } from "../../cmd/models.ts"
-import { addImport, newTestLibrary } from "../../library/helpers.ts"
+import { addEachKind, addImport, newTestLibrary } from "../../library/helpers.ts"
 import { installSparse } from "../../runtime/llmtest.ts"
 import { CHAT_MODEL, DECISION_MODEL, EMBEDDING_MODEL, type Gateway, newGateway, waitFor } from "../gatewaytest.ts"
 import { ask, type Body, HOST, keyPrincipal, outcome, post } from "./admin.ts"
@@ -491,6 +491,7 @@ describe("the list", () => {
     await addImport(library, "hub", "speech", { kind: "huggingface", repo: "org/repo", revision: "abc" }, true)
     await addImport(library, "local", "chat", { kind: "local", path: "/private/m.gguf" }, false)
     const g = await newGateway({ library })
+    const none = { capabilities: [], inputModalities: ["text"], toolCalling: null }
     expect((await ask(g, READER, "GET", MODELS)).json.imported).toEqual([
       {
         id: "hub",
@@ -498,9 +499,26 @@ describe("the list", () => {
         kind: "tts",
         name: "My hub",
         source: { kind: "huggingface", repo: "org/repo", revision: "abc" },
-        tasks: ["speech"]
+        tasks: ["speech"],
+        ...none,
+        toolCalling: false
       },
-      { id: "local", installed: false, kind: "llm", name: "My local", source: { kind: "local" }, tasks: ["chat"] }
+      {
+        ...{ id: "local", installed: false, kind: "llm", name: "My local", source: { kind: "local" }, tasks: ["chat"] },
+        ...none
+      }
+    ])
+  })
+
+  test("says which imports use tools, and which don't say", async () => {
+    const library = await newTestLibrary()
+    await addEachKind(library)
+    const g = await newGateway({ library })
+    const said = (await ask(g, READER, "GET", MODELS)).json.imported as Array<Record<string, unknown>>
+    expect(said.map((m) => [m["id"], m["toolCalling"], m["capabilities"]])).toEqual([
+      ["able", true, [{ id: "tool-calling", source: "detected" }]],
+      ["plain", false, []],
+      ["unsaid", null, []]
     ])
   })
 })

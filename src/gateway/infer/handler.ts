@@ -126,6 +126,15 @@ export class Handler {
     return capabilitiesFor(this.opts.store, this.opts.catalog, spec, this.opts.modelsDir(spec.kind))
   }
 
+  /** An imported model's, by id. A failure means the library couldn't be read. */
+  importedCapabilities(id: string): Effect.Effect<Resolved | undefined, unknown> {
+    const { library } = this.opts
+    if (library === undefined) return Effect.succeed(undefined)
+    return Effect.flatMap(library.importedById(id), (e) =>
+      e === undefined ? Effect.succeed(undefined) : library.capabilities(e)
+    )
+  }
+
   hasCapability(spec: Spec, id: string): Effect.Effect<boolean> {
     return Effect.map(this.capabilities(spec), (r) => has(r, id))
   }

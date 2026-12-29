@@ -1142,9 +1142,8 @@ async function reply(conversation, model, instead) {
     sizes = await contextSizes();
     await compactHistory(sizes.contextWindow(storage, model), false);
     let streamed = false;
-    // The gateway's metadata for this model (tool calling); without it the
-    // reply is plain text.
-    const full = catalog.find((m) => m.id === model.id) ?? { id: model.id, catalog: { features: [], capabilityResolution: null } };
+    // The gateway's metadata for this model (tool calling). It has none for one the person added.
+    const full = catalog.find((m) => m.id === model.id) ?? { id: model.id, catalog: { features: model.tools ? ["tool-calling"] : [], capabilityResolution: null } };
     const web = (conversation.search || conversation.own) && await (await loadWebView()).webOrWhy({
       chat: conversation, answer, model, storage, announce, ready: webReady, models, instructions: instructionsOf(conversation), signal: controller.signal,
       warn: (why) => fail(conversation, () => warn(why)),
@@ -1640,6 +1639,8 @@ async function loadCatalog() {
   try {
     const body = await (await api("/_localbase/models")).json();
     if (Array.isArray(body?.data)) catalog = body.data;
+    // What wasn't known of an added model may be, once it has run.
+    for (const { id, toolCalling } of body.imported ?? []) Object.assign(models.find((m) => m.id === id) ?? {}, { tools: toolCalling ?? undefined });
   } catch {
     // Tools stay off; the next page load tries again.
   }

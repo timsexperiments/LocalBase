@@ -170,7 +170,10 @@ export const servedModels = (h: Handler, p: Principal | undefined, only: string)
       m.name = e.model.name === "" ? undefined : e.model.name
       if (task === "embeddings") m.architecture.output_modalities = ["embeddings"]
       else if (task === "decision") m.architecture.output_modalities = ["decisions"]
-      if (e.model.capabilities.includes("vision")) m.architecture.input_modalities = ["text", "image"]
+      const caps = yield* h.opts.library!.capabilities(e)
+      if (caps.readProblem !== undefined) problems.push(caps.readProblem)
+      m.capabilities = caps.capabilities.map((c) => ({ id: c.id, source: c.source }))
+      m.architecture.input_modalities = caps.inputModalities
       out.push(m)
     }
     return { data: out, problems }
