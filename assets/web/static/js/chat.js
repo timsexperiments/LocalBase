@@ -3,7 +3,7 @@
 // markdown.js.
 import {
   addMessage, branchAt, chatContext, dropMessage, goneFiles, groupChats, interruptReply,
-  phaseLabel, showVersion, steerAbortReason, streamText, titleFrom, touch, versionsOf, visibleMessages,
+  phaseLabel, showVersion, steerAbortReason, titleFrom, touch, versionsOf, visibleMessages,
 } from "./chat-core.js";
 import * as store from "./chat-store.js";
 import { attachmentAccept, chatRequestError } from "./attachments.js";
@@ -1390,8 +1390,8 @@ async function collect() {
   renderConversations();
 }
 
-// Follows a reply again, replaying it from the start into its message. Earlier tool rounds of that
-// reply are not replayed. If that brings nothing new, the message is as it was.
+const loadReplay = () => import("./chat-replay.js");
+// Follows a reply again. If what does so can't be loaded, the reply stays as it is, to be found again.
 async function reattach(run, conversation, answer) {
   const controller = new AbortController();
   const work = { controller, answer };
@@ -1409,68 +1409,40 @@ async function reattach(run, conversation, answer) {
     setBusy();
     return render(follow);
   }
-  const { text, reasoning, web, interrupted, cut, at } = answer;
-  const before = { text, reasoning, web, interrupted, cut, at };
   const from = conversation.all.find((m) => m.id === run.place.from);
-  let ranOut;
-  const putBack = () => {
-    Object.assign(answer, before);
-    delete work.answer; // it didn't end now
-  };
-  const [words, thoughts] = run.place.had ?? [0, 0];
-  Object.assign(answer, { text: text.slice(0, words), reasoning: reasoning?.slice(0, thoughts) || undefined, pending: true, pendingText: "Reconnecting…" });
-  delete answer.cut;
-  delete answer.interrupted;
-  delete answer.at;
-  if (conversation === active) render();
-  else renderConversations();
-  setBusy();
-  let ended = null;
+  const isOpen = () => conversation === active;
   let frame = 0;
-  const update = () => {
-    if (!frame) frame = requestAnimationFrame(() => {
-      frame = 0;
-      if (conversation === active) rerenderMessage(answer);
-    });
-  };
+  let end = {};
   try {
     await loadExtra();
-    const response = await runs.response({ id: run.id, after: "", signal: controller.signal, onEnd: (last) => (ended = last) });
-    const calls = await streamText(response, (t) => {
-      answer.text += t;
-      update();
-    }, (t) => {
-      answer.reasoning = (answer.reasoning ?? "") + t;
-      update();
-    }, (why) => (ranOut = why === "length" ? "room" : undefined));
-    // It was about to use a tool, and what follows was never asked for.
-    if (calls.length && !ranOut) answer.interrupted = true;
-    if (text.length > answer.text.length && text.startsWith(answer.text)) putBack();
-    announce(conversation === active ? "Reply finished" : `Reply finished in ${conversation.title}`);
-  } catch (e) {
-    const removed = e.status === 404; // another tab has got it, and what that keeps comes here
-    const isNew = store.isFurther(answer, before);
-    if (!isNew) Object.assign(answer, { text, reasoning });
-    if (controller.signal.aborted) {
-      Object.assign(answer, interruptReply(answer, "Stopped"));
-      announce("Stopped");
-    } else {
-      if (!isNew && (at || removed)) putBack();
-      else answer.interrupted = true;
-      if (!removed) fail(conversation, () => ended?.status === "interrupted" && answer.text
-        ? showError(e.message)
-        : showFailure(e, () => retry(conversation)));
-    }
-  } finally {
-    if (frame) cancelAnimationFrame(frame);
-    delete answer.pending;
-    delete answer.pendingText;
-    settle(conversation, work, ranOut, from);
-    if (ended) {
-      collected.add(answer.id);
-      runs.dismiss(run.id).catch(() => {});
-      if (waiting.size) collect();
-    }
+    end = await (await loadReplay()).replay({
+      run, runs, work,
+      begun() {
+        if (isOpen()) render();
+        else renderConversations();
+        setBusy();
+      },
+      changed() {
+        frame ||= requestAnimationFrame(() => {
+          frame = 0;
+          if (isOpen()) rerenderMessage(answer);
+        });
+      },
+    });
+  } catch {
+    delete work.answer;
+  }
+  cancelAnimationFrame(frame);
+  const { ended, cut, said, error } = end;
+  if (said) announce(isOpen() || said === "Stopped" ? said : `${said} in ${conversation.title}`);
+  if (error) fail(conversation, () => ended?.status === "interrupted" && answer.text
+    ? showError(error.message)
+    : showFailure(error, () => retry(conversation)));
+  settle(conversation, work, cut, from);
+  if (ended) {
+    collected.add(answer.id);
+    runs.dismiss(run.id).catch(() => {});
+    if (waiting.size) collect();
   }
 }
 

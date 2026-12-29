@@ -1,7 +1,7 @@
 // Has a chat model that sees write out the words in a picture of a page. chat-files.js loads this for a
 // PDF with scanned pages.
 import { overflowContext } from "./chat-context.js";
-import { streamText } from "./chat-core.js";
+import { streamText } from "./chat-stream.js";
 import { api, jsonRequest } from "./tools.js";
 
 const ASK = "Write out all the text in this picture of a page, exactly as it stands and in its order. Write plain text, and a table as a Markdown table. Use no HTML. Where you can’t make something out, write [unreadable]. Add nothing of your own. If there is no text, write only: NO TEXT";

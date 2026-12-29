@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test"
 import { MemoryStorage, script, useGlobals } from "./support.ts"
 
 const { sseParser, response, endMessage } = await script("runs")
-const { streamText } = await script("chat-core")
+const { streamText } = await script("chat-stream")
 const globals = useGlobals()
 
 const stream =

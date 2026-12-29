@@ -3,7 +3,8 @@
 import { describe, expect, test } from "bun:test"
 import { delta, events, script } from "./support.ts"
 
-const chat = await script("chat-core")
+const chat = await script("chat-stream")
+const { titleFrom } = await script("chat-core")
 
 describe("inline reasoning", () => {
   test.each([
@@ -85,5 +86,5 @@ test.each([
   ["", "Attachments"],
   ["x".repeat(80), "x".repeat(60)]
 ])("a chat started with %j is named %j", (text, title) => {
-  expect(chat.titleFrom(text)).toBe(title)
+  expect(titleFrom(text)).toBe(title)
 })

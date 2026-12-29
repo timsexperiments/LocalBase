@@ -178,7 +178,7 @@ async function reconnectPause(attempt, signal) {
 
 /**
  * A run as a /v1 streaming Response, for code that reads chat-completions
- * streams (chat-core.js streamText): chunk events become `data:` lines, a
+ * streams (chat-stream.js streamText): chunk events become `data:` lines, a
  * completed run ends with [DONE], and an error, cancel or interruption
  * becomes an error event. With `create`, the run is started first
  * ({ route, body, place }); otherwise `id` is followed from `after`.

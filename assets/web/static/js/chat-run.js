@@ -1,7 +1,7 @@
 // One chat turn: the reply streams in, and a tool-calling chat model may make images, speech and
 // video clips with the installed models the person may use, or search the web. Loaded with a first message.
 import { replyLimits } from "./chat-context.js";
-import { streamText } from "./chat-core.js";
+import { streamText } from "./chat-stream.js";
 import { api, check, defined, isInt, jsonRequest, modelGenerationSettings, modelHasCapability } from "./tools.js";
 
 export function chatParameters(s) {

@@ -11,6 +11,8 @@ import { chatOf, delta, events, MemoryStorage, script, useGlobals } from "./supp
 
 const core = await script("chat-core")
 const saving = await script("chat-saving")
+const { streamText } = await script("chat-stream")
+const { replay } = await script("chat-replay")
 const globals = useGlobals()
 const DATABASE = "localbase.chats.ann"
 
@@ -34,8 +36,10 @@ const startPage = new Function(
   "navigator",
   "loaded",
   "say",
+  "loadReplay",
+  "streamText",
   `"use strict";
-  const { addMessage, chatContext, dropMessage, interruptReply, phaseLabel, steerAbortReason, streamText, touch } = core;
+  const { addMessage, chatContext, dropMessage, interruptReply, phaseLabel, steerAbortReason, touch } = core;
   const nothing = () => {}, uuid = () => crypto.randomUUID();
   const render = nothing, renderConversations = nothing, rerenderMessage = nothing, openFiles = nothing, setBusy = nothing;
   const scrollToEnd = nothing, announce = nothing, warn = nothing, loadCatalog = nothing, offerSaving = async () => {};
@@ -55,6 +59,17 @@ const startPage = new Function(
   ${parts.join("\n")}
   return { chat: active, live, save, reply, collect, sync };`
 )
+
+const loadReplay = async () => ({ replay })
+const openPage = (
+  store: any,
+  core: any,
+  runs: any,
+  navigator: any,
+  loaded: any,
+  say: (text: string) => void,
+  load = loadReplay
+) => startPage(store, core, runs, navigator, loaded, say, load, streamText)
 
 /** A sequence of numbers below 1 that is the same for the same seed. */
 const random = (seed: number) => () => {
@@ -233,7 +248,7 @@ describe("a page says what became of a chat", () => {
     const [open, other] = ["one", "other"].map((id) =>
       chatOf([{ id: "q", role: "user", text: "hi" }], { id, title: id })
     )
-    const page = startPage(store, core, {}, {}, { chats: [open, other], saving: true }, (text: string) =>
+    const page = openPage(store, core, {}, {}, { chats: [open, other], saving: true }, (text: string) =>
       said.push(text)
     )
     return async (result: any, chat = open) => {
@@ -292,7 +307,7 @@ describe("a reply followed again", () => {
     }
     const said: Array<string> = []
     const navigator = { locks: lockManager().of({}) }
-    const page = startPage(store, core, runs, navigator, await store.loadChats(), (text: string) => said.push(text))
+    const page = openPage(store, core, runs, navigator, await store.loadChats(), (text: string) => said.push(text))
     await page.collect()
     do await turns(20)
     while (page.live.size)
@@ -350,7 +365,7 @@ describe("going on from a reply that ran out of room", () => {
     await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT])])
     const { store } = scripts[0]!
     const places: Array<any> = []
-    const page: any = startPage(
+    const page: any = openPage(
       store,
       core,
       {
@@ -420,13 +435,43 @@ describe("going on from a reply that ran out of room", () => {
         return events(delta({ content: "two" }), ended("stop"), "[DONE]")
       }
     }
-    const page = startPage(store, core, runs, { locks: lockManager().of({}) }, await store.loadChats(), () => {})
+    const page = openPage(store, core, runs, { locks: lockManager().of({}) }, await store.loadChats(), () => {})
     await page.collect()
     do await turns(20)
     while (page.live.size)
     const [, ...left] = databases.rows(DATABASE, "chats").get("c").messages
     expect(left.map((m: any) => [m.id, m.text, m.reasoning, m.cut])).toEqual([["b", "one two", "why", undefined]])
   })
+})
+
+test("a reply found again stays as it was while the code to replay it can't be loaded, and is got later", async () => {
+  databases = new FakeDatabases()
+  globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+  const half = { id: "a", role: "assistant", parent: "q", text: "one ", at: undefined }
+  await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, half])])
+  const { store } = scripts[0]!
+  const dismissed: Array<string> = []
+  const runs = {
+    ACTIVE: new Set(),
+    supported: async () => true,
+    list: async () => [{ id: "r", status: "completed", place: { conversation: "c", answer: "a" } }],
+    dismiss: async (id: string) => void dismissed.push(id),
+    response: async ({ onEnd }: any) => {
+      onEnd({ id: "r", status: "completed" })
+      return events(delta({ content: "one two" }), "[DONE]")
+    }
+  }
+  let offline = true
+  const load = async () => (offline ? Promise.reject(new Error("offline")) : { replay })
+  const page = openPage(store, core, runs, { locks: lockManager().of({}) }, await store.loadChats(), () => {}, load)
+  const answer = () => page.chat.messages[1]
+  for (const text of ["one ", "one two"]) {
+    await page.collect()
+    do await turns(20)
+    while (page.live.size)
+    expect([answer().text, answer().pending, dismissed.length > 0]).toEqual([text, undefined, !offline])
+    offline = false
+  }
 })
 
 test("a tab that waits for another's reply has its turn once that is saved", async () => {
@@ -441,7 +486,7 @@ test("a tab that waits for another's reply has its turn once that is saved", asy
     response: async () => events(delta({ content: "whole" }), "[DONE]")
   }
   const locks = lockManager()
-  const page = startPage(slow, core, runs, { locks: locks.of({}) }, await store.loadChats(), () => {})
+  const page = openPage(slow, core, runs, { locks: locks.of({}) }, await store.loadChats(), () => {})
   void page.reply(page.chat, { id: "m" })
   const [name] = (await locks.of({}).query()).held.map((lock) => lock.name)
   const texts = await new Promise(
@@ -491,7 +536,7 @@ test("whichever tab follows a reply, and whatever ends it, no words of it are lo
       const here = (module: any) => until(() => tab.left, module)
       const navigator = { locks: locks.of(tab) }
       const loaded = await store.loadChats()
-      tab.page = startPage(
+      tab.page = openPage(
         here(slowly),
         core,
         here(runs),

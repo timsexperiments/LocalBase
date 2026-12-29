@@ -11,6 +11,7 @@ import type { Library } from "../../src/library/library.ts"
 import { LOCAL_PATH_IMPORTS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
 import {
   addEachKind,
+  addWithTemplate,
   addImport,
   newTestLibrary,
   run,
@@ -195,13 +196,14 @@ describe("an import", () => {
   test("has what its file says it can do, and no guess where it says nothing", async () => {
     const library = await newTestLibrary()
     await addEachKind(library)
+    await addWithTemplate(library, "thinker", "{% if enable_thinking %}<think>{% endif %}")
     const app = openApp(await libraryComputer(library, []))
     const chat = /id="chat-models">(.*?)<\/script>/.exec((await app.get("/app/chat")).body)?.[1] ?? "[]"
     const offered = JSON.parse(chat) as Array<{ id: string; tools?: boolean; thinks?: boolean; context?: number }>
     const tools = Object.fromEntries(offered.map((m) => [m.id, m.tools]))
     expect(tools).toMatchObject({ able: true, plain: false })
     expect(tools["unsaid"]).toBeUndefined()
-    expect(offered.filter((m) => m.thinks).map((m) => m.id)).toEqual(["able"])
+    expect(offered.filter((m) => m.thinks).map((m) => m.id)).toEqual(["thinker"])
     // What a reply gets here, not the 100,000 that its file allows.
     expect(offered.find((m) => m.id === "able")?.context).toBe(8192)
     const page = async (id: string) => (await app.get(`/app/models/m/${id}`)).main
