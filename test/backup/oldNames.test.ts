@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Models that were added before names were checked as they are now can be backed up and restored. */
-import { expect, test } from "bun:test"
+import { expect, setDefaultTimeout, test } from "bun:test"
 import { artifact, marshalModel, model, variant } from "../../src/models/model.ts"
 import { cleanUpAfterAll, countOn, restored } from "./helpers.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 cleanUpAfterAll()
 

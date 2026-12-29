@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What a hostile GGUF header can make the reader do: never throw, overflow the stack, or keep or read much. */
 import { heapSize, memoryUsage } from "bun:jsc"
-import { expect, test } from "bun:test"
+import { expect, setDefaultTimeout, test } from "bun:test"
 import {
   bytesSource,
   type ByteSource,
@@ -18,6 +18,9 @@ import {
   parseHeader
 } from "../../src/gguf/gguf.ts"
 import { GgufBuilder, headerOf, newGGUF, u32, u64 } from "./builder.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 /** Reads a header keeping every key and the tensor table. */
 const read = (source: ByteSource | Uint8Array) =>

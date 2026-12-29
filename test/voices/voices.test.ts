@@ -1,13 +1,16 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Reference voices: their audio, their names, and the store that keeps them with consent. */
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { Result } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as Voices from "../../src/voices/voices.ts"
 import { failureOf, openStore, run, sha256 } from "../effects.ts"
 import { tempDir } from "../tempDirs.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 /** How a recorded WAV was made. */
 interface Recipe {

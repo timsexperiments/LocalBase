@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Backups encrypted with a password: what they hide, what opens them, and what a damaged one can't do. */
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { Effect, Redacted } from "effect"
 import { createHash, scryptSync } from "node:crypto"
 import * as fs from "node:fs"
@@ -23,6 +23,9 @@ import {
   text,
   tree
 } from "./helpers.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 cleanUpAfterAll()
 

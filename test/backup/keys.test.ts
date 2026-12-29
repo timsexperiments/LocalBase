@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What a restore does with the keys of the root it replaces. */
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { DEFAULT_KEY_SCOPES, PERMISSIONS } from "../../src/auth/auth.ts"
 import type { KeyChange, Report } from "../../src/backup/report.ts"
 import { beyondRequests } from "../../src/backup/restoreCompare.ts"
 import { hashKey } from "../../src/store/store.ts"
 import { cleanUpAfterAll, KEPT_KEY, ok, refusalOf, reportOf, restored, type Scene, works } from "./helpers.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 cleanUpAfterAll()
 

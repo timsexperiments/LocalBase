@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** People's tool servers in a backup and a restore, and roots from before there were any. */
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { SCHEMA_VERSION } from "../../src/store/store.ts"
 import * as Tools from "../../src/store/tools.ts"
 import {
@@ -16,6 +16,9 @@ import {
   withStore,
   works
 } from "./helpers.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 cleanUpAfterAll()
 

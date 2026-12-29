@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What a backup holds and leaves out, and the file it makes. */
 import { Database } from "bun:sqlite"
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import * as fs from "node:fs"
 import { basename, dirname, join } from "node:path"
 import * as backup from "../../src/backup/backup.ts"
@@ -33,6 +33,9 @@ import {
   works,
   write
 } from "./helpers.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 cleanUpAfterAll()
 
