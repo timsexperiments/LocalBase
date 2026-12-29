@@ -126,23 +126,6 @@ const validateOpen = (
     const signIn = signInReport(backedSignIn, liveValues)
     rep.signIn = signIn.signIn
     if (signIn.caution !== "") rep.cautions.push(signIn.caution)
-    rep.grants = yield* readGrants(sql).pipe(
-      Effect.mapError((e) => refuse("The roles in this backup can't be read: %v", e))
-    )
-    if (replacing) {
-      const live = yield* Effect.result(liveGrants(liveDB, state.liveErr, state.opts))
-      const liveErr = live._tag === "Failure" ? live.failure : undefined
-      const { gone, changed } = compareGrants(rep.grants, live._tag === "Success" ? live.success : [], liveErr)
-      rep.rolesGone = gone
-      if (changed && liveErr !== undefined) rep.cautions.push(GRANTS_UNKNOWN_CAUTION)
-      else if (changed) rep.cautions.push(GRANTS_CHANGED_CAUTION)
-    }
-    const bindings = yield* bindingsOf(sql, access).pipe(
-      Effect.mapError((e) => refuse("The access bindings in this backup can't be read: %v", e))
-    )
-    rep.issuers = bindings.issuers
-    rep.unbound = bindings.unbound
-    rep.unboundNote = unboundNote(rep.unbound, access)
     if (cfg !== undefined) {
       rep.ports = [cfg.gatewayPort, cfg.llmPort, cfg.sttPort]
       // A backend has no authentication, so it only ever listens on loopback, whatever its stored host
@@ -188,6 +171,24 @@ const validateOpen = (
         "Any key revoked or rotated since this backup was made works again here. Check them afterwards: local-base keys list"
       )
     }
+    // Read once the people in it are settled, so it says who has a role after the restore.
+    rep.grants = yield* readGrants(sql).pipe(
+      Effect.mapError((e) => refuse("The roles in this backup can't be read: %v", e))
+    )
+    if (replacing) {
+      const live = yield* Effect.result(liveGrants(liveDB, state.liveErr, state.opts))
+      const liveErr = live._tag === "Failure" ? live.failure : undefined
+      const { gone, changed } = compareGrants(rep.grants, live._tag === "Success" ? live.success : [], liveErr)
+      rep.rolesGone = gone
+      if (changed && liveErr !== undefined) rep.cautions.push(GRANTS_UNKNOWN_CAUTION)
+      else if (changed) rep.cautions.push(GRANTS_CHANGED_CAUTION)
+    }
+    const bindings = yield* bindingsOf(sql, access).pipe(
+      Effect.mapError((e) => refuse("The access bindings in this backup can't be read: %v", e))
+    )
+    rep.issuers = bindings.issuers
+    rep.unbound = bindings.unbound
+    rep.unboundNote = unboundNote(rep.unbound, access)
     // Nor does it bring back what went with a key or a person who stays out.
     if (yield* hasTools(sql)) yield* dropOrphans(sql)
     for (const list of [rep.keysKept, rep.keysLeftOut, rep.keysBroughtBack, rep.keysLost, rep.keysHeldBack]) {

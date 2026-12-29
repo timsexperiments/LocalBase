@@ -302,7 +302,52 @@ const TOOL_CHECKS: ReadonlyArray<string> = [
   )`
 ]
 
-export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL, TOOLS, SECRET_STORAGE, TOOL_CHECKS]
+/**
+ * Who made each key: see src/store/keyMakers.ts. The rest undoes what inviting a removed person again used to
+ * leave: the old accounts linked to the new record, and their sessions. Only then is a pending record linked to
+ * an account.
+ */
+const RETURNING = `SELECT u.id FROM auth_users u WHERE u.status = 'pending'
+    AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id = u.id)`
+const MOVED = `SELECT i.id, i.user_id FROM auth_identities i JOIN auth_users u ON u.id = i.user_id
+    JOIN invitation_issuers v ON v.user_id = u.id
+    WHERE u.status IN ('active', 'disabled') AND i.created_at < u.updated_at AND i.issuer <> v.issuer`
+const PEOPLE: ReadonlyArray<string> = [
+  `CREATE TABLE api_key_makers (
+    key_id TEXT NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
+    act TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    by_key TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    email TEXT NOT NULL,
+    PRIMARY KEY (key_id, act)
+  )`,
+  // Which sessions are an old account's can't be told, so everyone signs in again once.
+  `DELETE FROM auth_browser_sessions`,
+  // A record that still waits to be claimed becomes a new one, as inviting makes it now.
+  `DELETE FROM auth_magic_link_tokens WHERE user_id IN (${RETURNING})`,
+  `INSERT INTO auth_users (id, status, created_at, updated_at)
+    SELECT id || '-2', 'pending', updated_at, updated_at FROM auth_users WHERE id IN (${RETURNING})`,
+  `UPDATE auth_user_emails SET user_id = user_id || '-2' WHERE user_id IN (${RETURNING})`,
+  `UPDATE auth_user_roles SET user_id = user_id || '-2' WHERE user_id IN (${RETURNING})`,
+  `UPDATE invitation_issuers SET user_id = user_id || '-2' WHERE user_id IN (${RETURNING})`,
+  `UPDATE auth_users SET status = 'removed' WHERE id IN (${RETURNING})`,
+  // One already claimed keeps the account that claimed it. An older account at another provider than the
+  // invitation's goes to a removed record of its own, so it stays out.
+  `INSERT INTO auth_users (id, status, created_at, updated_at)
+    SELECT id || '-1', 'removed', created_at, updated_at FROM auth_users WHERE id IN (SELECT user_id FROM (${MOVED}))`,
+  `UPDATE auth_identities SET user_id = user_id || '-1' WHERE id IN (SELECT id FROM (${MOVED}))`,
+  // Two accounts at the invitation's provider can also both be theirs, which can't be told, so the older is only
+  // unlinked. It is linked again at a sign-in with the invited address, and is a stranger with any other.
+  `DELETE FROM auth_identities AS old WHERE EXISTS (
+    SELECT 1 FROM auth_users u JOIN invitation_issuers v ON v.user_id = u.id
+    WHERE u.id = old.user_id AND u.status IN ('active', 'disabled') AND old.created_at < u.updated_at
+      AND old.issuer = v.issuer AND EXISTS (SELECT 1 FROM auth_identities n
+        WHERE n.user_id = u.id AND n.issuer = v.issuer AND n.created_at > old.created_at))`
+]
+
+export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL, TOOLS, SECRET_STORAGE, TOOL_CHECKS, PEOPLE]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
 

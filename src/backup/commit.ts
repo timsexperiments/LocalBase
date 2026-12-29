@@ -12,7 +12,8 @@ import { type Conn, isBusy, isUnfinishedWrite, openConn, retryBusy, rows, text, 
 import { BackupError, failure, messageOf, Refused, refuse } from "./errors.ts"
 import { type Grant, readGrants } from "./grants.ts"
 import { atStep, leaveWALStatement, type Options, readBusyMillisFor } from "./options.ts"
-import { type ComparedKey, type ComparedUser, readComparedKeys, readComparedUsers, sameKey } from "./restoreCompare.ts"
+import { type ComparedKey, readComparedKeys, sameKey } from "./restoreCompare.ts"
+import { type ComparedUser, readComparedUsers } from "./people.ts"
 import { readableDatabase, unfinishedWriteMessage } from "./secrets.ts"
 import { type Line, readSignIn } from "./signin.ts"
 

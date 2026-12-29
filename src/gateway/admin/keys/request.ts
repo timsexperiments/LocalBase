@@ -37,6 +37,7 @@ export const ACCESS_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
   "enable-user": ["email"],
   "disable-user": ["email"],
   "remove-user": ["email"],
+  "sign-out-user": ["email"],
   "apply-policy": ["policy", "expectedPolicyRevision"],
   "clear-policy": ["expectedPolicyRevision"],
   "test-policy": ["identity"]
@@ -110,6 +111,7 @@ export const parseAccessRequest = (text: string): Parsed => {
     case "enable-user":
     case "disable-user":
     case "remove-user":
+    case "sign-out-user":
       if (
         validEmail(req.email) === "" ||
         (req.action === "invite-user" && (req.roles ?? []).length === 0) ||

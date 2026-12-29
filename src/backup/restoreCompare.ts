@@ -9,11 +9,13 @@ import { compareBytes } from "../shared/order.ts"
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { DEFAULT_KEY_SCOPES } from "../auth/auth.ts"
+import { type KeyMakers, keyMakers, recordKeyMaker } from "../store/keyMakers.ts"
 import * as Store from "../store/store.ts"
 import { exec, isBusy, nullText, openReadOnly, retryBusy, rows, text, withConn } from "./db.ts"
 import { messageOf, refuse, wrap } from "./errors.ts"
 import { returningBindings } from "./issuers.ts"
 import { type Options, targetReadDone } from "./options.ts"
+import { comparePeople } from "./people.ts"
 import { readableDatabase } from "./secrets.ts"
 import type { KeyChange, Report } from "./report.ts"
 
@@ -179,19 +181,6 @@ export const activeKeys = (sql: SqlClient.SqlClient) =>
 export const sortKeys = <A extends { readonly id: string }>(keys: Array<A>): Array<A> =>
   keys.sort((a, b) => compareBytes(a.id, b.id))
 
-export interface ComparedUser {
-  readonly status: string
-  readonly email: string
-}
-
-export const readComparedUsers = (sql: SqlClient.SqlClient) =>
-  Effect.gen(function* () {
-    const out = new Map<string, ComparedUser>()
-    const query = `SELECT u.id, u.status, COALESCE(e.email, '') FROM auth_users u LEFT JOIN auth_user_emails e ON e.user_id = u.id`
-    for (const r of yield* rows(sql, query)) out.set(text(r[0]), { status: text(r[1]), email: text(r[2]) })
-    return out
-  })
-
 /**
  * Keeps the keys of the root being replaced as they are, and says so. Restoring must not revive a key someone
  * revoked or rotated because it leaked, and a file mustn't add one to a root that has its own. Keys named in
@@ -225,26 +214,9 @@ export const compareWithTarget = (
     return yield* withConn(openReadOnly(targetDB, o), ({ sql: cur }) =>
       Effect.gen(function* () {
         const now = yield* readComparedKeys(cur)
-        const compared = yield* compareKeys(staged, now, rep, bringBack)
+        const compared = yield* compareKeys(staged, now, yield* keyMakers(cur), rep, bringBack)
         rep.returningBindings = yield* returningBindings(staged, cur)
-        const usersNow = yield* readComparedUsers(cur)
-        const usersBacked = yield* readComparedUsers(staged)
-        // An id survives within one root's lineage. The address is the fallback.
-        const byEmail = new Map<string, ComparedUser>()
-        for (const u of usersNow.values()) if (u.email !== "") byEmail.set(u.email, u)
-        for (const [id, u] of usersBacked) {
-          const was = usersNow.get(id) ?? (u.email !== "" ? byEmail.get(u.email) : undefined)
-          if (was === undefined) {
-            if (u.status !== "removed") rep.returningUsers++
-          } else if (was.status === u.status) {
-            // the same
-          } else if (was.status === "removed" || was.status === "disabled") {
-            yield* exec(staged, `UPDATE auth_users SET status = ? WHERE id = ?`, [was.status, id])
-            rep.userStatusesKept++
-          } else {
-            rep.usersGoingBackToAnOlderStatus++
-          }
-        }
+        yield* comparePeople(staged, cur, rep)
         return compared
       })
     )
@@ -257,6 +229,7 @@ export const compareWithTarget = (
 const compareKeys = (
   staged: SqlClient.SqlClient,
   now: ReadonlyMap<string, ComparedKey>,
+  makers: ReadonlyMap<string, KeyMakers>,
   rep: Report,
   bringBack: ReadonlyArray<string>
 ) =>
@@ -282,6 +255,12 @@ const compareKeys = (
         continue
       }
       const why = differences(was, k)
+      if (why.length === 0 || !named.has(id)) {
+        yield* exec(staged, `DELETE FROM api_key_makers WHERE key_id = ?`, [id])
+        const { made, rotated } = makers.get(id) ?? {}
+        if (made !== undefined) yield* recordKeyMaker(staged, id, "made", made)
+        if (rotated !== undefined) yield* recordKeyMaker(staged, id, "rotated", rotated)
+      }
       if (why.length === 0) continue
       if (named.has(id)) {
         used.add(id)

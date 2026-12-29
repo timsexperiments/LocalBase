@@ -12,7 +12,7 @@ import { canonical } from "./auth.ts"
 import type { Identity } from "./decision.ts"
 import { AccessError, joinComma, type Policy } from "./policy.ts"
 import { type Db, exec, query, scanInt, scanNullString, scanString, type Sql } from "./sqlscan.ts"
-import { equalFold } from "./web.ts"
+import { sameAddress } from "./web.ts"
 import { compareBytes } from "../shared/order.ts"
 
 /** The identity issuer of magic-link sign-ins. */
@@ -86,7 +86,7 @@ const chooseIssuer = (
   if (
     caller !== undefined &&
     email !== "" &&
-    equalFold(caller.verifiedEmail, email) &&
+    sameAddress(caller.verifiedEmail, email) &&
     issuers.includes(caller.issuer)
   ) {
     return caller.issuer

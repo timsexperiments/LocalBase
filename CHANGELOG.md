@@ -56,6 +56,9 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Settings has the context size,** for all chat models: automatic, or fixed. It was on each model's page before, though it always changed every model. Over the API it is `PUT /_localbase/context-size`.
 - **Search in Studio** takes several text files at once, and "Show in text" opens a passage where it stands in its file.
 - **Hugging Face results can be sorted by the latest change.** Over the API: `"sort": "updated"` in a `search` for `POST /_localbase/model-discovery`.
+- **Sign one person out everywhere,** with "Sign out everywhere" in Admin or `local-base access users sign-out`. Over the API: `sign-out-user` on `/_localbase/access-management`.
+- **API keys say who made them** and who last rotated them, from now on. Only people who may see who has access are shown an address. Over the API: `createdBy` and `rotatedBy`.
+- **Removing someone names the API keys they leave.** Keys keep working when the person who made them is removed. The command and Admin now say so, and list that person's keys with a way to revoke each. See [when someone leaves](docs/authentication.md#when-someone-leaves).
 
 ### Security
 
@@ -65,6 +68,9 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **The image and speech backends require a key on macOS and Linux.** Before, a web page open on the same computer could use them.
 - **Names of files in a model you import are checked before anything is downloaded,** with the same rules on Windows, macOS and Linux. Catalog entries and backups follow them too. An import also leaves out more kinds of scripts and shortcuts.
 - **llama.cpp's own fields in a chat request have limits.** `json_schema` follows the rules of `response_format`, `n_predict` those of `max_tokens`, and `grammar` has a size and a depth. `lora` is refused, and the choice of a slot or its cache is left out. Sampling options work as before. See the [API guide](docs/api.md#llamacpps-own-options).
+- **Inviting a removed person's address again starts over.** An old session or an account linked before no longer gets the new roles: only a sign-in the new invitation names does. Removing or disabling someone now ends their sessions. This version also cleans up after earlier invitations of this kind, and everyone who signs in through a provider or an email link has to sign in once more. Someone with two accounts at one provider may find the older one unlinked. It is linked again when they sign in with the address they were invited by. If that account's address has changed since, invite the new address.
+- **Addresses are compared by their exact letters,** apart from capitals from A to Z. Some special letters counted as the ordinary letter they resemble. Older versions also stored an accented capital as a small letter, so `Éva@example.com` became `éva@example.com`. If the provider sends the capital, enter that address again in its binding, or remove the invitation and invite it again.
+- **A restore's report names everyone's address,** also of people who have signed in before, since another account can use it. Someone removed and invited again since the backup stays as this root has them.
 
 ### Changed
 

@@ -15,6 +15,7 @@ import {
 import { join } from "node:path"
 import * as audit from "../../src/audit/audit.ts"
 import { createLocalSession } from "../../src/auth/local.ts"
+import { createSession } from "../../src/auth/users.ts"
 import { starterPolicy } from "../../src/auth/policy.ts"
 import type { Command } from "../../src/cli/cli.ts"
 import { app } from "../../src/cmd/app.ts"
@@ -241,6 +242,11 @@ describe("every change is audited", () => {
       () => [`access users roles --email ${invited} --roles`, `access-changed replace-user-roles user ${user}`, [""]],
       onUser("disable", "disable-user"),
       onUser("enable", "enable-user"),
+      async () => {
+        const at = { issuer, subject: "s", verifiedEmail: invited }
+        await cli.store((st) => createSession(st, "idp", at))
+        return onUser("sign-out", "sign-out-user")()
+      },
       onUser("remove", "remove-user"),
       ["access policy clear", "access-changed clear-policy policy "],
       [

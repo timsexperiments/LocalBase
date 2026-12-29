@@ -48,6 +48,9 @@ export const readGrants = (sql: SqlClient.SqlClient) =>
     const add = (roleId: string, l: string) => roles.get(roleId)?.who.add(l)
     const through = (issuer: string) =>
       issuer === "" ? ", once a sign-in provider is chosen" : ", signing in through " + issuer
+    // An older version's record can lack its provider: it gets the only one the person signed in through.
+    const own = `COALESCE(i.issuer, (SELECT MIN(a.issuer) FROM auth_identities a WHERE a.user_id = u.id
+      HAVING COUNT(DISTINCT a.issuer) = 1))`
     const queries: ReadonlyArray<{
       readonly query: string
       readonly line: (v: ReadonlyArray<string>) => string
@@ -72,9 +75,10 @@ export const readGrants = (sql: SqlClient.SqlClient) =>
         line: (v) => "subject " + v[1] + " at " + v[2]
       },
       {
-        query: `SELECT ur.role_id, e.email, i.issuer FROM auth_user_roles ur JOIN auth_users u ON u.id = ur.user_id
+        // Named with a linked account too: whoever has the address at that provider can link another.
+        query: `SELECT ur.role_id, e.email, ${own} FROM auth_user_roles ur JOIN auth_users u ON u.id = ur.user_id
 			JOIN auth_user_emails e ON e.user_id = u.id LEFT JOIN invitation_issuers i ON i.user_id = u.id
-			WHERE u.status IN ('active', 'pending') AND NOT EXISTS (SELECT 1 FROM auth_identities a WHERE a.user_id = u.id)`,
+			WHERE u.status IN ('active', 'pending')`,
         line: (v) => (v[1] ?? "") + ", invited" + through(v[2] ?? "")
       }
     ]

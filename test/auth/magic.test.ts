@@ -237,6 +237,18 @@ describe("a link in the store", () => {
     expect(await issue(st)).not.toBe("")
   })
 
+  test("one sent before someone is disabled or removed signs nobody in after they are back", async () => {
+    const st = await storeInviting(FRIEND)
+    const beforeDisabling = await issue(st)
+    await run(setUserStatus(st, FRIEND, "disabled"))
+    await run(setUserStatus(st, FRIEND, "active"))
+    expect(await run(consumeMagicLink(st, beforeDisabling, magic))).toBeUndefined()
+    const beforeRemoval = await issue(st)
+    await run(removeUser(st, FRIEND))
+    await run(inviteUser(st, FRIEND, ["chat"], magic))
+    expect(await run(consumeMagicLink(st, beforeRemoval, magic))).toBeUndefined()
+  })
+
   test("a link that cannot be used up signs nobody in, and failed revokes are reported", async () => {
     const st = await storeInviting(FRIEND)
     const token = await issue(st)

@@ -6,6 +6,7 @@ import * as Auth from "../auth/auth.ts"
 import { hasPolicy } from "../auth/policyStore.ts"
 import { grantCommand } from "../auth/roleAge.ts"
 import { type Binding, type Policy, type Role, policyJSON } from "../auth/policy.ts"
+import { sameAddress } from "../auth/web.ts"
 import { isObject } from "../shared/guards.ts"
 import type { Store } from "../store/handle.ts"
 import { parseRFC3339 } from "../usage/usage.ts"
@@ -202,6 +203,22 @@ export interface APIKey {
   CreatedAt: string
   ExpiresAt: string | undefined
   RevokedAt: string | undefined
+  /** Who made it: a person's address, another key's id, or words. "" when that isn't recorded or shown. */
+  MadeBy: string
+  RotatedBy: string
+}
+
+const makerText = (v: unknown): string => {
+  if (!isObject(v)) return ""
+  switch (v.kind) {
+    case "person":
+      return str(v.email) || str(v.subject) || "someone who signed in"
+    case "api-key":
+      return "API key " + str(v.keyId)
+    case "environment":
+      return "the environment’s key"
+  }
+  return "someone at the LocalBase computer"
 }
 
 export const keyStatus = (k: APIKey, now: number = Date.now()): string => {
@@ -218,7 +235,9 @@ export const keyOf = (o: Record<string, unknown>): APIKey => ({
   Scopes: strings(o.scopes),
   CreatedAt: str(o.createdAt),
   ExpiresAt: optionalString(o.expiresAt),
-  RevokedAt: optionalString(o.revokedAt)
+  RevokedAt: optionalString(o.revokedAt),
+  MadeBy: makerText(o.createdBy),
+  RotatedBy: makerText(o.rotatedBy)
 })
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -273,7 +292,7 @@ export const userViews = (st: AccessState, p: Auth.Principal) => {
   const email = callerEmail(p)
   const out = st.Users.map((usr) => ({
     ...usr,
-    Self: email !== "" && email.toLowerCase() === usr.Email.toLowerCase(),
+    Self: email !== "" && sameAddress(email, usr.Email),
     Added: addedText(usr.CreatedAt),
     RoleNames: usr.Roles.join(", "),
     Roles: st.Roles.map((role): RoleOption => ({
