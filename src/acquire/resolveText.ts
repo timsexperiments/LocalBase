@@ -63,8 +63,8 @@ export const lowerCase = (s: string): string => {
 export const deriveId = (raw: string): string => {
   let s = lowerCase(raw)
   if (s.endsWith(".gguf")) s = s.slice(0, -5)
-  s = s.replace(FILENAME_CLEAN, "-").replace(/^[-._]+|[-._]+$/g, "")
-  return s.length > 100 ? s.slice(0, 100) : s
+  s = s.replace(FILENAME_CLEAN, "-").replace(/^[-._]+/, "")
+  return s.slice(0, 100).replace(/[-._]+$/, "")
 }
 
 export const base = (p: string): string => {

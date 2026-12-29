@@ -105,9 +105,15 @@ test.each<[Partial<Model>, string]>([
 })
 
 test("a model id is lower case, starts with a letter or digit and is at most 128 long", () => {
-  expect(["a", "a".repeat(128), "A", "a".repeat(129), "-a"].map(validId)).toEqual([true, true, false, false, false])
+  expect(["a", "a".repeat(128), "A", "a".repeat(129), "-a"].map((id) => validId(id))).toEqual([
+    true,
+    true,
+    false,
+    false,
+    false
+  ])
   // It names a directory too.
-  expect(["nul", "com1.x", "a."].some(validId)).toBe(false)
+  expect(["nul", "com1.x", "a."].some((id) => validId(id))).toBe(false)
 })
 
 test("a model's tasks and sizes are read from its record", () => {

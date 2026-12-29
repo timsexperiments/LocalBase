@@ -19,6 +19,7 @@ import { loadRoot as loadCatalogRoot } from "../catalog/feed.ts"
 import { validateModels } from "../conf/conf.ts"
 import { compareBytes } from "../shared/order.ts"
 import { decodeModel, validate as validateModel } from "../models/model.ts"
+import { NAMES_HERE } from "../shared/fileName.ts"
 import { backendHost } from "../runtime/plan.ts"
 import { plain } from "../secrets/vault.ts"
 import * as Store from "../store/store.ts"
@@ -308,7 +309,7 @@ const checkImported = (sql: SqlClient.SqlClient) =>
       if (m.id !== row.id) {
         return yield* refuse("The imported model %q in this backup has a definition for %q.", row.id, m.id)
       }
-      const problem = validateModel(m)
+      const problem = validateModel(m, NAMES_HERE)
       if (problem !== undefined) {
         return yield* refuse("The imported model %q in this backup is not valid: %v", row.id, problem)
       }

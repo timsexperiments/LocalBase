@@ -129,7 +129,7 @@ A content part carries its content: one that names an address answers 400 `remot
 |---|---|---|---|
 | `frequency_penalty` | number |  |  |
 | `grammar` | string or null |  | A GBNF grammar for llama.cpp: at most 64 KiB, with groups at most 64 deep. |
-| `json_schema` | object or null |  | llama.cpp's short form of `response_format`, with the same rules for the schema. |
+| `json_schema` | object or null |  | A schema for llama.cpp, without the strict rules of `response_format`: at most 256 KiB, 64 levels and 500 properties in one object. |
 | `logit_bias` | object or null |  |  |
 | `max_completion_tokens` | number |  |  |
 | `max_tokens` | number |  | Defaults to 4096 when neither limit is sent, capped at the context available. |
@@ -143,7 +143,7 @@ A content part carries its content: one that names an address answers 400 `remot
 | `stream` | boolean |  |  |
 | `temperature` | number |  |  |
 | `tool_choice` | `none`, `auto`, `required` or object |  |  |
-| `tools` | list of object |  |  |
+| `tools` | list of object |  | The `parameters` of all tools can be 256 KiB together, each at most 64 levels deep with 500 properties in one object. |
 | `top_p` | number |  |  |
 | `user` | string |  |  |
 
@@ -1217,7 +1217,7 @@ The `/v1/chat/completions` body, at most 32 MiB, and that route's permission. It
 |---|---|---|---|
 | `frequency_penalty` | number |  |  |
 | `grammar` | string or null |  | A GBNF grammar for llama.cpp: at most 64 KiB, with groups at most 64 deep. |
-| `json_schema` | object or null |  | llama.cpp's short form of `response_format`, with the same rules for the schema. |
+| `json_schema` | object or null |  | A schema for llama.cpp, without the strict rules of `response_format`: at most 256 KiB, 64 levels and 500 properties in one object. |
 | `logit_bias` | object or null |  |  |
 | `max_completion_tokens` | number |  |  |
 | `max_tokens` | number |  | Defaults to 4096 when neither limit is sent, capped at the context available. |
@@ -1231,7 +1231,7 @@ The `/v1/chat/completions` body, at most 32 MiB, and that route's permission. It
 | `stream` | boolean |  |  |
 | `temperature` | number |  |  |
 | `tool_choice` | `none`, `auto`, `required` or object |  |  |
-| `tools` | list of object |  |  |
+| `tools` | list of object |  | The `parameters` of all tools can be 256 KiB together, each at most 64 levels deep with 500 properties in one object. |
 | `top_p` | number |  |  |
 | `user` | string |  |  |
 

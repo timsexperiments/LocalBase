@@ -1,45 +1,26 @@
-// Markdown for model replies, the GitHub-flavoured subset chat models use:
-// paragraphs, headings, fenced and inline code, emphasis, strikethrough,
-// links, lists, blockquotes, rules and pipe tables. parse() returns plain
-// objects; build() turns them into DOM nodes
-// with textContent only, never innerHTML. Raw HTML stays literal text, and
-// links are kept only for http, https and mailto.
+// Markdown for model replies, the GitHub-flavoured subset chat models use.
+// parse() returns plain objects, and build() makes DOM nodes of them with
+// textContent only: raw HTML stays literal text.
 
 const fence = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
 const heading = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 const rule = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const quote = /^ {0,3}> ?(.*)$/;
 const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+(.*)|$)/;
-const tableSeparator = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const tableSeparator = /^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$/;
 
 const blank = (line) => /^\s*$/.test(line);
 
-function cells(line) {
-  let s = line.trim();
-  if (s.startsWith("|")) s = s.slice(1);
-  if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
-  const out = [];
-  let cur = "";
-  for (let i = 0; i < s.length; i++) {
-    if (s[i] === "\\" && s[i + 1] === "|") {
-      cur += "|";
-      i++;
-    } else if (s[i] === "|") {
-      out.push(cur.trim());
-      cur = "";
-    } else cur += s[i];
-  }
-  out.push(cur.trim());
-  return out;
-}
+// A bar behind a backslash is part of a cell.
+const cells = (line) =>
+  line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.replaceAll("\\|", "|").trim());
 
 function startsBlock(line, next) {
   return fence.test(line) || heading.test(line) || rule.test(line) || quote.test(line) || item.test(line) ||
     (line.includes("|") && next !== undefined && tableSeparator.test(next) && cells(line).length === cells(next).length);
 }
 
-// How deep quotes and lists, and marks in a line, may go. What is deeper stays text as it was written: no
-// answer means it, and every level is a call within a call, here and in the browser.
+// How deep quotes, lists and marks may nest, each a call within a call. What is deeper stays text.
 const deepest = 32;
 
 /** Parses markdown into blocks. */
@@ -157,73 +138,81 @@ function blocks(lines, depth) {
 
 const safeHref = (href) => /^(https?:\/\/|mailto:)/i.test(href);
 
-const inlinePatterns = [
-  ["code", /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/],
-  ["escape", /\\([!-/:-@[-`{-~])/],
-  ["autolink", /<((?:https?:\/\/|mailto:)[^\s<>]+)>/],
-  ["link", /\[((?:[^\[\]\\]|\\.)*)\]\(\s*<?([^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)>?(?:\s+"[^"]*")?\s*\)/],
-  ["url", /https?:\/\/[^\s<>]*[^\s<>.,;:!?'")\]]/],
-  ["strong", /\*\*(?=\S)([\s\S]*?\S)\*\*|(?<![\p{L}\p{N}_])__(?=\S)([\s\S]*?\S)__(?![\p{L}\p{N}_])/u],
-  ["em", /\*(?=[^\s*])([\s\S]*?[^\s*])\*(?!\*)|(?<![\p{L}\p{N}_])_(?=[^\s_])([\s\S]*?[^\s_])_(?![\p{L}\p{N}_])/u],
-  ["del", /~~(?=\S)([\s\S]*?\S)~~/],
-  ["br", / {2,}(?=\n)|\\(?=\n)/],
+const mark = /[*_~`\\<[]|https?:\/\/| {2,}/g;
+const escape = /\\([!-/:-@[-`{-~])/y;
+const url = /<((?:https?:\/\/|mailto:)[^\s<>]+)>|https?:\/\/[^\s<>]*[^\s<>.,;:!?'")\]]/y;
+const link = /\[((?:[^\[\]\\]|\\.)*)\]\(\s*(?!\s)<?([^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)>?(?:(?:\s+(?!\s)|(?<=\s))"[^"]*")?\s*\)/y;
+const br = / {2,}(?=\n)|\\(?=\n)/y;
+const ticks = /`+/y;
+// Marks around words: how each opens and closes.
+const pairs = [
+  ["strong", /\*\*(?=\S)/y, /(?<=\S)\*\*/gu],
+  ["strong", /__(?=\S)/y, /(?<=\S)__(?![\p{L}\p{N}_])/gu],
+  ["em", /\*(?=[^\s*])/y, /(?<=[^\s*])\*(?!\*)/gu],
+  ["em", /_(?=[^\s_])/y, /(?<=[^\s_])_(?![\p{L}\p{N}_])/gu],
+  ["del", /~~(?=\S)/y, /(?<=\S)~~/gu],
 ];
 
-/** Parses inline markdown. */
+/** Parses inline markdown in one pass: the next closing mark of each kind is kept until it is passed. */
 export function inline(text, depth = 0) {
   if (depth > deepest) return [{ t: "text", v: text }];
   const out = [];
-  const pushText = (v) => {
-    if (!v) return;
-    const last = out[out.length - 1];
-    if (last && last.t === "text") last.v += v;
-    else out.push({ t: "text", v });
+  let plain = "";
+  let i = 0;
+  let start = 0; // where the last part ended
+  let m;
+  const at = (re, from = i) => {
+    re.lastIndex = from;
+    return (m = re.exec(text));
   };
-  let rest = text;
-  while (rest) {
-    let best = null;
-    for (const [kind, re] of inlinePatterns) {
-      const m = re.exec(rest);
-      if (m && (!best || m.index < best.m.index)) best = { kind, m };
+  const add = (...nodes) => {
+    if (plain) out.push({ t: "text", v: plain });
+    plain = "";
+    out.push(...nodes);
+  };
+  const closing = {};
+  // Both add what begins at i, and return its length or 0 for text. This one adds what is between two marks.
+  const between = (t, n, close, from = i + n) => {
+    if (!(closing[close] >= from)) closing[close] = at(close, from)?.index ?? Infinity;
+    const end = closing[close];
+    if (end === Infinity) return 0;
+    const v = text.slice(i + n, end);
+    add(t === "code" ? { t, v: v.replace(/\n/g, " ").replace(/^ (.*) $/, "$1") } : { t, c: inline(v, depth + 1) });
+    return end + n - i;
+  };
+  const part = () => {
+    if (at(br)) add({ t: "br" });
+    else if (at(escape)) plain += m[1];
+    else if (at(url)) add({ t: "link", href: m[1] ?? m[0], c: [{ t: "text", v: m[1] ?? m[0] }] });
+    else if (at(link)) {
+      const [all, label, href] = m;
+      const c = inline(label, depth + 1);
+      add(...(safeHref(href) ? [{ t: "link", href, c }] : c));
+      return all.length;
+    } else if (at(ticks)) {
+      const n = m[0].length;
+      return between("code", n, new RegExp("(?<!`)`{" + n + "}(?!`)", "g"));
+    } else {
+      if (text[i] === "_" && /[\p{L}\p{N}_]$/u.test(text.slice(Math.max(start, i - 2), i))) return 0;
+      for (const [t, open, close] of pairs) {
+        const n = at(open)?.[0].length;
+        const length = n && between(t, n, close, i + n + 1);
+        if (length) return length;
+      }
+      return 0;
     }
-    if (!best) {
-      pushText(rest);
-      break;
-    }
-    const { kind, m } = best;
-    pushText(rest.slice(0, m.index));
-    rest = rest.slice(m.index + m[0].length);
-    switch (kind) {
-      case "code":
-        out.push({ t: "code", v: m[2].replace(/\n/g, " ").replace(/^ (.*) $/, "$1") });
-        break;
-      case "escape":
-        pushText(m[1]);
-        break;
-      case "autolink":
-        out.push({ t: "link", href: m[1], c: [{ t: "text", v: m[1] }] });
-        break;
-      case "link":
-        if (safeHref(m[2])) out.push({ t: "link", href: m[2], c: inline(m[1], depth + 1) });
-        else out.push(...inline(m[1], depth + 1));
-        break;
-      case "url":
-        out.push({ t: "link", href: m[0], c: [{ t: "text", v: m[0] }] });
-        break;
-      case "strong":
-        out.push({ t: "strong", c: inline(m[1] ?? m[2], depth + 1) });
-        break;
-      case "em":
-        out.push({ t: "em", c: inline(m[1] ?? m[2], depth + 1) });
-        break;
-      case "del":
-        out.push({ t: "del", c: inline(m[1], depth + 1) });
-        break;
-      case "br":
-        out.push({ t: "br" });
-        break;
-    }
+    return m[0].length;
+  };
+  while (at(mark)) {
+    // Spaces are passed together. Within other marks a shorter one may begin.
+    const n = m[0][0] === " " ? m[0].length : 1;
+    plain += text.slice(i, (i = m.index));
+    const length = part();
+    if (length) start = i += length;
+    else plain += text.slice(i, (i += n));
   }
+  plain += text.slice(i);
+  add();
   return out;
 }
 
@@ -238,32 +227,18 @@ function el(tag, className, children) {
 
 function inlineNodes(list) {
   return list.map((n) => {
-    switch (n.t) {
-      case "text":
-        return document.createTextNode(n.v);
-      case "code":
-        return Object.assign(el("code"), { textContent: n.v });
-      case "strong":
-        return el("strong", "", inlineNodes(n.c));
-      case "em":
-        return el("em", "", inlineNodes(n.c));
-      case "del":
-        return el("del", "", inlineNodes(n.c));
-      case "br":
-        return el("br");
-      case "link": {
-        const a = el("a", "", inlineNodes(n.c));
-        a.href = n.href;
-        a.rel = "noopener noreferrer";
-        a.target = "_blank";
-        return a;
-      }
-    }
-    return document.createTextNode("");
+    if (n.t === "text") return document.createTextNode(n.v);
+    // Other parts are named after their element.
+    if (n.t !== "link") return el(n.t, "", n.t === "code" ? [n.v] : inlineNodes(n.c ?? []));
+    const a = el("a", "", inlineNodes(n.c));
+    a.href = n.href;
+    a.rel = "noopener noreferrer";
+    a.target = "_blank";
+    return a;
   });
 }
 
-/** Shows a reply in `body`: its markdown, or its plain text if that can't be done, whatever the reason. */
+/** Shows a reply in `body`: its markdown, or its plain text if that fails. */
 export function showMarkdown(body, text, codeBlock) {
   try {
     for (const node of build(parse(text), codeBlock)) body.append(node);

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { expect, test } from "bun:test"
 import { win32 } from "node:path"
-import { badName, isPlainName } from "../../src/shared/fileName.ts"
+import { badName, isPlainName, namesHere } from "../../src/shared/fileName.ts"
 
 const DIR = "C:\\Users\\me\\LocalBase\\models\\.staging\\m-1"
 
@@ -41,4 +41,13 @@ test.each<[ReadonlyArray<string>, string | undefined]>([
   [["a.gguf", "x\\y"], "x\\y"]
 ])("of %j, the bad one is %j", (names, bad) => {
   expect(badName(names)).toBe(bad)
+})
+
+test("what is already here keeps its name, unless the name leaves its folder on this computer", () => {
+  const old = ["nul", "com1.5-chat", "ends.", "model:v1.onnx", "a\nb"]
+  const out = ["", ".", "..", "a/b", "a\\b", "../x"]
+  const allowed = (platform: string) => [...old, ...out].filter(namesHere(platform).allows)
+  expect([allowed("linux"), allowed("darwin"), allowed("win32")]).toEqual([old, old, []])
+  expect(badName(["config.json", "Config.json"], namesHere())).toBeUndefined()
+  expect(badName(["a", "a"], namesHere())).toBe("a")
 })

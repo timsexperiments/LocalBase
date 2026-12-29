@@ -41,9 +41,9 @@ Tests are under `test/`.
 | Provider to identity | An address belongs to the provider that vouches for it. Signing in gives nothing by itself | `auth/issuers`, `auth/signinDefaults` |
 | Request to network | Downloads connect only to public addresses unless this computer allows more, checked when the connection is made. A chat message carries its media, not an address to fetch | `netguard/`, `gateway/server/remote_media` |
 | Request to host | Only the command line registers a backend, and a custom backend runs only for a model someone set it on | `backends/` |
-| Request to CPU and disk | Imports, GGUF headers, structured output schemas and grammars have limits | `acquire/`, `gguf/`, `structuredoutput/`, `gateway/infer/engineFields` |
+| Request to CPU and disk | Imports, GGUF headers, structured output schemas, tools' schemas and grammars have limits. Those on schemas and grammars make it harder to slow or crash an engine that others share, and [don't prevent it](#accepted-risks) | `acquire/`, `gguf/`, `structuredoutput/`, `gateway/infer/engineFields`, `gateway/infer/engineSchemas` |
 | Request to other people's chats | A chat can't choose a slot, the kept prompts or the adapters of an engine that others use too. `gateway/infer/engineFields.ts` lists the engine's fields that are refused or left out | `gateway/infer/engineFields` |
-| A name from outside to a file | A repository, a catalog or a backup names single files, never paths. The rules are Windows' on every platform. An import's names are checked when it is planned, and again before anything is written | `shared/fileName`, `acquire/`, `catalog/` |
+| A name from outside to a file | A repository, a catalog or a backup names single files, never paths. For anything new, the rules are Windows' on every platform. A model that is already here, or in a backup, stays usable under a name that keeps to its folder on this computer. An import's names are checked when it is planned, and again before anything is written | `shared/fileName`, `acquire/`, `catalog/`, `library/oldNames`, `backup/oldNames` |
 | A reply to the page that shows it | Quotes, lists and marks nest up to 32 deep, and what is deeper is plain text. A reply that can't be shown is shown as its words, and the rest of the chat stays | `web/scripts/markdown`, `browser/pages/chatJourneys` |
 | Gateway to backend | A gateway accepts only a backend it started, and gives it only the environment variables it needs | `runtime/`, `childenv/` |
 | Web page to backend | Each launch has a new secret that every request to the backend must carry. See [backend ports](#backend-ports) | `runtime/lifecycle` |
@@ -141,6 +141,7 @@ Voices belong to the gateway, not to a key or a person. Anyone with `models:read
 
 ## Accepted risks
 
+- **Whoever may chat can still slow or crash an engine that others use.** llama.cpp turns a schema or a grammar into rules before it answers anyone, and a small one within the limits can keep it busy for a long time. Give `inference:chat` to people you trust with that.
 - **A flood through a tunnel can fill the connection limit,** since it all arrives from one address. Rate limit at the edge.
 - **Encrypted secrets don't stop software running as the same account,** which can read the key as the gateway does. [Encryption](../secrets.md) protects copies of the data directory. A [backup](../backup.md) holds the secrets encrypted with its password, or as plain text if asked to.
 - **Whoever can write the database can change who is an administrator,** and put back an older encrypted value in its own place. They can't have a tool server's secret sent to another site: it is bound to its row, its owner and the origin of its address, so it doesn't open with another.

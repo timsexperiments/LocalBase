@@ -12,11 +12,11 @@ import { environment, valueOf } from "../../conf/environment.ts"
 import { contextPerSequence } from "../../memory/estimate.ts"
 import { isObject } from "../../shared/guards.ts"
 import { prepare } from "../../structuredoutput/schema.ts"
-import type { JsonObject, StructuredOutputRejection } from "../../structuredoutput/schema.ts"
+import type { JsonObject } from "../../structuredoutput/schema.ts"
 import * as ApiError from "../httpx/errors.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { readJSON } from "../httpx/json.ts"
-import { checkEngineFields, leaveOutEngineFields, prepareEngineSchema } from "./engineFields.ts"
+import { checkEngineFields, leaveOutEngineFields } from "./engineFields.ts"
 import { CurrentRequestId, type Handler, leased } from "./handler.ts"
 import { type InferKind, relay, runtimeError } from "./relay.ts"
 import { Inference, logAdmissionRejection } from "./telemetry.ts"
@@ -254,12 +254,17 @@ export const chat = Effect.fnUntraced(function* (h: Handler, responses = false) 
   prepareChat(req)
   const prepStart = performance.now()
   const prepared = prepare(get(req, "response_format"))
-  const own = prepareEngineSchema(req)
   const prepMs = Math.trunc((performance.now() - prepStart) * 1000) / 1000
-  const schemaError = (r: StructuredOutputRejection, param: string) =>
-    new ApiError.ApiError({ status: 400, type: "invalid_request_error", code: r.code, message: r.message, param })
-  if (Result.isFailure(prepared)) return yield* schemaError(prepared.failure, "response_format.json_schema.schema")
-  if (Result.isFailure(own)) return yield* schemaError(own.failure, "json_schema")
+  if (Result.isFailure(prepared)) {
+    const r = prepared.failure
+    return yield* new ApiError.ApiError({
+      status: 400,
+      type: "invalid_request_error",
+      code: r.code,
+      message: r.message,
+      param: "response_format.json_schema.schema"
+    })
+  }
   const schema = prepared.success
   const streaming = req["stream"] === true
   const explicit = ["max_tokens", "max_completion_tokens", "n_predict"].some((field) => has(req, field))

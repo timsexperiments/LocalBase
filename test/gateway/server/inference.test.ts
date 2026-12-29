@@ -224,15 +224,15 @@ describe("answers", () => {
     expect([bad.status, bad.error.code]).toEqual([502, "structured_output_validation_failed"])
   })
 
-  test("the engine's own json_schema is held to the same rules", async () => {
-    const send = (json_schema: unknown) => g.chat("fake:reply {}", { json_schema })
-    const refused = await send({ type: "array", items: text })
-    expect([refused.status, refused.error.code, refused.error.param]).toEqual([
-      400,
-      "unsupported_json_schema",
-      "json_schema"
-    ])
-    expect((await send(closed({ a: text }))).status).toBe(200)
+  test("the engine's own json_schema and tools' schemas have limits, and no strict rules", async () => {
+    const wide = { properties: Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`p${i}`, text])) }
+    const tools = (parameters: object) => ({ tools: [{ type: "function", function: { name: "f", parameters } }] })
+    for (const extra of [{ json_schema: wide }, tools(wide)]) {
+      const refused = await g.chat("fake:reply {}", extra)
+      expect([refused.status, refused.error.code]).toEqual([400, INVALID])
+      expect(refused.error.message).toContain("500 properties")
+    }
+    expect((await g.chat("fake:reply []", { json_schema: { type: "array", items: text } })).status).toBe(200)
   })
 
   test("a shared engine gets no choice of slot, and one limit on the reply", async () => {

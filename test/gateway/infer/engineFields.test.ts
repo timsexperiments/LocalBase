@@ -2,14 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What of the engine's own fields a chat may use. */
 import { expect, test } from "bun:test"
-import { Result } from "effect"
 import { prepareChat } from "../../../src/gateway/infer/chat.ts"
-import {
-  checkEngineFields,
-  MAX_GRAMMAR_BYTES,
-  MAX_GRAMMAR_DEPTH,
-  prepareEngineSchema
-} from "../../../src/gateway/infer/engineFields.ts"
+import { checkEngineFields, MAX_GRAMMAR_BYTES, MAX_GRAMMAR_DEPTH } from "../../../src/gateway/infer/engineFields.ts"
 import { Checker, type Obj } from "../../../src/gateway/infer/validate.ts"
 
 const problems = (fields: Obj) => {
@@ -52,12 +46,4 @@ test("what chooses among a shared engine's slots and prompts is left out, and sa
   expect(problems(req)).toEqual([])
   prepareChat(req)
   expect(req).toEqual(kept)
-})
-
-test("the engine's json_schema keeps to the rules of response_format", () => {
-  let deep: Obj = { type: "string" }
-  for (let i = 0; i < 300; i++) deep = { type: "object", properties: { a: deep }, required: ["a"] }
-  const object = { type: "object", properties: {}, required: [], additionalProperties: false }
-  const isRefused = (json_schema: unknown) => Result.isFailure(prepareEngineSchema({ json_schema }))
-  expect([deep, "x", [], object, null, undefined].map(isRefused)).toEqual([true, true, true, false, false, false])
 })

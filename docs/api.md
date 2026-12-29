@@ -52,7 +52,7 @@ Each entry in `/v1/models` says what the model can do and what limits apply here
 ## Chat
 
 - Without `max_tokens` or `max_completion_tokens`, a reply stops at 4096 tokens. `LOCALBASE_DEFAULT_MAX_TOKENS` changes that.
-- Tools work only on models with the `tool-calling` capability.
+- Tools work only on models with the `tool-calling` capability. The schemas of a request's tools can be 256 KiB together, each 64 levels deep with 500 properties in one object. The error names the limit and the tool.
 - **A message carries its own media.** `image_url.url` must be a `data:` URL, and audio and files must hold base64, an id or a `data:` URL. A web address answers 400 `remote_media_not_allowed`, even in an earlier message.
 
 ### llama.cpp's own options
@@ -62,7 +62,7 @@ Fields that OpenAI doesn't have go on to the engine, so sampling options such as
 | Field | What happens |
 | --- | --- |
 | `n_predict` | The same as `max_tokens`: it must be more than 0, so `-1` for no limit is refused. It wins when both are sent |
-| `json_schema` | The same rules as a schema in `response_format` |
+| `json_schema` | Passed on when it is an object of at most 256 KiB, 64 levels and 500 properties in one object. The strict rules of `response_format` don't apply |
 | `grammar` | Refused when it is over 64 KiB or its groups are more than 64 deep |
 | `lora` | Refused. Whoever runs LocalBase chooses the adapters |
 | `id_slot`, `cache_prompt`, `n_cache_reuse`, `backend_sampling` | Left out. They don't change an answer |

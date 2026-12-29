@@ -13,15 +13,34 @@ const DEVICE = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?
 export const isPlainName = (name: string): boolean =>
   name !== "" && !/[/\\:\p{Cc}]|[. ]$/u.test(name) && !DEVICE.test(name)
 
-/** The same for names that a disk may take for one file, because they differ only in case or accents' encoding. */
-export const sameFileKey = (name: string): string => name.normalize("NFC").toUpperCase().toLowerCase()
+export interface NameRules {
+  readonly allows: (name: string) => boolean
+  /** The same for names that count as one file. */
+  readonly key: (name: string) => string
+}
 
-/** The first of the names that is not plain or that is repeated, or undefined. */
-export const badName = (names: Iterable<string>): string | undefined => {
+/** For what is about to be added. A disk may take names for one file that differ only in case or accents' encoding. */
+export const NEW_NAMES: NameRules = {
+  allows: isPlainName,
+  key: (name) => name.normalize("NFC").toUpperCase().toLowerCase()
+}
+
+/**
+ * For what is already here or in a backup, which stays usable under any name that keeps to its folder. On
+ * Windows only a plain name does.
+ */
+export const namesHere = (platform: string = process.platform): NameRules => ({
+  allows: platform === "win32" ? isPlainName : (name) => !/^\.{0,2}$|[/\\]/.test(name),
+  key: (name) => name
+})
+export const NAMES_HERE: NameRules = namesHere()
+
+/** The first of the names that the rules don't allow or that is repeated, or undefined. */
+export const badName = (names: Iterable<string>, rules: NameRules = NEW_NAMES): string | undefined => {
   const seen = new Set<string>()
   for (const name of names) {
-    const key = sameFileKey(name)
-    if (!isPlainName(name) || seen.has(key)) return name
+    const key = rules.key(name)
+    if (!rules.allows(name) || seen.has(key)) return name
     seen.add(key)
   }
   return undefined

@@ -5919,7 +5919,7 @@
           "json_schema": {
             "type": ["object", "null"],
             "additionalProperties": true,
-            "description": "llama.cpp's short form of `response_format`, with the same rules for the schema."
+            "description": "A schema for llama.cpp, without the strict rules of `response_format`: at most 256 KiB, 64 levels and 500 properties in one object."
           },
           "presence_penalty": {"type": "number", "minimum": -2, "maximum": 2},
           "frequency_penalty": {"type": "number", "minimum": -2, "maximum": 2},
@@ -5960,6 +5960,7 @@
           },
           "tools": {
             "type": "array",
+            "description": "The `parameters` of all tools can be 256 KiB together, each at most 64 levels deep with 500 properties in one object.",
             "items": {
               "type": "object",
               "properties": {

@@ -6,8 +6,7 @@
  * rest act on the request that sends them alone. To check the list after moving the pinned engine, read
  * make_llama_cmpl_schema in its tools/server/server-schema.cpp, and what server-context.cpp reads beside it.
  */
-import { Result } from "effect"
-import { type JsonObject, prepare, type StructuredOutputRejection } from "../../structuredoutput/schema.ts"
+import { checkJsonSchema, checkToolSchemas } from "./engineSchemas.ts"
 import { type Checker, expected, get, has, type Obj } from "./validate.ts"
 
 /**
@@ -41,16 +40,12 @@ const grammarIssue = (grammar: string): string => {
 export const checkEngineFields = (c: Checker, req: Obj): void => {
   c.optNumber(req, "", "n_predict", 0, NaN, true)
   for (const [field, why] of Object.entries(REFUSED)) if (has(req, field)) c.fail(field, why)
+  checkToolSchemas(c, req)
+  checkJsonSchema(c, req)
   const grammar = get(req, "grammar") ?? "" // null is none to the engine
   if (typeof grammar !== "string") return c.fail("grammar", expected("string", grammar, true))
   const issue = grammarIssue(grammar)
   if (issue !== "") c.fail("grammar", issue)
-}
-
-/** Holds the engine's `json_schema` to the rules of `response_format`. */
-export const prepareEngineSchema = (req: Obj): Result.Result<JsonObject | undefined, StructuredOutputRejection> => {
-  const schema = get(req, "json_schema") ?? undefined
-  return schema === undefined ? Result.succeed(undefined) : prepare({ type: "json_schema", json_schema: { schema } })
 }
 
 export const leaveOutEngineFields = (req: Obj): void => {
