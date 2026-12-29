@@ -10,6 +10,8 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import * as lease from "../lease/lease.ts"
 import { integer, recordDecoder, text } from "../lease/record.ts"
+import { directoryId, isEmptyDir, place, release, sweep, takeAway } from "../lease/place.ts"
+import { processStart, stillRuns } from "../runtime/alive.ts"
 import { processCommand } from "../runtime/survivors.ts"
 import { marshal } from "../shared/json.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
@@ -25,6 +27,8 @@ export interface Owner {
   readonly root: string
   readonly rootHash: string
   readonly pid: number
+  /** When that process started: another can have its id later. "" in a record from an older version. */
+  readonly processStart: string
   readonly startedAt: string
   readonly host: string
   readonly port: number
@@ -42,6 +46,7 @@ const decodeOwner = recordDecoder(
     root: text,
     rootHash: text,
     pid: integer,
+    processStart: text,
     startedAt: text,
     host: text,
     port: integer,
@@ -59,6 +64,7 @@ const ownerJSON = (o: Owner) => ({
   root: o.root,
   rootHash: o.rootHash,
   pid: o.pid,
+  ...(o.processStart === "" ? {} : { processStart: o.processStart }),
   startedAt: o.startedAt,
   host: o.host,
   port: o.port,
@@ -76,12 +82,17 @@ const readOwner = (path: string): Owner | undefined => {
   }
 }
 
-const processAlive = (pid: number): boolean => pid > 0 && lease.presence(pid) !== 0
+/**
+ * Whether the gateway in a record still runs, and its process id isn't another program's by now. A record from an
+ * older version doesn't say when it started, but a gateway's command line always says `serve`.
+ */
+const alive = ({ pid, processStart }: Owner): boolean =>
+  pid > 0 &&
+  stillRuns(pid, processStart) &&
+  (processStart !== "" || /(^|\s)serve(\s|$)/.test(processCommand(pid) ?? "serve"))
 
 const lockDirOf = (dir: string) => join(dir, "runtime", "gateway.lock")
 const lockDir = (r: Root) => lockDirOf(r.dir)
-
-const removeAll = (p: string) => fs.rmSync(p, { recursive: true, force: true })
 
 const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
   Effect.try({ try: f, catch: (e) => FileSystemError.from(path, e) })
@@ -90,15 +101,19 @@ const sys = <A>(path: string, f: () => A): Effect.Effect<A, FileSystemError> =>
  * Removes the gateway lock only while its owner record is still this gateway's. A lock taken over meanwhile
  * belongs to the gateway that took it.
  */
-const releaseIfOurs = (dir: string, ownerPath: string, token: string): Effect.Effect<void> =>
+const releaseIfOurs = (dir: string, ownerPath: string, id: string): Effect.Effect<void> =>
   Effect.sync(() => {
-    if (readOwner(ownerPath)?.instanceToken !== token) return
+    if (readOwner(ownerPath)?.instanceId !== id) return
     try {
-      removeAll(dir)
+      release(dir, id)
     } catch {
       // a failure to remove is ignored
     }
   })
+
+/** Takes the lock from an owner known to be dead, unless someone else did since. */
+const takeFromDead = (dir: string, o: Owner): boolean =>
+  readOwner(join(dir, "owner.json"))?.instanceId === o.instanceId && takeAway(dir, o.instanceId)
 
 /**
  * {@link lock} for a managed service, recording its id and token (both or neither) so `status` can
@@ -119,38 +134,36 @@ export const lockAs = Effect.fnUntraced(function* (
   yield* sys(runtimeDir, () => fs.mkdirSync(runtimeDir, { recursive: true, mode: 0o700 }))
   const dir = lockDir(r)
   const ownerPath = join(dir, "owner.json")
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let mkdirError: unknown
-    try {
-      fs.mkdirSync(dir, 0o700)
-    } catch (e) {
-      mkdirError = e
-    }
-    if (mkdirError === undefined) {
-      const owner: Owner = {
-        version: 2,
-        instanceId: randomUUID(),
-        root: r.dir,
-        rootHash: hash(r.dir),
-        pid: process.pid,
-        startedAt: new Date().toISOString(),
-        host,
-        port,
-        instanceToken: randomUUID(),
-        serviceId,
-        serviceToken,
-        secrets: 1
-      }
-      yield* sys(ownerPath, () => fs.writeFileSync(ownerPath, marshal(ownerJSON(owner)), { mode: 0o600 })).pipe(
-        Effect.tapError(() => Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true })))
-      )
+  sweep(dir)
+  const owner: Owner = {
+    version: 2,
+    instanceId: randomUUID(),
+    root: r.dir,
+    rootHash: hash(r.dir),
+    pid: process.pid,
+    processStart: processStart(process.pid),
+    startedAt: new Date().toISOString(),
+    host,
+    port,
+    instanceToken: randomUUID(),
+    serviceId,
+    serviceToken,
+    secrets: 1
+  }
+  const candidate = `${dir}.${owner.instanceId}.candidate`
+  yield* Effect.addFinalizer(() => Effect.sync(() => fs.rmSync(candidate, { recursive: true, force: true })))
+  yield* sys(candidate, () => {
+    fs.mkdirSync(candidate, 0o700)
+    fs.writeFileSync(join(candidate, "owner.json"), marshal(ownerJSON(owner)), { mode: 0o600 })
+  })
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (yield* sys(dir, () => place(candidate, dir))) {
       r.instance = owner
-      return releaseIfOurs(dir, ownerPath, owner.instanceToken)
+      return releaseIfOurs(dir, ownerPath, owner.instanceId)
     }
-    const err = FileSystemError.from(dir, mkdirError)
-    if (err.code !== "EEXIST") return yield* err
+    const id = directoryId(dir)
     const o = readOwner(ownerPath)
-    if (o !== undefined && processAlive(o.pid)) {
+    if (o !== undefined && alive(o)) {
       return yield* new GatewayLockError({
         message: `another LocalBase gateway (pid ${o.pid}) is serving ${r.dir}`
       })
@@ -165,10 +178,11 @@ export const lockAs = Effect.fnUntraced(function* (
         // gone meanwhile
       }
     }
-    yield* sys(dir, () => removeAll(dir))
+    if (o === undefined) takeAway(dir, id ?? "unowned")
+    else takeFromDead(dir, o)
   }
   return yield* new GatewayLockError({ message: `could not take the gateway lock on ${r.dir}` })
-})
+}, Effect.scoped)
 
 /**
  * Takes the gateway lock for the life of the process. A lock left by a dead process is removed. Succeeds with
@@ -203,7 +217,7 @@ export const ownerStateOf = (rootDir: string): OwnerState => {
   } catch (e) {
     const err = FileSystemError.from(join(dir, "owner.json"), e)
     if (err.code === "ENOENT") {
-      return fs.existsSync(dir)
+      return fs.existsSync(dir) && !isEmptyDir(dir)
         ? { state: "unknown", owner: undefined, detail: "gateway ownership is being initialized" }
         : { state: "missing", owner: undefined, detail: "" }
     }
@@ -213,22 +227,23 @@ export const ownerStateOf = (rootDir: string): OwnerState => {
   if (owner === undefined || owner.version !== 2 || owner.pid <= 0 || owner.root !== rootDir) {
     return { state: "invalid", owner: undefined, detail: "gateway owner record is invalid" }
   }
-  return { state: processAlive(owner.pid) ? "active" : "stale", owner, detail: "" }
+  return { state: alive(owner) ? "active" : "stale", owner, detail: "" }
 }
 
 /**
- * The process id of a gateway from before secrets were encrypted that runs on the root at a canonical path. After a
- * power cut its lock can name an id that another program has since: a gateway's command line always says `serve`.
+ * The process id of a gateway from before secrets were encrypted that runs on the root at a canonical path.
  */
 export const olderGateway = (rootDir: string): number | undefined => {
   const { state, owner } = ownerStateOf(rootDir)
-  if (state !== "active" || owner?.secrets !== 0) return undefined
-  return /(^|\s)serve(\s|$)/.test(processCommand(owner.pid) ?? "serve") ? owner.pid : undefined
+  return state === "active" && owner?.secrets === 0 ? owner.pid : undefined
 }
 
 /** Removes a lock left by a dead owner. */
-export const clearStale = (r: Root): Effect.Effect<void, FileSystemError> =>
-  Effect.suspend(() => (ownerState(r).state === "stale" ? sys(lockDir(r), () => removeAll(lockDir(r))) : Effect.void))
+export const clearStale = (r: Root): Effect.Effect<void> =>
+  Effect.sync(() => {
+    const { state, owner } = ownerState(r)
+    if (state === "stale" && owner !== undefined) takeFromDead(lockDir(r), owner)
+  })
 
 /** The owner's /health URL (wildcard hosts mapped to loopback). */
 export const healthURL = (o: Pick<Owner, "host" | "port">): string => {

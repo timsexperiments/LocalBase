@@ -4,9 +4,10 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import { Effect, Fiber } from "effect"
 import * as fs from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import * as L from "../../src/lease/lease.ts"
-import { cleanUpAfterAll, plant, resetEnv, run, tempRoot } from "../root/helpers.ts"
+import { takeAway } from "../../src/lease/place.ts"
+import { cleanUpAfterAll, plant, resetEnv, run, tempRoot, testEnv } from "../root/helpers.ts"
 
 cleanUpAfterAll()
 beforeEach(() => resetEnv())
@@ -111,6 +112,95 @@ describe("an operation", () => {
     expect(isHeld()).toBe(false)
   })
 })
+
+describe("a lease that a kill left behind", () => {
+  test.each<[string, (paths: L.OpPaths) => void]>([
+    ["without its owner's record", (paths) => fs.mkdirSync(paths.lock, { recursive: true })],
+    ["with a record half written", (paths) => void plant(join(paths.lock, "owner.json.0.tmp"), 0o600, "{")],
+    [
+      "while it was being changed",
+      (paths) => {
+        fs.mkdirSync(paths.mutation, { recursive: true })
+        plant(paths.owner, 0o600, "{}")
+        fs.rmSync(paths.owner)
+      }
+    ]
+  ])("%s goes to the next operation", async (_, leave) => {
+    const { root, paths, acquire, record, isHeld } = await freshRoot()
+    leave(paths)
+    const l = await acquire("next")
+    expect(record()).toMatchObject({ operation: "next", pid: process.pid })
+    await run(l.release)
+    expect([isHeld(), await run(L.held(root))]).toEqual([false, free])
+  })
+
+  test("by a gateway's start is no handoff to wait for", async () => {
+    const { root, paths } = await freshRoot()
+    fs.mkdirSync(paths.lock, { recursive: true })
+    const began = performance.now()
+    await run(L.serveInitialization(root, "11111111-2222-4333-8444-555555555555"))
+    expect(performance.now() - began).toBeLessThan(5000)
+  })
+
+  test("is free though another program has its owner's process id", async () => {
+    const { root, paths, acquire, record } = await freshRoot()
+    await acquire("dead")
+    fs.writeFileSync(paths.owner, JSON.stringify({ ...record(), processStart: "1.5" }))
+    expect([await run(L.held(root)), await run(L.running(root, "dead"))]).toEqual([free, false])
+    await acquire("next")
+    expect(record()["operation"]).toBe("next")
+  })
+
+  test("goes to only one of those that saw it", async () => {
+    const { paths, acquire, record } = await freshRoot()
+    const id = String((await acquire("dead")).id)
+    fs.writeFileSync(paths.owner, JSON.stringify({ ...record(), processStart: "1.5" }))
+    await acquire("next")
+    // One that read the dead owner's record before, and only now acts on it.
+    expect(takeAway(paths.lock, id)).toBe(false)
+    expect(record()["operation"]).toBe("next")
+  })
+
+  test("leaves things beside it for a day at most", async () => {
+    const { paths, acquire } = await freshRoot()
+    for (const name of ["old.candidate", "old.released", "new.abandoned"])
+      fs.mkdirSync(`${paths.lock}.${name}`, { recursive: true })
+    for (const name of ["old.candidate", "old.released"]) fs.utimesSync(`${paths.lock}.${name}`, 1, 1)
+    await run((await acquire("next")).release)
+    expect(fs.readdirSync(paths.dir)).toEqual([`${basename(paths.lock)}.new.abandoned`])
+  })
+})
+
+test("operations killed at any moment while others compete never block the root, and never hold it together", async () => {
+  const { root, paths, acquire } = await freshRoot()
+  const marker = join(tempRoot(), "..", "marker")
+  const said: Array<string> = []
+  let kills = 0
+  const worker = async (rounds: number) => {
+    for (let i = 0; i < rounds; i++) {
+      const p = Bun.spawn(["bun", join(import.meta.dir, "probe.ts"), root, marker], {
+        env: { ...process.env, ...testEnv },
+        stdout: "pipe",
+        stderr: "inherit"
+      })
+      const reader = p.stdout.getReader()
+      const first = await reader.read()
+      await Bun.sleep(Math.random() * 60)
+      p.kill("SIGKILL")
+      kills++
+      await p.exited
+      let text = new TextDecoder().decode(first.value)
+      for (let r = await reader.read(); !r.done; r = await reader.read()) text += new TextDecoder().decode(r.value)
+      said.push(...text.trim().split("\n"))
+    }
+  }
+  await Promise.all([worker(12), worker(12), worker(12)])
+  expect(kills).toBe(36)
+  expect(said.filter((line) => line !== "ready" && line !== "held")).toEqual([])
+  expect(said).toContain("held")
+  await run((await acquire("after them all")).release)
+  expect(L.isDir(paths.lock)).toBe(false)
+}, 120_000)
 
 describe("a lease handed to the gateway a service starts", () => {
   const TOKEN = "11111111-2222-4333-8444-555555555555"

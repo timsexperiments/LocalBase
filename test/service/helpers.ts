@@ -11,6 +11,7 @@ import { networkInterfaces, tmpdir } from "node:os"
 import { join } from "node:path"
 import { type Root, init } from "../../src/root/root.ts"
 import { ownerState } from "../../src/root/lock.ts"
+import { processStart } from "../../src/runtime/alive.ts"
 
 const dirs: Array<string> = []
 const cleanups: Array<() => void> = []
@@ -88,6 +89,7 @@ export const writeOwner = (r: Root, host: string, port: number) => {
       root: r.dir,
       rootHash: "the-root-hash",
       pid: process.pid,
+      processStart: processStart(process.pid),
       startedAt: "2026-11-10T00:00:00Z",
       host,
       port,

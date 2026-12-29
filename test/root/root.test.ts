@@ -238,14 +238,35 @@ describe("the gateway's lock", () => {
   })
 
   test("that can't be read may be one being made: it isn't taken, nor released", () => {
-    const { r, lockDir, ownerFile, release, damage } = locked()
+    const { r, lockDir, release, damage } = locked()
     damage()
     expect(R.ownerState(r).state).toBe("invalid")
     expect(fail(R.lock(r, "127.0.0.1", 1)).message).toBe(`another LocalBase gateway is starting on ${r.dir}`)
-    fs.rmSync(ownerFile)
-    expect(R.ownerState(r).state).toBe("unknown")
     ok(release)
     expect(fs.existsSync(lockDir)).toBe(true)
+  })
+
+  test("that a kill left without its owner's record is free at once", () => {
+    const { r, ownerFile } = locked()
+    fs.rmSync(ownerFile)
+    expect(R.ownerState(r).state).toBe("missing")
+    const release = ok(R.lock(r, "127.0.0.1", 28392))
+    expect(R.ownerState(r)).toMatchObject({ state: "active", owner: { port: 28392 } })
+    ok(release)
+    expect(fs.readdirSync(join(r.dir, "runtime")).filter((n) => n.startsWith("gateway.lock"))).toEqual([])
+  })
+
+  test("of a dead gateway whose process id another program has is stale, whichever version wrote it", () => {
+    const { r, ownerFile } = locked()
+    const { processStart, ...owner } = R.ownerState(r).owner!
+    expect(processStart).not.toBe("")
+    // This process has the id, but it started at another time, or is a test run and no gateway.
+    for (const record of [{ ...owner, processStart: "1.5" }, owner]) {
+      fs.writeFileSync(ownerFile, JSON.stringify(record))
+      expect(R.ownerState(r).state).toBe("stale")
+    }
+    ok(R.lock(r, "127.0.0.1", 28393))
+    expect(R.ownerState(r)).toMatchObject({ state: "active", owner: { port: 28393 } })
   })
 
   test("of a dead gateway is stale, and can be cleared", () => {

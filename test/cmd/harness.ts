@@ -22,6 +22,7 @@ import { dirname, join } from "node:path"
 import { app } from "../../src/cmd/app.ts"
 import { TestHost } from "../../src/cmd/env.ts"
 import { GIB } from "../../src/memory/estimate.ts"
+import { processStart } from "../../src/runtime/alive.ts"
 import * as Store from "../../src/store/store.ts"
 import type { HostProvider, Snapshot } from "../../src/memory/host.ts"
 import { cleanupStack, removeDir, tempDir } from "../fixture.ts"
@@ -170,6 +171,7 @@ export const writeOwner = (rootDir: string, port: number, over: Record<string, u
     root: rootDir,
     rootHash: "hash",
     pid: process.pid,
+    processStart: processStart(process.pid),
     startedAt: "2026-01-01T00:00:00Z",
     host: "127.0.0.1",
     port,

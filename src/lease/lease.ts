@@ -3,8 +3,7 @@
 /**
  * Root operations: commands that change a root (configure, service start, access and model management) hold a
  * lease, the directory `<coordination>/<rootHash>.operation.lock` with an `owner.json`. A short mutation lock
- * (`<lease>.mutation`, taken by renaming a candidate directory into place) serializes edits of the owner
- * record.
+ * (`<lease>.mutation`) serializes edits of the owner record. Both are taken and released in one step (place.ts).
  *
  * The file system calls are Node's synchronous ones inside effects, as in safefile: a check and the change it
  * guards happen back to back.
@@ -19,10 +18,17 @@ import { basename, isAbsolute, join } from "node:path"
 import { FileSystemError, writePrivateAtomicWith } from "../safefile/safefile.ts"
 import { marshal } from "../shared/json.ts"
 import { parseRFC3339 } from "../shared/time.ts"
+import { presence, processStart, stillRuns } from "../runtime/alive.ts"
+import { directoryId, isEmptyDir, place, release, sweep, takeAway } from "./place.ts"
 import { integer, recordDecoder, text } from "./record.ts"
+
+export { presence }
 
 /** How long a handed-off lease waits for the gateway to claim it. */
 export const HANDOFF_TTL_MS = 10_000
+
+/** How long a lease without an owner's record has to stay as it is before it counts as left behind. */
+const UNOWNED_MS = 3000
 
 /** How long a lease waits for another operation. */
 export const OPERATION_WAIT_LIMIT_MS = 10_000
@@ -35,6 +41,7 @@ const decodeOperationOwner = recordDecoder(
     root: text,
     rootHash: text,
     pid: integer,
+    processStart: text,
     startedAt: text,
     handoffToken: text,
     handoffExpiresAt: text
@@ -48,6 +55,8 @@ interface OperationOwner {
   readonly root: string
   readonly rootHash: string
   readonly pid: number
+  /** When that process started: another can have its id later. */
+  readonly processStart: string
   readonly startedAt: string
   readonly handoffToken: string
   readonly handoffExpiresAt: string
@@ -61,6 +70,7 @@ const ownerJSON = (o: OperationOwner) => ({
   root: o.root,
   rootHash: o.rootHash,
   pid: o.pid,
+  ...(o.processStart === "" ? {} : { processStart: o.processStart }),
   startedAt: o.startedAt,
   ...(o.handoffToken === "" ? {} : { handoffToken: o.handoffToken }),
   ...(o.handoffExpiresAt === "" ? {} : { handoffExpiresAt: o.handoffExpiresAt })
@@ -76,7 +86,9 @@ const valid = (o: OperationOwner): boolean =>
   o.startedAt !== "" &&
   (o.handoffToken === "") === (o.handoffExpiresAt === "")
 
-const decodeMutationOwner = recordDecoder(Schema.Struct({ version: integer, token: text, pid: integer }))
+const decodeMutationOwner = recordDecoder(
+  Schema.Struct({ version: integer, token: text, pid: integer, processStart: text })
+)
 
 /** A lease failure other than {@link OperationBusyError}. */
 export class LeaseError extends Data.TaggedError("LeaseError")<{ readonly message: string }> {}
@@ -131,19 +143,6 @@ export const operationPaths = (canonicalRoot: string): Effect.Effect<OpPaths> =>
 const errno = (e: unknown): string | undefined =>
   typeof e === "object" && e !== null && "code" in e && typeof e.code === "string" ? e.code : undefined
 
-/**
- * 1 present, 0 absent, -1 unknown (EPERM). The pid is cut to kill(2)'s 32-bit pid_t first; process.kill
- * refuses a pid outside that range instead of asking.
- */
-export const presence = (pid: number): 1 | 0 | -1 => {
-  try {
-    process.kill(pid | 0, 0)
-    return 1
-  } catch (e) {
-    return errno(e) === "ESRCH" ? 0 : -1
-  }
-}
-
 /** Whether nothing is at path. Other failures (ENOTDIR, EACCES) are not a lease mid-creation. */
 const ownerMissing = (path: string): boolean => {
   try {
@@ -166,6 +165,8 @@ const readRecord = <A>(path: string, decode: (raw: string) => Result.Result<A, s
 
 /** The owner record of a lease, if it can be read (valid or not). */
 const readOwner = (path: string): OperationOwner | undefined => readRecord(path, decodeOperationOwner)
+
+const alive = (o: { readonly pid: number; readonly processStart: string }): boolean => stillRuns(o.pid, o.processStart)
 
 export const isDir = (p: string): boolean => {
   try {
@@ -210,55 +211,51 @@ const ensurePrivateDir = (p: string): Effect.Effect<void, FileSystemError | Leas
 
 const nowISO = () => new Date().toISOString()
 
+/** A directory beside a lock that is ready to become it, with its owner's record on the disk. */
+const prepared = (lock: string, id: string, record: unknown, o: Options = {}) => {
+  const candidate = `${lock}.${id}.candidate`
+  return sys(candidate, () => fs.mkdirSync(candidate, 0o700)).pipe(
+    Effect.andThen(writeJSONAtomic(join(candidate, "owner.json"), record, o)),
+    Effect.tapError(() => Effect.sync(() => removeQuietly(candidate))),
+    Effect.as(candidate)
+  )
+}
+
 /** Runs fn holding the owner-record mutation lock. */
 const withMutation = <A, E, R>(
   p: OpPaths,
   fn: Effect.Effect<A, E, R>
 ): Effect.Effect<A, E | FileSystemError | LeaseError, R> =>
   Effect.gen(function* () {
-    const deadline = Date.now() + p.mutationWait
-    while (Date.now() < deadline) {
-      const token = randomUUID()
-      const candidate = `${p.mutation}.${token}.candidate`
-      yield* sys(candidate, () => fs.mkdirSync(candidate, 0o700))
-      yield* writeJSONAtomic(join(candidate, "owner.json"), { version: 1, token, pid: process.pid }).pipe(
-        Effect.tapError(() => Effect.sync(() => removeQuietly(candidate)))
-      )
-      let renameError: unknown
-      try {
-        fs.renameSync(candidate, p.mutation)
-      } catch (e) {
-        renameError = e
+    const token = randomUUID()
+    const record = { version: 1, token, pid: process.pid, processStart: processStart(process.pid) }
+    const owner = () => readRecord(join(p.mutation, "owner.json"), decodeMutationOwner)
+    const candidate = yield* prepared(p.mutation, token, record)
+    const taken = Effect.gen(function* () {
+      const deadline = Date.now() + p.mutationWait
+      while (Date.now() < deadline) {
+        if (yield* sys(p.mutation, () => place(candidate, p.mutation))) return true
+        const o = owner()
+        // Read again once its owner is known to be dead: until then that process could have released it.
+        if (o === undefined || o.version !== 1 || o.pid <= 0 || alive(o) || owner()?.token !== o.token)
+          yield* Effect.sleep(Duration.millis(10))
+        else takeAway(p.mutation, o.token)
       }
-      if (renameError === undefined) {
-        return yield* fn.pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (readRecord(join(p.mutation, "owner.json"), decodeMutationOwner)?.token === token)
-                removeQuietly(p.mutation)
-            })
-          )
+      return false
+    }).pipe(Effect.ensuring(Effect.sync(() => removeQuietly(candidate))))
+    if (yield* taken) {
+      return yield* fn.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (owner()?.token !== token) return
+            try {
+              release(p.mutation, token)
+            } catch {
+              // it goes with this process
+            }
+          })
         )
-      }
-      const code = errno(renameError)
-      removeQuietly(candidate)
-      if (code !== "EEXIST" && code !== "ENOTEMPTY") return yield* FileSystemError.from(p.mutation, renameError)
-      const o = readRecord(join(p.mutation, "owner.json"), decodeMutationOwner)
-      if (o !== undefined && o.version === 1 && o.pid > 0 && presence(o.pid) === 0) {
-        const abandoned = `${p.mutation}.${o.token}.abandoned`
-        let moved = false
-        try {
-          fs.renameSync(p.mutation, abandoned)
-          moved = true
-        } catch {
-          // someone else got there first
-        }
-        if (moved && readRecord(join(abandoned, "owner.json"), decodeMutationOwner)?.token === o.token) {
-          removeQuietly(abandoned)
-          continue
-        }
-      }
-      yield* Effect.sleep(Duration.millis(10))
+      )
     }
     return yield* new LeaseError({ message: `Timed out serializing LocalBase operation ownership for ${p.lock}.` })
   })
@@ -267,28 +264,18 @@ const withMutation = <A, E, R>(
  * Removes the lease of operationId when its owner is gone (or its handoff expired). Run it holding
  * the mutation lock.
  */
-const removeAbandonedLocked = (p: OpPaths, operationId: string): Effect.Effect<boolean, FileSystemError | LeaseError> =>
-  Effect.gen(function* () {
+const removeAbandonedLocked = (p: OpPaths, operationId: string): Effect.Effect<boolean> =>
+  Effect.sync(() => {
     const o = readOwner(p.owner)
     if (o === undefined || !valid(o) || o.operationId !== operationId) return false
     if (o.handoffExpiresAt !== "") {
       const t = parseRFC3339(o.handoffExpiresAt)
       if (t !== undefined && t > Date.now()) return false
-    } else if (presence(o.pid) !== 0) {
+    } else if (alive(o)) {
       return false
     }
-    const abandoned = `${p.lock}.${operationId}.abandoned`
-    try {
-      fs.renameSync(p.lock, abandoned)
-    } catch (e) {
-      if (errno(e) === "ENOENT") return false
-      return yield* FileSystemError.from(p.lock, e)
-    }
-    if (readOwner(join(abandoned, "owner.json"))?.operationId !== operationId) {
-      return yield* new LeaseError({ message: `Operation ownership changed while reclaiming ${p.lock}.` })
-    }
-    removeQuietly(abandoned)
-    return true
+    // Read again once its owner is known to be dead: until then that process could have released it.
+    return readOwner(p.owner)?.operationId === operationId && takeAway(p.lock, operationId)
   })
 
 /** A held root operation. */
@@ -298,7 +285,7 @@ export class Lease {
    * How a release removes the lease, and how often (ms) it tries again; tests replace them. remove
    * throws when it fails.
    */
-  remove: (path: string) => void = removeAll
+  remove: (path: string) => void = (path) => release(path, this.id)
   retry = 1000
 
   constructor(
@@ -377,6 +364,20 @@ export class Lease {
   }
 }
 
+/** The record of this process as the owner of a lease. */
+const newOwner = (canonicalRoot: string, operation: string): OperationOwner => ({
+  version: 1,
+  operationId: randomUUID(),
+  operation,
+  root: canonicalRoot,
+  rootHash: hash(canonicalRoot),
+  pid: process.pid,
+  processStart: processStart(process.pid),
+  startedAt: nowISO(),
+  handoffToken: "",
+  handoffExpiresAt: ""
+})
+
 /**
  * Takes the operation lease of a canonical root, waiting up to 10 s for another operation to
  * finish.
@@ -393,32 +394,14 @@ export const acquireOperationWith = Effect.fnUntraced(function* (
   const p = yield* operationPaths(canonicalRoot)
   yield* ensurePrivateDir(p.dir)
   const deadline = Date.now() + waitLimit(opts)
+  const owner = newOwner(canonicalRoot, operation)
+  sweep(p.lock)
+  const candidate = yield* prepared(p.lock, owner.operationId, ownerJSON(owner), opts)
+  yield* Effect.addFinalizer(() => Effect.sync(() => removeQuietly(candidate)))
   let invalidSince = 0
+  let unowned = { id: "", since: 0 }
   while (Date.now() < deadline) {
-    let mkdirError: unknown
-    try {
-      fs.mkdirSync(p.lock, 0o700)
-    } catch (e) {
-      mkdirError = e
-    }
-    if (mkdirError === undefined) {
-      const owner: OperationOwner = {
-        version: 1,
-        operationId: randomUUID(),
-        operation,
-        root: canonicalRoot,
-        rootHash: hash(canonicalRoot),
-        pid: process.pid,
-        startedAt: nowISO(),
-        handoffToken: "",
-        handoffExpiresAt: ""
-      }
-      yield* writeJSONAtomic(p.owner, ownerJSON(owner), opts).pipe(
-        Effect.tapError(() => Effect.sync(() => removeQuietly(p.lock)))
-      )
-      return new Lease(owner.operationId, p)
-    }
-    if (errno(mkdirError) !== "EEXIST") return yield* FileSystemError.from(p.lock, mkdirError)
+    if (yield* sys(p.lock, () => place(candidate, p.lock))) return new Lease(owner.operationId, p)
     const reclaimed = yield* withMutation(
       p,
       Effect.suspend(() => {
@@ -434,6 +417,10 @@ export const acquireOperationWith = Effect.fnUntraced(function* (
     if (o === undefined || !valid(o)) {
       if (ownerMissing(p.owner)) {
         invalidSince = 0
+        // Only an older version makes or removes a lease in steps. If nothing changes there for a while, it was killed.
+        const id = directoryId(p.lock)
+        if (id !== undefined && id !== unowned.id) unowned = { id, since: Date.now() }
+        else if (id !== undefined && Date.now() - unowned.since >= UNOWNED_MS && takeAway(p.lock, id)) continue
         yield* Effect.sleep(Duration.millis(25))
         continue
       }
@@ -452,7 +439,7 @@ export const acquireOperationWith = Effect.fnUntraced(function* (
   return yield* new OperationBusyError({
     message: `Timed out waiting to ${operation} LocalBase root ${canonicalRoot}; another LocalBase operation is still active or its owner cannot be verified.`
   })
-})
+}, Effect.scoped)
 
 /** The operation lease of a canonical root, released when the scope closes. */
 export const operationScoped = (canonicalRoot: string, operation: string) =>
@@ -476,6 +463,8 @@ const claimHandoff = (p: OpPaths, canonicalRoot: string, serviceToken: string) =
       Effect.gen(function* () {
         const waiting = { state: "waiting" as ClaimState, lease: undefined }
         if (!isDir(p.lock)) return { state: "missing" as ClaimState, lease: undefined }
+        // One without an owner is no handoff. Taking the lease the usual way deals with it.
+        if (ownerMissing(p.owner)) return { state: "missing" as ClaimState, lease: undefined }
         const o = readOwner(p.owner)
         if (
           o === undefined ||
@@ -492,17 +481,7 @@ const claimHandoff = (p: OpPaths, canonicalRoot: string, serviceToken: string) =
           return { state: "missing" as ClaimState, lease: undefined }
         }
         if (o.handoffToken !== serviceToken) return waiting
-        const claimed: OperationOwner = {
-          version: 1,
-          operationId: randomUUID(),
-          operation: "serve-initialize",
-          root: canonicalRoot,
-          rootHash: hash(canonicalRoot),
-          pid: process.pid,
-          startedAt: nowISO(),
-          handoffToken: "",
-          handoffExpiresAt: ""
-        }
+        const claimed = newOwner(canonicalRoot, "serve-initialize")
         yield* writeJSONAtomic(p.owner, ownerJSON(claimed))
         return { state: "claimed" as ClaimState, lease: new Lease(claimed.operationId, p, true) }
       })
@@ -542,10 +521,10 @@ export interface Holder {
  */
 export const held = (canonicalRoot: string): Effect.Effect<Holder> =>
   Effect.map(operationPaths(canonicalRoot), (p): Holder => {
-    if (!fs.existsSync(p.lock)) return { pid: 0, operation: "", held: false }
+    if (!fs.existsSync(p.lock) || isEmptyDir(p.lock)) return { pid: 0, operation: "", held: false }
     const o = readOwner(p.owner)
     if (o === undefined || !valid(o)) return { pid: 0, operation: "", held: true }
-    if (presence(o.pid) === 0) return { pid: 0, operation: "", held: false }
+    if (!alive(o)) return { pid: 0, operation: "", held: false }
     return { pid: o.pid, operation: o.operation, held: true }
   })
 
@@ -553,5 +532,5 @@ export const held = (canonicalRoot: string): Effect.Effect<Holder> =>
 export const running = (canonicalRoot: string, operation: string): Effect.Effect<boolean> =>
   Effect.map(operationPaths(canonicalRoot), (p) => {
     const o = readOwner(p.owner)
-    return o !== undefined && valid(o) && o.operation === operation && presence(o.pid) !== 0
+    return o !== undefined && valid(o) && o.operation === operation && alive(o)
   })
