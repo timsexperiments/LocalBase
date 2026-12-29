@@ -51,6 +51,7 @@ const says = {
   unopened: (name) => `${name} can’t be opened. It may have been moved, changed or taken away since it was chosen. Choose it again.`,
   swollen: (name) => `${name} unpacks to far more than its size, so reading it was stopped.`,
   unavailable: () => "The part of LocalBase that reads documents didn’t load. Check the connection and try again.",
+  model: (_, why) => why,
   empty: (name, _, { app }) => app ? `${name} has no text. If it holds pictures, such as scanned pages, the words in them can’t be read.` : `${name} has no readable text. It may be a scan, which holds pictures of pages and not their words, or its fonts can’t be read.`,
   noText: (name, pages, { app }, many) => {
     const why = app ? "blank, or hold only pictures or charts" : "blank or scanned, or in a font that can’t be read";
@@ -190,7 +191,7 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
         return await see.read(jpeg, halt.signal);
       } catch (e) {
         halt.signal.throwIfAborted();
-        throw new Error(e.message); // its code isn't one of ours
+        throw { code: "model", detail: e.message };
       } finally {
         pause();
         deadline += Date.now() - from;

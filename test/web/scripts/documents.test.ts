@@ -8,7 +8,9 @@ import { script } from "./support.ts"
 
 /** What page n holds. A text that ends in a question mark is one that lost some of itself. */
 type Read = (n: number, room: number) => string | Promise<string>
-let pages: { count: number; read: Read; ticked?: ReadonlyArray<number>; unsure?: boolean } = {
+/** The share of page n that pictures take up, or undefined for a blank page. */
+type Draw = (n: number) => number | undefined
+let pages: { count: number; read: Read; ticked?: ReadonlyArray<number>; unsure?: boolean; draw?: Draw } = {
   count: 0,
   read: () => ""
 }
@@ -39,6 +41,10 @@ mock.module(fileURLToPath(new URL("../../../assets/web/static/js/document-pdf.js
           })(),
           stopped
         ]),
+      draw: async (n: number) => {
+        const covered = pages.draw?.(n)
+        return covered === undefined ? { covered: 0 } : { covered, jpeg: n }
+      },
       close: () => void closed++
     }
   }
@@ -102,6 +108,73 @@ test("pages without text, and pages that fail, are named in the text and in a no
     "Some of the text on page 7 of a.pdf couldn’t be read.",
     "Page 5 of a.pdf couldn’t be read. Only the rest was."
   ])
+})
+
+const sighted = { name: "Seer", read: async (jpeg: number) => ({ text: `words of ${jpeg}`, partial: false }) }
+const unsighted = { advice: "Choose Seer." }
+
+test("a scanned page is read by a model that sees, and says so", async () => {
+  // 1 has words, 2 none, 3 a page number on a scan, 4 a caption beside a small picture, 5 is blank
+  pages = { count: 5, read: (n) => ["text", "", "- 3 -", "Fig. 1", ""][n - 1]!, draw: (n) => [0, 1, 0.9, 0.2][n - 1] }
+  const { text, notes, sections, scanned } = await read({ see: sighted })
+  const mark = "a scan, read by a model that can get words and numbers wrong"
+  expect(text).toBe(
+    [
+      "[Page 1]\n\ntext",
+      `[Page 2: ${mark}]\n\nwords of 2`,
+      `[Page 3: ${mark}]\n\n- 3 -\n\nwords of 3`,
+      "[Page 4]\n\nFig. 1",
+      "[Page 5: no readable text]"
+    ].join("\n\n")
+  )
+  expect(text.slice(sections[1].start, sections[1].end)).toBe("words of 2")
+  expect(scanned).toBe(true)
+  expect(notes[0]).toBe(
+    "Pages 2–3 of a.pdf are scans, read by Seer. It can get words wrong, and above all numbers. Check what matters in the file itself."
+  )
+})
+
+test("without a model that sees, scans are named with what to do", async () => {
+  pages = { count: 3, read: (n) => (n === 1 ? "text" : n === 2 ? "" : "- 3 -"), draw: (n) => (n === 1 ? 0 : 1) }
+  const { text, notes, scanned } = await read({ see: unsighted })
+  expect(text).toContain("[Page 2: a scan, not read]\n\n[Page 3: a scan, not read]\n\n- 3 -")
+  expect([scanned, notes]).toEqual([undefined, ["Pages 2–3 of a.pdf are scans, which weren’t read. Choose Seer."]])
+  pages = { count: 2000, read: () => "", draw: () => 1 }
+  await expect(read({ see: unsighted })).rejects.toThrow("a.pdf is a scan, which is pictures of pages. Choose Seer.")
+})
+
+test("ten scanned pages are read, and the rest are named without drawing each", async () => {
+  let drawn = 0
+  pages = { count: 40, read: () => "", draw: () => (drawn++, 1) }
+  const { text, notes } = await read({ see: sighted, maxBytes: 10_000 })
+  expect(text).toContain("words of 10\n\n[Page 11: a scan, not read]")
+  expect(notes[1]).toStartWith("Pages 11–40 of a.pdf weren’t read. LocalBase reads up to 10 scanned pages")
+  expect(drawn).toBe(20)
+})
+
+test("a scan the model was stopped in, or saw no words in, is told of", async () => {
+  hold("", "")
+  pages.draw = () => 1
+  const see = { name: "Seer", read: async (n: number) => ({ text: n === 1 ? "" : "half", partial: n === 2 }) }
+  const { text, notes } = await read({ see })
+  expect(text).toContain("[Page 1: no readable text]")
+  expect(text).toContain("wrong, some of its text could not be read]\n\nhalf")
+  expect(notes.length).toBe(3)
+})
+
+test("cancelling stops the model, and why the model can't run is what is said", async () => {
+  hold("")
+  pages.draw = () => 1
+  const controller = new AbortController()
+  const waits = (_: unknown, signal: AbortSignal) =>
+    new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("the request was stopped")))
+      controller.abort(new Error("cancelled"))
+    })
+  await expect(read({ signal: controller.signal, see: { name: "Seer", read: waits } })).rejects.toThrow("cancelled")
+  const refuses = () => Promise.reject(Object.assign(new Error("Not enough memory."), { code: "insufficient_memory" }))
+  await expect(read({ see: { name: "Seer", read: refuses } })).rejects.toThrow("Not enough memory.")
+  expect(closed).toBe(2)
 })
 
 test("sections say where each page's own words are, even words that look like a mark", async () => {
