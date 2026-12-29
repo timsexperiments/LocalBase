@@ -30,6 +30,7 @@ export const ALL_PAGES: ReadonlyArray<Page> = [
   { name: "connect", path: "/app/connect" },
   { name: "settings", path: "/app/settings" },
   { name: "usage", path: "/app/usage" },
+  { name: "tools", path: "/app/tools" },
   { name: "model", path: `/app/models/m/${CHAT}` },
   { name: "import", path: "/app/models/import" },
   { name: "backends", path: "/app/backends" },

@@ -19,7 +19,7 @@ import type { Tab } from "./tab.ts"
 const GLOBE = "[data-web-search]"
 const SHEET = `document.querySelector("dialog[open]")`
 const LAST = `document.querySelector("[data-messages] article:last-child")`
-const STEPS = `[...${LAST}.querySelectorAll("[aria-label='What was looked up'] li")].map((li) => li.textContent)`
+const STEPS = `[...${LAST}.querySelectorAll("[aria-label='What was done'] li")].map((li) => li.textContent)`
 const SOURCES = `[...(${LAST}.querySelector("[aria-label=Sources]")?.querySelectorAll("li") ?? [])].map((li) => li.textContent)`
 const LINKS = `[...${LAST}.querySelectorAll(".reply a")].map((a) => [a.textContent, a.href, a.target, a.rel, a.getAttribute("aria-label")].join(" "))`
 const ASKING = `${LAST}.querySelector("[data-web-ask]")`
