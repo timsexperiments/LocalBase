@@ -140,6 +140,10 @@ export const OFFICE_JOURNEYS: ReadonlyArray<Journey> = [
         await choose(name, bytes)
         const result = await first(question, chip)
         need(result.includes(where), `the first result for ${name} is ${result}`)
+        if (name === "boats.xlsx") {
+          const row = `[...document.querySelector("[data-results] li tr:last-child").cells].map((cell) => cell.textContent).join()`
+          need((await tab.evaluate(row)) === "1,The quokka came by ferry.", "the passage isn't drawn as a table")
+        }
         await tab.capture(`search-${name}`)
       }
     }

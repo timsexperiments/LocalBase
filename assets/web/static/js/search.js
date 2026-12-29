@@ -291,6 +291,16 @@ function drawResults() {
   $("[data-more]").hidden = results.shown >= results.hits.length;
 }
 
+// tableOf draws a passage that is rows of a document's table, or gives null for any other.
+function tableOf(text) {
+  const rows = text.split("\n");
+  if (!rows.every((row) => row.startsWith("| ") && row.endsWith(" |"))) return null;
+  const drawn = rows.filter((row) => !/^\|( --- \|)+$/.test(row)).map((row) =>
+    el("tr", {}, ...row.slice(1, -1).replaceAll("\\|", "\0").split("|").map((cell) => el("td", {}, cell.trim().replaceAll("\0", "|")))));
+  // It scrolls on its own, so a keyboard has to reach it.
+  return el("div", { class: "md-table", tabindex: "0", role: "group", "aria-label": "Table" }, el("table", {}, el("tbody", {}, ...drawn)));
+}
+
 // One result: where it came from, how close it is next to the others of this search (never a number),
 // its text, Show in text and Copy.
 function hitItem(hit) {
@@ -302,7 +312,7 @@ function hitItem(hit) {
     el("div", { class: "flex items-center gap-3 text-sm text-muted" },
       el("span", { class: "transcribe-meter w-12 shrink-0", role: "img", "aria-label": hit.word }, fill),
       el("span", { id: where }, [`Passage ${hit.passage + 1}`, passage.source, passage.section].filter(Boolean).join(" · "))),
-    el("p", { class: "whitespace-pre-wrap wrap-anywhere" }, passage.text),
+    tableOf(passage.text) ?? el("p", { class: "whitespace-pre-wrap wrap-anywhere" }, passage.text),
     el("div", { class: "flex flex-wrap gap-2" },
       el("button", { type: "button", class: "btn btn-quiet", "aria-haspopup": "dialog", "aria-describedby": where, "data-show-passage": String(hit.passage) }, "Show in text"),
       el("button", { type: "button", class: "btn btn-quiet", "aria-describedby": where, "data-copy-passage": String(hit.passage) }, "Copy")));
