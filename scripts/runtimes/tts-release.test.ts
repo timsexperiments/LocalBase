@@ -11,9 +11,9 @@ const provenance = JSON.stringify({
   sources: [
     {
       name: "llama.cpp",
-      tag: "b10419",
-      revision: "aee56b3abfeb134218fe5c496c329a1faac1ef28",
-      sha256: "43ed9540769b26a2f180e60d0f14ffd2eaef7f844ab12b40f5b7b6fa37a2c387",
+      tag: "b10839",
+      revision: "0cae43063cf15170e91a2ff4d034da0ecef4a1b2",
+      sha256: "5425569b37eb461bf82feba00f765fdb8624d7a0bf4719320282d6f0895f379f",
       url: "https://example.test/llama.cpp"
     }
   ],
@@ -37,7 +37,8 @@ const packagedFiles = {
   "SOURCE.tts-server.json": provenance,
   "LICENSE.cpp-httplib.txt": "license",
   "LICENSE.llama.cpp.txt": "license",
-  "LICENSE.nlohmann-json.txt": "license"
+  "LICENSE.nlohmann-json.txt": "license",
+  "LICENSE.rotate-bits.txt": "license"
 }
 const validate = (files: Record<string, Uint8Array | string>) =>
   validateTtsArchiveEntries(
@@ -49,7 +50,7 @@ test("an archive holds the binary, its provenance and every license", () => {
   expect<Uint8Array>(validate(packagedFiles)).toEqual(runtimeBinary("linux-x64"))
   const { "LICENSE.llama.cpp.txt": _, ...unlicensed } = packagedFiles
   expect(() => validate(unlicensed)).toThrow("three required license files")
-  const otherTag = provenance.replace("b10419", "b1")
+  const otherTag = provenance.replace("b10839", "b1")
   expect(() => validate({ ...packagedFiles, "SOURCE.tts-server.json": otherTag })).toThrow("source provenance")
 })
 

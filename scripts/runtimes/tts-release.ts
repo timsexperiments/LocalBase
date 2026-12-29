@@ -16,7 +16,12 @@ import { assertTtsReleaseAvailable, verifyPublishedTtsRelease } from "./tts-rele
 export const ttsTargetSchema = z.enum(["linux-x64", "macos-arm64"])
 export type TtsTarget = z.infer<typeof ttsTargetSchema>
 
-const licenseFiles = ["LICENSE.cpp-httplib.txt", "LICENSE.llama.cpp.txt", "LICENSE.nlohmann-json.txt"] as const
+const licenseFiles = [
+  "LICENSE.cpp-httplib.txt",
+  "LICENSE.llama.cpp.txt",
+  "LICENSE.nlohmann-json.txt",
+  "LICENSE.rotate-bits.txt"
+] as const
 
 export function validateTtsArchiveEntries(target: TtsTarget, entries: ArchiveEntry[]): Uint8Array {
   const expected = ["tts-server", "SOURCE.tts-server.json", ...licenseFiles].sort()
