@@ -28,6 +28,7 @@ describe("packaged README links", () => {
       [
         "[AI SDK](docs/ai-sdk.md) and [config](./docs/declarative-config.md#apply).",
         "[notes](docs/internals/) and ![logo](img/a.png 'Logo')",
+        '<picture><source srcset="img/b.png"><img src="img/a.png" alt="logo"></picture>',
         "[ref]: LICENSE"
       ].join("\n"),
       commit,
@@ -37,6 +38,7 @@ describe("packaged README links", () => {
       [
         `[AI SDK](${base}/blob/${commit}/docs/ai-sdk.md) and [config](${base}/blob/${commit}/docs/declarative-config.md#apply).`,
         `[notes](${base}/tree/${commit}/docs/internals) and ![logo](${base}/blob/${commit}/img/a.png 'Logo')`,
+        `<picture><source srcset="${base}/blob/${commit}/img/b.png"><img src="${base}/blob/${commit}/img/a.png" alt="logo"></picture>`,
         `[ref]: ${base}/blob/${commit}/LICENSE`
       ].join("\n")
     )
@@ -62,7 +64,7 @@ describe("packaged README links", () => {
     const source = readFileSync(join(import.meta.dir, "../../README.md"), "utf8")
     const out = packagedReadme(source, commit, repo)
     const unfenced = out.replace(/^(```|~~~)[\s\S]*?^\1/gm, "").replace(/`[^`\n]*`/g, "")
-    const targets = [...unfenced.matchAll(/\]\(([^)\s]+)/g)].map((m) => m[1]!)
+    const targets = [...unfenced.matchAll(/(?:\]\(|\ssrc(?:set)?=")([^)\s"]+)/g)].map((m) => m[1]!)
     expect(targets.length).toBeGreaterThan(5)
     for (const target of targets) expect(target).toMatch(/^(https?:|mailto:|#)/)
     expect(out).toContain(`${base}/blob/${commit}/docs/`)

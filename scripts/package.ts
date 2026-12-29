@@ -113,7 +113,11 @@ export function packagedReadme(markdown: string, commit: string, repo: string) {
       return line
         .split(/(`+[^`]*`+)/)
         .map((part, i) =>
-          i % 2 ? part : part.replace(/(\]\()([^()]*(?:\([^()]*\)[^()]*)*)(\))/g, (_, a, b, c) => a + rewrite(b) + c)
+          i % 2
+            ? part
+            : part
+                .replace(/(\]\()([^()]*(?:\([^()]*\)[^()]*)*)(\))/g, (_, a, b, c) => a + rewrite(b) + c)
+                .replace(/(\s(?:src|srcset)=")([^"]+)(")/g, (_, a, b, c) => a + absolute(b) + c)
         )
         .join("")
     })

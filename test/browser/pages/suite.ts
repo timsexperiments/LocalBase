@@ -88,7 +88,7 @@ const checkApp = async (lab: Lab, withJourneys: boolean, matrix: Matrix | undefi
   const signedIn = await travel(SIGN_IN.name, tab, () => SIGN_IN.run(setting))
   if (signedIn.failure !== undefined) throw new Error("signing in failed, so nothing else can run")
   const outcomes: Array<Outcome> = [signedIn]
-  if (process.env.E2E_PART === "screenshots") await takeScreenshots(tab)
+  if (process.env.E2E_PART === "screenshots") await takeScreenshots(tab, lab.dir)
   if (withJourneys) {
     for (const { name, run } of chosenJourneys()) outcomes.push(await travel(name, tab, () => run(setting)))
   }
