@@ -279,7 +279,7 @@ export function formatOf(code) {
   // Only the first part counts, for numbers above zero, without its literal text, colors and conditions.
   const [first] = code.replace(/\\.|"[^"]*"?|[_*]./g, "").split(";");
   const elapsed = /\[(h+|m+|s+)\]/i.test(first);
-  const bare = first.replace(/\[[^\]]*\]/g, "").replace(/general/i, "");
+  const bare = first.replace(/\[[^[\]]*\]/g, "").replace(/general/i, "");
   const time = elapsed || /[hs]/i.test(bare);
   const date = !elapsed && (/[yd]/i.test(bare) || (!time && /m/i.test(bare)));
   if (date || time) return { date, time, elapsed, digits: Math.min(3, /s\]?\.(0+)/i.exec(first)?.[1].length ?? 0) };

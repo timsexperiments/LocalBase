@@ -367,6 +367,17 @@ describe("numbers in Word", () => {
     expect(performance.now() - from).toBeLessThan(4000)
   })
 
+  test("an equation that is no paragraph's own keeps its place", async () => {
+    const one = (inside: string) => `<m:oMathPara><m:oMathParaPr/><m:oMath>${inside}</m:oMath></m:oMathPara>`
+    const body = [paragraph("a"), one(power(maths("10"), maths("6"))), one(`<m:rad><m:e>${maths("9")}</m:e></m:rad>`)]
+    const read = await word(docx(`${body.join("")}${paragraph("b")}`))
+    expect(read).toEqual({
+      text: "a\n\n10^(6)\n\n[equation left out]\n\nb",
+      partial: false,
+      notes: ["equations"]
+    })
+  })
+
   test("equations of older kinds are left out", async () => {
     const object = `<w:r><w:object><o:OLEObject ProgID="Equation.3"/></w:object></w:r>`
     const body = paragraph(`${run("1")}${field("EQ \\f(1,2)")}${run(" or 1")}${object}`)
@@ -408,6 +419,15 @@ describe("numbers in Word", () => {
     expect(await text(body)).toBe("3×4 = 12, 5 μg ≥ 2×2")
   })
 
+  test("a symbol nobody knows can be seen", async () => {
+    const sym = (font: string, char: string) => `<w:r><w:sym w:font="${font}" w:char="${char}"/></w:r>`
+    const old = run("\uf078", `<w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/>`)
+    const body = paragraph(
+      `${sym("Wingdings", "F078")}${run(" Yes ")}${sym("Wingdings", "F072")}${run(" No ")}${old}${sym("Wingdings", "F036")}${sym("Webdings", "F036")}${sym("Wingdings 3", "F036")}`
+    )
+    expect(await text(body)).toBe("☒ Yes ☐ No ☒\ufffd\ufffd\ufffd")
+  })
+
   test("the fields of old forms are read", async () => {
     const box = (inside: string) => field("FORMCHECKBOX", undefined, `<w:checkBox><w:sizeAuto/>${inside}</w:checkBox>`)
     const list = (inside: string, result?: string) =>
@@ -432,6 +452,23 @@ describe("numbers in Word", () => {
     const hidden = paragraph("<w:r/>", `${list}<w:rPr><w:vanish/></w:rPr>`)
     const deleted = `<w:tbl><w:tr><w:trPr><w:del/></w:trPr><w:tc>${item("gone")}</w:tc></w:tr></w:tbl>`
     expect(await text(`${item("one")}${picture}${picture}${hidden}${deleted}${item("four")}`)).toBe("1. one\n4. four")
+  })
+
+  test("an item that was deleted with all of its text doesn't count, and headers count for themselves", async () => {
+    const list = `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>`
+    const deleted = `<w:p><w:pPr>${list}<w:rPr><w:del/></w:rPr></w:pPr><w:del><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>`
+    const header = `<w:hdr xmlns:w="w">${item("top")}</w:hdr>`
+    const more = [{ name: "word/header1.xml", content: header }]
+    expect(await text([item("one"), deleted, "<w:p/>", item("two")].join(""), { header: "", more })).toBe(
+      "1. one\n2. two\n\nHeaders and footers:\n1. top"
+    )
+  })
+
+  test("a paragraph that is only there to end a section isn't counted, but one with a picture is", async () => {
+    const list = `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>`
+    const end = (inside: string) => `<w:p><w:pPr>${list}<w:sectPr/></w:pPr>${inside}</w:p>`
+    const body = [item("one"), end(""), item("two"), end("<w:r><w:drawing/></w:r>"), item("four"), end(run("five"))]
+    expect(await text(body.join(""))).toBe("1. one\n2. two\n4. four\n5. five")
   })
 
   test("levels start again, and are written, as their list says", async () => {
@@ -473,13 +510,27 @@ describe("numbers in Word", () => {
 
   test.each([
     [
-      `${run("Harbour Trust\t")}${run("Page ")}${field("PAGE", "3")}${run(" of ")}${field("NUMPAGES", "9")}`,
-      "Harbour Trust"
+      `${run("Harbour Trust\tPage ")}${field("PAGE", "3")}${run(" of ")}${field("NUMPAGES", "9")}`,
+      "Harbour Trust\tPage  of"
     ],
     [`<w:fldSimple w:instr=" PAGE ">${run("3")}</w:fldSimple>${run(" | Harbour 2")}`, "| Harbour 2"],
-    [`${run("Boats, page ")}${field("PAGE", "3")}${run(" of 9")}`, "Boats,"],
+    [`${run("Page ")}${field("PAGE", "3")}${run(" of ")}${field("NUMPAGES", "9")}`, ""],
     [`${run("- ")}${field("PAGE", "3")}${run(" -")}`, ""],
-    [`${run("Printed ")}${field("DATE", "14 May")}`, "Printed 14 May"]
+    [`${run("Printed ")}${field("DATE", "14 May")}`, "Printed 14 May"],
+    // What is typed beside it stays as it is.
+    [`${run("12 - 01 - 2015")}`, "12 - 01 - 2015"],
+    [
+      `${run("355 Attachment 3:")}${field("PAGE", "1")}${run("\t\t12 - 01 - 2015")}`,
+      "355 Attachment 3:\t\t12 - 01 - 2015"
+    ],
+    [`${run("Appendix 4-")}${field("PAGE", "1")}${run("\t2026 edition")}`, "Appendix 4-\t2026 edition"],
+    [`${run("Part 4")}${field("PAGE", "1")}${run("2026")}`, "Part 4 2026"],
+    [
+      `${field("PAGE", "1")}${run(" vom ")}${field("NUMPAGES", "2")}${run("   /   07.03.2020 13:20:47")}`,
+      "vom    /   07.03.2020 13:20:47"
+    ],
+    [`${run("Page ")}${field("PAGE", "1")}${run(" / 14 May 2026")}`, "Page  / 14 May 2026"],
+    [`${run("Seite ")}${field("PAGE", "1")}${run(" von 12.5 kg")}`, "Seite  von 12.5 kg"]
   ])("the numbers of pages aren't read from a header: %#", async (inside, expected) => {
     const header = `<w:hdr xmlns:w="w">${paragraph(inside)}</w:hdr>`
     const more = [{ name: "word/header1.xml", content: header }]
@@ -567,6 +618,12 @@ describe("Excel", () => {
     const more = [{ name: "xl/styles.xml", content: styles }]
     const data = `<row><c><v>0.021472222222222222</v></c></row>`
     expect((await sections(xlsx([{ name: "A", data }], { more }), "xlsx")).texts[0].text).toContain("00:30:55.2")
+  })
+
+  test("odd number formats take no time", () => {
+    const from = performance.now()
+    for (let i = 0; i < 20_000; i++) formatOf("[".repeat(990) + i)
+    expect(performance.now() - from).toBeLessThan(1000)
   })
 
   test("a row that doesn't say which it is goes by its cells", async () => {
@@ -741,6 +798,14 @@ describe("PowerPoint", () => {
       "(v) x",
       "5 x"
     ])
+  })
+
+  test("a list that changes its start or its look starts again", async () => {
+    const point = (look: string) => `<a:p><a:pPr><a:buAutoNum ${look}/></a:pPr>${words("x", ">")}</a:p>`
+    const [plain, seven, letters] = [`type="arabicPeriod"`, `type="arabicPeriod" startAt="7"`, `type="alphaLcParenR"`]
+    const list = shape([plain, plain, seven, seven, letters, letters].map(point).join(""))
+    const { texts } = await sections(pptx([{ shapes: list }]), "pptx")
+    expect(texts[0].text).toBe("1. x\n2. x\n7. x\n8. x\na) x\nb) x")
   })
 
   test("notes are read from a plain text box too, as LibreOffice writes them", async () => {

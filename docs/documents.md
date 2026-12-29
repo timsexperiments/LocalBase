@@ -13,7 +13,7 @@ Macros are ignored. For the older `.doc`, `.xls` and `.ppt`, open the file in Of
 
 ## What is read
 
-**Word:** headings, lists, tables, the text of links, footnotes, endnotes, text boxes and comments. The tick boxes and drop-down lists of old forms are read as ☒ or ☐ and the chosen entry. Headers and footers come once, at the end, without page numbers. Tracked changes are read as if you had accepted them all. Hidden text is left out. Text that is struck through is read like any other.
+**Word:** headings, lists, tables, the text of links, footnotes, endnotes, text boxes and comments. The tick boxes and drop-down lists of old forms are read as ☒ or ☐ and the chosen entry. Headers and footers come once, at the end. The number Word puts for the page is taken out of them, but not what is typed beside it, so "Page of" can stay behind. Tracked changes are read as if you had accepted them all. Hidden text is left out. Text that is struck through is read like any other.
 
 **Excel:** every sheet in order, as a table of the cells that hold something. Formulas are read as the results that were saved with them. If a file has none, as some programs leave them out, the formula itself is read and LocalBase says so. Dates are written as 2026-05-14, times with the fractions of a second their format shows, percentages with their sign, and codes such as 01234 with their zeros. Other number formats, such as currencies, aren't applied: you get the number itself. Hidden rows, columns and sheets are read too, and LocalBase names the hidden sheets. Notes and comments on cells, and text in shapes, aren't read.
 

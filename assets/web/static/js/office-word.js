@@ -52,10 +52,10 @@ export async function openWord(file, main) {
         for (const id of headers) {
           const path = relations.byId(id)?.path;
           if (!path || !file.has(path)) continue;
-          const edge = story({ ...options, references: undefined, repeated: true });
+          const edge = story({ ...options, references: undefined, repeated: true, lists: lists.counters() });
           await file.read(path, { child: (name) => (name === "hdr" || name === "ftr" ? edge.handler : undefined) });
           const text = edge.text();
-          if (/[^\s\d.|/–—-]/.test(text)) edges.add(text); // not just the page's number
+          if (!ONLY_PAGE.test(text)) edges.add(text);
         }
         if (edges.size) texts.push(`Headers and footers:\n${[...edges].join("\n\n")}`);
         return { text: clean(texts.filter(Boolean).join("\n\n")), partial: found.partial, notes: [...found.notes] };
@@ -114,9 +114,16 @@ function blocks(options) {
           options.found.partial = true; // another document inside this one
           return null;
         case "del": case "moveFrom": return null;
-        case "oMathPara": case "oMath":
-          options.found.notes.add("equations");
-          return null;
+        case "oMathParaPr": return null;
+        case "oMath":
+          settle();
+          return equation(options.take, (made) => {
+            if (made === null) {
+              options.found.notes.add("equations");
+              options.take(LEFT_OUT);
+            }
+            add(made ?? LEFT_OUT);
+          });
       }
     },
   };
@@ -140,6 +147,7 @@ function paragraph(options, before, { goOn, finish }) {
   const state = before ?? { text: "", boxes: [], style: undefined, list: {}, level: undefined };
   let removed = false; // the paragraph's end was deleted
   let hidden = false; // its end, and so its number if it has nothing else
+  let ends = false; // it ends a section
   const marks = shifted(take, (more) => (state.text += more), state.text);
   // Within a field's code there is no text. fields has those that are open.
   const outside = () => {
@@ -170,6 +178,9 @@ function paragraph(options, before, { goOn, finish }) {
     if (number) put(symbol(Number(number), font));
   };
   // The number of a page, which a header has on every page.
+  const putPage = () => {
+    if (outside()) marks.put(PAGE);
+  };
   const isPage = (code) => repeated && /^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b/i.test(code);
 
   const properties = {
@@ -181,7 +192,7 @@ function paragraph(options, before, { goOn, finish }) {
         case "numId": state.list.id ??= attribute("*:val"); return;
         case "del": case "moveFrom": removed = true; return;
         case "vanish": hidden = on(attribute); return;
-        case "sectPr": return edges(options);
+        case "sectPr": ends = true; return edges(options);
         case "pPrChange": return null; // as it was before a change
       }
     },
@@ -219,6 +230,7 @@ function paragraph(options, before, { goOn, finish }) {
     const inside = {
       end: flush,
       child(name, attribute) {
+        if (SEEN.includes(name)) state.holds = true;
         switch (name) {
           case "rPr": return { child: (name, attribute) => {
             if (name === "rStyle") own.style = attribute("*:val");
@@ -229,7 +241,7 @@ function paragraph(options, before, { goOn, finish }) {
           case "tab": case "ptab": text += "\t"; return null;
           case "br": case "cr": text += "\n"; return null;
           case "noBreakHyphen": text += "-"; return null;
-          case "sym": 
+          case "sym":
             flush();
             if (seen()) put(symbol(parseInt(attribute("*:char") ?? "", 16), attribute("*:font")), looks.shift || looks.position);
             return null;
@@ -248,7 +260,7 @@ function paragraph(options, before, { goOn, finish }) {
             if (type === "separate" && field) field.inCode = isPage(field.code);
             else if (type === "end" && field) {
               fields.pop();
-              if (isPage(field.code)) marks.put(PAGE);
+              if (isPage(field.code)) putPage();
               else if (!field.said) putInstead(field);
             }
             return;
@@ -292,7 +304,7 @@ function paragraph(options, before, { goOn, finish }) {
         case "fldSimple": {
           const code = (attribute("*:instr") ?? "").slice(0, 200);
           if (isPage(code)) {
-            marks.put(PAGE);
+            putPage();
             return null;
           }
           if (/^\s*(EQ|SYMBOL)\s/i.test(code)) {
@@ -306,13 +318,15 @@ function paragraph(options, before, { goOn, finish }) {
     },
     end() {
       marks.end();
-      if (removed) return goOn(state);
+      // With nothing left in it, it is gone, and so are its style and number.
+      if (removed) return goOn(state.text.trim() || state.holds || state.boxes.length ? state : null);
       const style = styles.get(state.style);
       const text = clean(repeated ? withoutPages(state.text) : state.text);
       const level = state.level ?? style?.level;
       const id = state.list.id ?? style?.listId;
-      // One with nothing in it, or only a picture, has a number too.
-      const marked = text || !(hidden || style?.looks.hidden) ? lists.next(id, state.list.level ?? lists.levelOf(id, state.style) ?? style?.listLevel ?? 0) : null;
+      // One with nothing in it, or only a picture, has a number too, but not one that is only there to end a section.
+      const counts = text || state.holds || !ends;
+      const marked = text || (counts && !(hidden || style?.looks.hidden)) ? lists.next(id, state.list.level ?? lists.levelOf(id, state.style) ?? style?.listLevel ?? 0) : null;
       const heading = level >= 0 && level < 9;
       const indent = "  ".repeat(marked?.level ?? 0);
       take((heading ? level + 2 : 0) + (marked ? marked.mark.length + (indent.length + 2) * text.split("\n").length : 0));
@@ -323,6 +337,9 @@ function paragraph(options, before, { goOn, finish }) {
     },
   };
 }
+
+// What a run can show besides text.
+const SEEN = ["drawing", "pict", "object", "br", "cr", "tab", "ptab", "sym"];
 
 function wordTable(options, add) {
   const rows = table(options.take);
@@ -429,11 +446,12 @@ function look(looks, name, attribute) {
   else if (name === "rFonts") looks.font = attribute("*:ascii") ?? attribute("*:hAnsi") ?? looks.font;
 }
 
-// Stands for a page's number until its paragraph is whole. No text has it.
+// Stands for a page's number until its paragraph is whole. No text has it. Only the number itself is taken
+// out: what is typed beside it, such as a date, can't be told from the number of pages.
 const PAGE = "\x01";
-const PAGE_WORDS = "pages?|pg\\.?|p\\.|seite|s\\.|página|pág\\.?|pagina|pag\\.?|strona|str\\.|strana|sida|side|sivu|страница|стр\\.|第";
-const PAGE_NUMBERS = new RegExp(`(?:(?<!\\p{L})(?:${PAGE_WORDS})\\s{0,9})?\x01(?:\\s{0,9}(?:of|von|de|di|av|af|van|z|sur|из|/|[页頁]\\s{0,3}共)\\s{0,9}(?:\x01|\\d{1,5}(?!\\d)))?\\s{0,3}[页頁]?`, "giu");
-const withoutPages = (text) => (text.includes(PAGE) ? text.replace(PAGE_NUMBERS, "") : text);
+const withoutPages = (text) => text.replace(/([^\s\x01])?\x01+(?=([^\s\x01])?)/g, (_, before = "", after) => (before && after ? `${before} ` : before));
+// A header left with only the words around that number says nothing.
+const ONLY_PAGE = /^(?:[\s|().,:/~–—-]|(?<!\p{L})(?:pages?|pg|p|seite|s|página|pág|pagina|pag|strona|str|strana|sida|side|sivu|страница|стр|of|von|de|di|av|af|van|z|sur|из)(?!\p{L})|[第页頁共])*$/iu;
 
 // formField reads what a tick box or a drop-down list of an old form holds, which isn't in its text.
 function formField(field) {

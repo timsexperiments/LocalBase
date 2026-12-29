@@ -9,7 +9,7 @@ const UPPER = { TM: "™", SM: "℠" };
 function marked(text, shift, before, after) {
   const core = text.trim();
   // Commas between footnote marks, ® and the like mean the same on the line, as does [1].
-  if (/^(?:[.,;:®©™℠†‡*°ºª′″'"()[\]]*|(?:\[[^[\]]*\])+)$/.test(core)) return text;
+  if (/^(?:[.,;:/®©™℠†‡*°ºª′″'"()[\]]*|(?:\[[^[\]]*\])+)$/.test(core)) return text;
   let shown = `${shift > 0 ? "^" : "_"}${/^\([^()]*\)$/.test(core) ? core : `(${core})`}`;
   if (shift > 0) {
     if (UPPER[core]) shown = UPPER[core];
@@ -85,18 +85,24 @@ const SYMBOL = {
   0xb9: "≠", 0xba: "≡", 0xbb: "≈", 0xbc: "…", 0xc6: "∅", 0xc7: "∩", 0xc8: "∪", 0xce: "∈", 0xcf: "∉", 0xd1: "∇", 0xd2: "®", 0xd3: "©", 0xd4: "™", 0xd5: "∏",
   0xd6: "√", 0xd7: "⋅", 0xd8: "¬", 0xd9: "∧", 0xda: "∨", 0xdb: "⇔", 0xdc: "⇐", 0xde: "⇒", 0xe2: "®", 0xe3: "©", 0xe4: "™", 0xe5: "∑", 0xf2: "∫",
 };
-// Of these only ticks, boxes, arrows and numbers in circles say something. The rest is ornament.
-const WINGDINGS = { 0x6f: "☐", 0xa8: "☐", 0xe0: "→", 0xfb: "✗", 0xfc: "✓", 0xfd: "☒", 0xfe: "☑" };
-const WINGDINGS_2 = { 0x4f: "✗", 0x50: "✓", 0x51: "☒", 0x52: "☑", 0x53: "☒", 0x54: "☒", 0xa3: "☐" };
+const WINGDINGS = {
+  0x28: "☎", 0x2a: "✉", 0x46: "☞", 0x4a: "☺", 0x4b: "😐", 0x4c: "☹", 0x6c: "●", 0x6d: "○", 0x6e: "■", 0x6f: "☐", 0x70: "☐", 0x71: "☐", 0x72: "☐", 0x73: "⬧", 0x74: "⧫",
+  0x75: "◆", 0x76: "❖", 0x77: "◆", 0x78: "☒", 0x9e: "·", 0x9f: "•", 0xa7: "▪", 0xa8: "☐", 0xab: "★", 0xd8: "➢", 0xdc: "➲", 0xdf: "←", 0xe0: "→", 0xe1: "↑", 0xe2: "↓", 0xe8: "➔",
+  0xef: "⇦", 0xf0: "⇨", 0xf1: "⇧", 0xf2: "⇩", 0xfb: "✗", 0xfc: "✓", 0xfd: "☒", 0xfe: "☑",
+};
+const WEBDINGS = { 0x61: "✓", 0x63: "☐", 0x67: "■", 0x72: "✗" };
+const WINGDINGS_2 = { 0x4f: "✗", 0x50: "✓", 0x51: "☒", 0x52: "☑", 0x53: "☒", 0x54: "☒", 0x96: "•", 0x97: "●", 0x98: "●", 0xa3: "☐" };
 
-const KNOWN = /^(symbol|wingdings|wingdings 2)$/i;
+const KNOWN = /^(symbol|wingdings|wingdings [23]|webdings)$/i;
 
-/** The character with this number in a symbol font, or U+FFFD when it isn't known. "" is for ornaments. */
+/** The character with this number in a symbol font, or U+FFFD when it isn't known, so that it can be seen that there is one. */
 export function symbol(code, font = "") {
   const n = code & 0xff;
-  if (/^wingdings$/i.test(font)) return n >= 0x80 && n <= 0x95 ? ` (${n < 0x8b ? n - 0x80 : n - 0x8b}) ` : WINGDINGS[n] ?? "";
-  if (/^wingdings 2$/i.test(font)) return WINGDINGS_2[n] ?? "";
-  if (/^(wingdings 3|webdings)$/i.test(font)) return "";
+  if (n === 0x20 && KNOWN.test(font)) return " ";
+  if (/^wingdings$/i.test(font)) return n >= 0x80 && n <= 0x95 ? ` (${n < 0x8b ? n - 0x80 : n - 0x8b}) ` : WINGDINGS[n] ?? "\ufffd";
+  if (/^wingdings 2$/i.test(font)) return WINGDINGS_2[n] ?? "\ufffd";
+  if (/^webdings$/i.test(font)) return WEBDINGS[n] ?? "\ufffd";
+  if (/^wingdings 3$/i.test(font)) return "\ufffd";
   if (!/^symbol$/i.test(font)) return code >= 32 && (code < 0xd800 || (code > 0xf8ff && code < 0xfffe)) ? String.fromCharCode(code) : "\ufffd";
   if (n >= 0x41 && n <= 0x5a) return GREEK[n - 0x41];
   if (n >= 0x61 && n <= 0x7a) return SMALL[n - 0x61];
@@ -104,7 +110,10 @@ export function symbol(code, font = "") {
 }
 
 /** Text as its font shows it: an m in Symbol is a μ, so that 5 μg isn't read as 5 mg. */
-export const withSymbols = (text, font = "") => (KNOWN.test(font) ? text.replace(/[!-~\xa1-\xff\uf020-\uf0ff]/g, (c) => symbol(c.charCodeAt(0), font) || (c < "\uf000" ? c : "")) : text);
+export const withSymbols = (text, font = "") => (KNOWN.test(font) ? text.replace(/[!-~\xa1-\xff\uf020-\uf0ff]/g, (c) => {
+  const shown = symbol(c.charCodeAt(0), font);
+  return shown === "\ufffd" && c < "\uf000" ? c : shown;
+}) : text);
 
 // --- equations -----------------------------------------------------------------------------
 

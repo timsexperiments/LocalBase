@@ -139,7 +139,12 @@ function paragraphs({ take, found }, points = false) {
           text = clean(text);
           counts.length = Math.min(counts.length, typeof mark === "number" ? level + 1 : level);
           if (!text) return;
-          if (typeof mark === "number") mark = autoNumber((counts[level] = (counts[level] ?? mark - 1) + 1), type);
+          if (typeof mark === "number") {
+            // Paragraphs of one level, type and start are one sequence.
+            let count = counts[level];
+            if (count?.type !== type || count.start !== mark) count = counts[level] = { type, start: mark, next: mark };
+            mark = autoNumber(count.next++, type);
+          }
           mark ??= points || level ? "-" : "";
           take(mark ? 2 * level + mark.length + 2 : 1);
           lines.push({ text, mark, level });
