@@ -2,7 +2,7 @@
   "format": "localbase-catalog-feed",
   "schemaVersion": 2,
   "minReaderVersion": 2,
-  "sha256": "99b1d63fc899a2c87e5df079bdb92fa87f1eaed6cf6cd3b626fe1e8c94b4bdf3",
+  "sha256": "8cc4b4095e1325b4bb8f2d1d2b2cdc4703587c5476bee128f64057ead12f77e5",
   "models": [
     {
       "modelId": "qwen3.5-4b-q4_k_m",
@@ -3415,6 +3415,18 @@
       "modelId": "qwen3.5-4b-vision-q4_k_m",
       "kind": "llm",
       "status": "qualified",
+      "memoryPeaks": [
+        {
+          "variant": "Q4_K_M",
+          "launchShape": "ctx=8192;slots=1;kv=q8_0/q8_0",
+          "peakBytes": 4774722273,
+          "backendAcceleratorBytes": 4191472845,
+          "hostBufferBytes": 583249428,
+          "peakRssBytes": 4079435776,
+          "measuredAt": "2026-12-29",
+          "hardware": "Apple M4 Max 64 GiB, macOS 26"
+        }
+      ],
       "recipe": {
         "modelId": "qwen3.5-4b-vision-q4_k_m",
         "files": [
