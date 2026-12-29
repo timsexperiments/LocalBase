@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** People's own tools through the gateway: whose they are, where they reach, and what runs without asking. */
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, onTestFinished, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
-import { join } from "node:path"
 import { DEFAULT_KEY_SCOPES } from "../../../src/auth/auth.ts"
+import { keyFileOf } from "../../../src/secrets/vault.ts"
 import { makeServers, TOOLS } from "../../tools/servers.ts"
 import { outcome } from "../admin/admin.ts"
 import { type Answer, type Gateway, newGateway, person, PROVIDER } from "../gatewaytest.ts"
@@ -289,7 +289,10 @@ test("a secret that can't be encrypted or read isn't saved or sent, and the page
   const g = await newGateway()
   const server = await add(g, serve().address, { secret: SECRET })
   const other = await add(g, serve().address, { secret: "another-secret" })
-  fs.writeFileSync(join(g.root.dir, "encryption.json"), `{"version":1,"key":"0000000000000000"}`, { mode: 0o600 })
+  // The tests of one run share this key, so it goes back.
+  const key = await Effect.runPromise(keyFileOf(g.root.dir))
+  fs.renameSync(key, `${key}.away`)
+  onTestFinished(() => fs.renameSync(`${key}.away`, key))
   const refused = await ask(g, owner, "POST", "", { name: "Two", address: serve().address, secret: "another-secret" })
   expect(outcome(refused)).toBe("409 secrets_key_unavailable")
   expect(refused.json.error.message).toContain("local-base doctor")
