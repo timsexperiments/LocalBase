@@ -27,7 +27,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Pin a chat** to the top of the list, and **continue in a new chat** from any reply.
 - **Chat's model list says more:** which models read images or use tools, and whether each fits in memory now.
 - **Dictation in Chat gets names right.** The transcription model is told the names and unusual words in your draft and recent messages. They go nowhere else.
-- **Qwen3.5 4B Vision** in the catalog: a small chat model that also reads pictures, for computers with 8 to 16 GB of memory. If you have Qwen3.5 4B, only the 367 MB for pictures is downloaded. The two share the rest.
+- **Qwen3.5 4B Vision** in the catalog: a small chat model that also reads pictures. It asks for 5 GiB of memory, so a Mac with 16 GB can run it. If you have Qwen3.5 4B, only the 367 MB for pictures is downloaded. The two share the rest.
 - **Whisper Large V3 Turbo (compact)** in the catalog, now the best transcription model for most computers. It is a third of the size of the full one.
 - **Models and Transcribe say when your transcription model has left the catalog** and more accurate ones are available. Nothing is switched for you.
 - **A seed for videos:** `POST /v1/videos` takes a `seed`, and the AI SDK adapter passes it on. Without one, the model's own seed is used, as before.
