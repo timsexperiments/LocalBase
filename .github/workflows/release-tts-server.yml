@@ -11,6 +11,7 @@ on:
       - scripts/runtimes/smoke-server.ts
       - scripts/runtimes/tts-release.ts
       - scripts/runtimes/tts-release.test.ts
+      - scripts/runtimes/tts-licenses/**
       - scripts/runtimes/tts-release/**
       - scripts/runtimes/tts-server/**
       - scripts/runtimes/sd-release/archive-reader.ts
@@ -83,7 +84,7 @@ jobs:
           tar -czf tts-server-linux-x64.tar.gz -C build-tts-server \
             tts-server SOURCE.tts-server.json \
             LICENSE.llama.cpp.txt LICENSE.cpp-httplib.txt LICENSE.nlohmann-json.txt \
-            LICENSE.llamafile.txt LICENSE.rotate-bits.txt
+            LICENSE.llamafile.txt LICENSE.rotate-bits.txt LICENSE.borrowed-code.txt
           mkdir -p "$RUNNER_TEMP/tts-linux-x64"
           bun run scripts/runtimes/tts-release.ts qualify-archive \
             --target linux-x64 --archive tts-server-linux-x64.tar.gz \
@@ -133,7 +134,7 @@ jobs:
           zip -j ../tts-server-macos-arm64.zip \
             tts-server SOURCE.tts-server.json \
             LICENSE.llama.cpp.txt LICENSE.cpp-httplib.txt LICENSE.nlohmann-json.txt \
-            LICENSE.llamafile.txt LICENSE.rotate-bits.txt
+            LICENSE.llamafile.txt LICENSE.rotate-bits.txt LICENSE.borrowed-code.txt
       - name: Qualify canonical archive
         if: github.event_name != 'workflow_dispatch'
         run: |

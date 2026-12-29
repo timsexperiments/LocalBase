@@ -17,6 +17,7 @@ export const ttsTargetSchema = z.enum(["linux-x64", "macos-arm64"])
 export type TtsTarget = z.infer<typeof ttsTargetSchema>
 
 const licenseFiles = [
+  "LICENSE.borrowed-code.txt",
   "LICENSE.cpp-httplib.txt",
   "LICENSE.llama.cpp.txt",
   "LICENSE.llamafile.txt",

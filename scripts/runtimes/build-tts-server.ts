@@ -97,7 +97,8 @@ async function main() {
     [join(sourcePath, "LICENSE"), "LICENSE.llama.cpp.txt"],
     [join(sourcePath, "vendor/cpp-httplib/LICENSE"), "LICENSE.cpp-httplib.txt"],
     [join(sourcePath, "licenses/LICENSE-jsonhpp"), "LICENSE.nlohmann-json.txt"],
-    [join(sourcePath, "vendor/hash/rotate-bits/LICENSE.md"), "LICENSE.rotate-bits.txt"]
+    [join(sourcePath, "vendor/hash/rotate-bits/LICENSE.md"), "LICENSE.rotate-bits.txt"],
+    [join(workspace, "scripts/runtimes/tts-licenses/LICENSE.borrowed-code.txt"), "LICENSE.borrowed-code.txt"]
   ]
   for (const [input, output] of licenses) {
     await Bun.write(join(root, output), Bun.file(input))

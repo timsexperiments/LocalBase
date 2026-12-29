@@ -35,6 +35,7 @@ test("tts-server is registered beside llama-tts exactly once", () => {
 const packagedFiles = {
   "tts-server": runtimeBinary("linux-x64"),
   "SOURCE.tts-server.json": provenance,
+  "LICENSE.borrowed-code.txt": "license",
   "LICENSE.cpp-httplib.txt": "license",
   "LICENSE.llama.cpp.txt": "license",
   "LICENSE.llamafile.txt": "license",
@@ -50,7 +51,7 @@ const validate = (files: Record<string, Uint8Array | string>) =>
 test("an archive holds the binary, its provenance and every license", () => {
   expect<Uint8Array>(validate(packagedFiles)).toEqual(runtimeBinary("linux-x64"))
   const { "LICENSE.llama.cpp.txt": _, ...unlicensed } = packagedFiles
-  expect(() => validate(unlicensed)).toThrow("5 required license files")
+  expect(() => validate(unlicensed)).toThrow("6 required license files")
   const otherTag = provenance.replace("b10839", "b1")
   expect(() => validate({ ...packagedFiles, "SOURCE.tts-server.json": otherTag })).toThrow("source provenance")
 })
