@@ -76,7 +76,6 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Fixed
 
-- **The commands that put back a secret work as printed.** After a restore, and in `local-base secrets status`, they left out the data directory, so one for another directory changed the default one. Those for a sign-in provider and for email left out options they need.
 - **Models you add can use tools.** Chat said that none of them could, so they never searched the web or made pictures. Their tool use, reasoning and what they can be shown now come from the file's chat template and from the engine, also for models added before. Where neither says, LocalBase says it isn't known instead of refusing. Over the API, imported models in `GET /_localbase/models` gain `toolCalling`, `capabilities` and `inputModalities`, those in `GET /v1/models` gain `capabilities`, and a request with tools is refused only for a model known not to use them.
 - **A quick click on a form can no longer put what you typed in the page's address.** Pressing a button in the instant before a page was ready, or just after an answer, could send a form the plain way, and with it a Hugging Face token or a password.
 - **Chat stays still while you type on an iPhone.** The message box could jump to the top of the screen and back on every key. In Decisions, the question could scroll out of view, and the bar with Decide could sit in the middle of the page instead of above the keyboard. Boxes that grow with their text no longer move what is around them.
@@ -102,6 +101,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **"Vary" on a picture is now "Another",** which is what it does: the same words with a new seed.
 - **Recent on Studio starts with what was made or is being made,** ahead of runs that failed or were stopped.
 - **One person's recordings and pictures no longer push out someone else's** in Studio. The 48 results kept are now counted for each person. When memory for all of them is full, whoever holds the most loses their oldest.
+- **The commands that put back a secret work as printed.** After a restore, and in `local-base secrets status`, they left out the data directory, so one for another directory changed the default one. Those for a sign-in provider and for email left out options they need.
 
 ## [0.0.1] - Unreleased
 
