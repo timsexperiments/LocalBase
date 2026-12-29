@@ -21,15 +21,13 @@ let seconds: number
 let stated: number
 /** What the file says once the player has jumped to its end. */
 let atEnd: number | undefined
-/** The waits that were asked for. They pass at once. */
-let waits: Array<number | undefined>
 let channels: Array<Float32Array> | undefined
 let pieces: Array<[from: number, seconds: number]>
 /** What the model says of the sound between two times. */
 let hears: (from: number, to: number) => ReadonlyArray<Segment> | Error
 
 beforeEach(() => {
-  ;[seconds, stated, atEnd, waits, channels, pieces, hears] = [100, 100, undefined, [], undefined, [], () => []]
+  ;[seconds, stated, atEnd, channels, pieces, hears] = [100, 100, undefined, undefined, [], () => []]
   globals({
     Audio: class {
       duration = stated
@@ -43,10 +41,6 @@ beforeEach(() => {
         if (atEnd !== undefined) this.duration = atEnd
         queueMicrotask(() => this.ondurationchange({ type: "durationchange" }))
       }
-    },
-    setTimeout: (done: () => void, ms?: number) => {
-      waits.push(ms)
-      return realTimeout(done, 1)
     },
     OfflineAudioContext: class {
       async decodeAudioData() {
@@ -80,6 +74,20 @@ beforeEach(() => {
     }
   })
 })
+
+/**
+ * From now on, waits of `ms` pass at once. Gives how many were asked for. Other code in this process may ask for
+ * some too, so a test can count on there being one, but not on there being no more.
+ */
+const skipWaits = (ms: number) => {
+  let asked = 0
+  const quick = (done: () => void, wait?: number) => {
+    if (wait === ms) asked++
+    return realTimeout(done, wait === ms ? 1 : wait)
+  }
+  globals({ setTimeout: quick })
+  return () => asked
+}
 
 /** A model that hears a sentence every ten seconds. */
 const steady = (from: number, to: number) => {
@@ -201,10 +209,15 @@ test.each([429, 502, 503])(
   "a part that fails with %d, which passes, is asked for once more after a few seconds",
   async (cause) => {
     let failures = 1
-    hears = (from, to) => (from && failures-- > 0 ? new Error("Restarting.", { cause }) : steady(from, to))
+    let waited = () => 0
+    hears = (from, to) => {
+      if (!from || failures-- <= 0) return steady(from, to)
+      waited = skipWaits(5000)
+      return new Error("Restarting.", { cause })
+    }
     expect((await attach()).added[0].text).toContain("[1:30] Said at 90")
     expect(pieces.map(([from]) => from)).toEqual([0, 45, 45])
-    expect(waits.filter((ms) => ms === 5000).slice(1)).toEqual([5000]) // the first is for the length
+    expect(waited()).toBeGreaterThan(0)
     failures = 2
     expect((await attach()).notes[1]).toContain("Only the first 0:45 of talk.m4a was written out, of 1:40. Restarting.")
   }
@@ -216,7 +229,6 @@ test("Cancel also ends the wait before the second try", async () => {
     queueMicrotask(() => realTimeout(() => controller.abort(new Error("cancelled")), 5))
     return new Error("Restarting.", { cause: 503 })
   }
-  globals({ setTimeout: (done: () => void, ms?: number) => realTimeout(done, ms) })
   await expect(attach({ signal: controller.signal })).rejects.toThrow("cancelled")
   expect(pieces.length).toBe(1)
 })
@@ -261,8 +273,10 @@ describe("a file that doesn't say how long it is", () => {
   test("and still doesn't then, is unpacked only when it is small", async () => {
     stated = Infinity
     hears = steady
+    skipWaits(30_000)
     await expect(attach({}, large())).rejects.toThrow("can’t tell how long memo.webm is without unpacking all of it")
     expect(pieces).toEqual([])
+    skipWaits(5000)
     expect((await attach({}, file("memo.webm"))).added.length).toBe(1)
   })
 })
@@ -300,7 +314,14 @@ test.each<[string, () => void, string]>([
     () => (stated = 5401),
     "talk.m4a is 1:30:01 long. A recording can be up to 90 minutes."
   ],
-  ["is too long, though it doesn't say so", () => ([stated, seconds] = [Infinity, 5401]), "is 1:30:01 long"],
+  [
+    "is too long, though it doesn't say so",
+    () => {
+      skipWaits(5000)
+      ;[stated, seconds] = [Infinity, 5401]
+    },
+    "is 1:30:01 long"
+  ],
   ["can't be decoded", () => (seconds = -1), "This browser can’t read the sound in talk.m4a."],
   ["has no speech", () => {}, "No speech was heard in talk.m4a, so there is nothing to attach."]
 ])("one that %s is refused with the reason", async (_, arrange, why) => {
