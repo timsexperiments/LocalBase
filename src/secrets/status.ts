@@ -134,7 +134,7 @@ export const secretsNotices = (s: SecretsStatus): Array<string> => {
   if (s.asText.length > 0) {
     lines.push(
       s.problem === ""
-        ? `Not encrypted yet: ${s.asText.join(", ")}. ${s.databaseText ? "The next start of the gateway does it." : "The gateway does it, ${Duration.toMinutes(FILES_AFTER)} minutes after its first start."}`
+        ? `Not encrypted yet: ${s.asText.join(", ")}. ${s.databaseText ? "The next start of the gateway does it." : `The gateway does it, ${Duration.toMinutes(FILES_AFTER)} minutes after its first start.`}`
         : `Not encrypted for that reason, and still stored as text: ${s.asText.join(", ")}.`
     )
   }

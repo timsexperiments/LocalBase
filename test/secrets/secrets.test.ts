@@ -88,7 +88,9 @@ describe("no file of a root holds a secret as text", () => {
     // The files wait, so that an updater can put the version before back.
     expect(leaks(h.root).length).toBe(3)
     expect(await used(h)).toEqual(SECRETS)
-    expect(secretsNotices(await status(h)).join()).toContain("Not encrypted yet: OIDC client secret (idp)")
+    const said = secretsNotices(await status(h)).join()
+    expect(said).toContain("Not encrypted yet: OIDC client secret (idp)")
+    expect(said).toContain("The gateway does it, 10 minutes after its first start.")
     await h.run(encryptFiles(h.root))
     expect(leaks(h.root)).toEqual([])
     expect(await used(h)).toEqual(SECRETS)
