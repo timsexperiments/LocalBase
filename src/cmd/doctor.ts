@@ -10,9 +10,8 @@ import { abandoned } from "../backup/layout.ts"
 import type { Ctx } from "../cli/cli.ts"
 import { applyEnv } from "../conf/env.ts"
 import { publicConfig } from "../conf/conf.ts"
-import { environment, valueOf } from "../conf/environment.ts"
 import { type GPUMemory, detectSpecs, gpuMemoryNow, plannedGpu, type Specs, specsJson } from "../memory/specs.ts"
-import { hardwareStatus } from "../memory/status.ts"
+import { hardwareStatus, type UnusableGpu } from "../memory/status.ts"
 import { formatGiB } from "../meta/labels.ts"
 import { isObject } from "../shared/guards.ts"
 import { struct } from "../shared/json.ts"
@@ -29,7 +28,7 @@ import { type Cmd, shownPath } from "./common.ts"
 import type { Env } from "./env.ts"
 import { readEnvKeepingProblems } from "./readenv.ts"
 import { reportLogOutages } from "./service.ts"
-import { hasPinnedRuntime } from "../runtime/binaries.ts"
+import { hasPinnedRuntime, ownPrograms } from "../runtime/binaries.ts"
 import { unusableGpu } from "../runtime/hostPlacement.ts"
 import { missingLibraryLines } from "../runtime/linuxLibraries.ts"
 import { errorText } from "../shared/errors.ts"
@@ -62,9 +61,9 @@ export const reportBrowserAccess = (c: Ctx, e: Env) =>
 
 /**
  * doctor's GPU lines, with where CPU/GPU placement applies: planned against an NVIDIA
- * GPU's free memory, not applicable on unified memory. `unusable` names a GPU the installed engine can't use.
+ * GPU's free memory, not applicable on unified memory.
  */
-export const gpuLines = (s: Specs, gpus: ReadonlyArray<GPUMemory>, unusable?: string): Array<string> => {
+export const gpuLines = (s: Specs, gpus: ReadonlyArray<GPUMemory>, unusable?: UnusableGpu): Array<string> => {
   const lines = ["GPU: " + s.gpuName]
   if (s.osName === "Windows" && s.nvidiaGpus.length === 0)
     return ["Placement: Windows x64 uses the CPU and system memory."]
@@ -83,7 +82,7 @@ export const gpuLines = (s: Specs, gpus: ReadonlyArray<GPUMemory>, unusable?: st
         "Placement: CUDA_VISIBLE_DEVICES names no GPU here, so chat models run on the CPU. Set it to a GPU's number or UUID."
       )
     } else if (unusable !== undefined) {
-      lines.push(`Placement: chat, embedding and transcription models run on the CPU. ${cannotUse(unusable)}`)
+      lines.push(`Placement: ${unusable.models} models run on the CPU. ${cannotUse(unusable.name)}`)
     } else if (s.nvidiaGpus.length > 1) {
       lines.push(
         `Placement: LocalBase uses only one GPU${planned === undefined ? "" : `, GPU ${planned.index}`}. To use another, set CUDA_VISIBLE_DEVICES to its number or UUID.`
@@ -127,9 +126,9 @@ export const doctorCommand = (): Cmd => ({
         c.info`CPU: ${s.cpuModel}`
         c.info`RAM: ${s.ramGb} GiB`
         const gpus = yield* gpuMemoryNow
-        const engine = { runtimesDir: e.root.runtimesDir, llamaServer: yield* valueOf(environment.llamaServer) }
         // Windows has no Vulkan engine.
-        const unusable = s.osName === "Windows" ? undefined : (yield* unusableGpu(engine, gpus))?.name
+        const unusable =
+          s.osName === "Windows" ? undefined : yield* unusableGpu(e.root.runtimesDir, yield* ownPrograms, gpus)
         for (const l of gpuLines(s, gpus, unusable)) c.info`${l}`
         if (problem === "") c.info`Parallel Slots: ${e.config.parallel}`
         const telemetry = yield* resolveOtelWithEnvironment(

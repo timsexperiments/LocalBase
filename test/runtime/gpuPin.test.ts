@@ -2,15 +2,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A computer with several NVIDIA GPUs: every backend is held to the one its model was planned for.
 import { expect, test } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
+import { TestClock } from "effect/testing"
+import { existsSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { definition } from "../../src/backends/definition.ts"
 import { plannedGpu } from "../../src/memory/specs.ts"
 import { bearerKey } from "../../src/runtime/access.ts"
 import type { LaunchCommand } from "../../src/runtime/backend.ts"
 import { onPlannedGpu } from "../../src/runtime/gpuPin.ts"
+import { unusableGpu } from "../../src/runtime/hostPlacement.ts"
 import type { Target } from "../../src/runtime/target.ts"
 import { setEnv } from "../effects.ts"
 import { ensureFakeBackend } from "../fixture.ts"
+import { tempDir } from "../tempDirs.ts"
 import { nvidiaGpu, vulkanGpus } from "../memory/gpus.ts"
 import { controller, failureOf, MODEL_A, newTestLLM, run, StepHost, use } from "./llmtest.ts"
 import { capture } from "./logs.ts"
@@ -43,11 +48,12 @@ test.each<[string, string | undefined, number | undefined]>([
 
 const LISTED = ["--device", "Vulkan0"]
 const WHISPER = "localbase-whisper-gpu-pci-v1"
+const IMAGE = "localbase-sd-gpu-pci-v1"
 test.each<[string, string, string, ReadonlyArray<string>]>([
   ["llama-server/v1", "vulkan", "", LISTED],
   ["tts-server/v1", "vulkan", "", LISTED],
   ["whisper-server/v1", "vulkan", WHISPER, ["--require-gpu-pci", a10.pci]],
-  ["sd-server/v1", "vulkan", "localbase-sd-gpu-pci-v1", ["--require-gpu-pci", a10.pci]],
+  ["sd-server/v1", "vulkan", IMAGE, ["--require-gpu-pci", a10.pci]],
   ["sd-server/v1", "vulkan", "", []],
   ["crispasr/v1", "vulkan", "", []],
   ["llama-server/v1", "cuda", "", []],
@@ -104,6 +110,60 @@ test("transcription runs on the CPU when Vulkan does not show the GPU, and says 
   const [told] = logs.events("runtime.gpu-not-usable")
   expect(told?.message).toContain(a10.name)
   expect(told?.message).toContain("NVIDIA's Vulkan driver")
+})
+
+/** A program of the test's own. */
+const script = (body: string): string => {
+  const bin = join(tempDir(), "engine")
+  writeFileSync(bin, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  return bin
+}
+const NOT_FOUND = "echo 'error: --require-gpu-pci requires exactly one matching discrete Vulkan GPU' >&2"
+const REQUIRED = ["-m", "x", "--require-gpu-pci", a10.pci]
+
+test.each([
+  ["a transcription engine that fails for another reason", "whisper-server/v1", WHISPER, "echo 'out of memory' >&2"],
+  ["an image engine that does not find it", "sd-server/v1", IMAGE, NOT_FOUND]
+])("%s is still held to the GPU", async (_, adapter, capability, answer) => {
+  const bin = script(`[ "$1" = --localbase-capabilities ] && { echo ${capability}; exit 0; }\n${answer}\nexit 1`)
+  const pinned = await run(onPlannedGpu([a10], targetOn(adapter, "vulkan"), true, { ...command(), bin }))
+  expect(pinned.args).toEqual(REQUIRED)
+})
+
+test("a transcription engine that never finishes its answer is still held to the GPU", async () => {
+  const asked = join(tempDir(), "asked")
+  const bin = script(
+    `[ "$1" = --localbase-capabilities ] && { echo ${WHISPER}; exit 0; }\n${NOT_FOUND}\ntouch '${asked}'\nexec sleep 60`
+  )
+  const pinning = onPlannedGpu([a10], targetOn("whisper-server/v1", "vulkan"), true, { ...command(), bin })
+  const pinned = Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(pinning)
+    while (!existsSync(asked)) yield* Effect.promise(() => Bun.sleep(5))
+    yield* TestClock.adjust("10 seconds")
+    return yield* Fiber.join(fiber)
+  })
+  expect((await run(pinned.pipe(Effect.provide(TestClock.layer())))).args).toEqual(REQUIRED)
+})
+
+const engine = (gpusSeen: string) =>
+  script(`GGML_FAKE_CAPABILITIES=${WHISPER} GGML_FAKE_GPUS='${gpusSeen}' exec '${ensureFakeBackend()}' "$@"`)
+const SEES = vulkanGpus(a10)
+
+test.each<[string, string | undefined, string | undefined, string | undefined]>([
+  ["both engines miss the GPU", "", "", "chat, embedding and transcription"],
+  ["only the chat engine misses it", "", SEES, "chat and embedding"],
+  ["only the transcription engine misses it", SEES, "", "transcription"],
+  ["the chat engine misses it and there is no other", "", undefined, "chat and embedding"],
+  ["the transcription engine misses it and there is no other", undefined, "", "transcription"],
+  ["both see it", SEES, SEES, undefined],
+  ["there is no engine", undefined, undefined, undefined]
+])("doctor speaks only for the engines it can ask: %s", async (_, chat, transcription, models) => {
+  const own = {
+    "llama-server": chat === undefined ? "" : engine(chat),
+    "whisper-server": transcription === undefined ? "" : engine(transcription)
+  }
+  const expected = models === undefined ? undefined : { name: a10.name, models }
+  expect(await run(unusableGpu(tempDir(), own, [a10]))).toEqual(expected)
 })
 
 test("a transcription model starts with the planned GPU, and without it", async () => {
