@@ -34,6 +34,7 @@ import {
   userByEmail
 } from "../../src/auth/users.ts"
 import type { Store } from "../../src/store/handle.ts"
+import { addToolServer } from "../../src/store/tools.ts"
 import { run } from "../store/helpers.ts"
 import {
   attempt,
@@ -157,6 +158,19 @@ describe("invitations", () => {
     await run(inviteUser(st, email, ["chat"], B))
     expect(await permissionsOf(st, identity(A, "a", email))).toEqual([])
     expect(await permissionsOf(st, identity(B, "b", email))).toEqual(["inference:chat"])
+  })
+
+  test("the tool servers of someone who is removed go with their secrets, and nobody else's do", async () => {
+    const st = await storeWith(chatAndBoss())
+    const server = { name: "N", address: "https://n.example/", ownNetwork: false, header: "", secret: "s" }
+    for (const who of ["gone", "stays"]) {
+      await run(inviteUser(st, `${who}@example.com`, ["chat"], A))
+      await run(st.sql`INSERT INTO auth_browser_sessions VALUES
+        (${who}, ${who}, ${A}, ${who}, ${`${who}@example.com`}, 1, 1, 1, 1)`)
+      await run(addToolServer(st.sql, who, who, server, { tools: [], leftOut: 0 }))
+    }
+    await run(removeUser(st, "gone@example.com"))
+    expect(await run(st.sql`SELECT id FROM tool_servers`)).toEqual([{ id: "stays" }])
   })
 
   test("a removed or disabled address stays out through any provider, whatever a binding says", async () => {
