@@ -65,7 +65,7 @@ const loadExtra = () => (coming ??= import("./chat-reply.js").then((module) => v
   coming = undefined;
   throw e;
 }));
-const marks = /<[|｜]|<[^\s<>]*(?:tool|func)|\[TOOL|functools|call:|^ {0,3}(?:\[\s{0,9})?\{/im;
+const marks = /<[|｜]|<[^\s<>]*(?:tool|func)|\[TOOL|^\s*\{/i;
 /** What a message says, without such calls: {text, reasoning, open}. */
 function partsOf(m) {
   if (m.role === "user" || !(m.pending || marks.test(m.text) || marks.test(m.reasoning))) return m;

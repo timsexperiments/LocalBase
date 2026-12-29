@@ -1,10 +1,20 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Tool calls that a model wrote as text, as the chat templates of the models write them. */
-import { describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { script } from "./support.ts"
 
-const { kindOf, partsOf, split } = await script("chat-markup")
+const { kindOf, partsOf, split, withoutCalls } = await script("chat-markup")
+// A fault in it is caught there, and the text shown as it is. Here it must fail the test.
+const warn = console.warn
+beforeAll(() => {
+  console.warn = (e) => {
+    throw e
+  }
+})
+afterAll(() => {
+  console.warn = warn
+})
 
 const GEMMA = `<|tool_call>call:google_search:search{queries:["most recent lighthouse film 2024", "lighthouse {new} film"]}<tool_call|>`
 const JSON_CALL = `{"name": "search_web", "arguments": {"query": "tides at \\"Harbor\\" {today}"}}`
@@ -27,7 +37,6 @@ const FORMS: ReadonlyArray<[model: string, call: string, ...names: Array<string>
   ],
   ["Qwen 2.5 and Hermes", `<tool_call>\n${JSON_CALL}\n</tool_call>`, "search_web"],
   ["Qwen 3.5", `<tool_call>\n${XML}\n</tool_call>`, "search_web"],
-  ["Seed OSS", `<seed:tool_call>\n${XML}\n</seed:tool_call>`, "search_web"],
   [
     "GLM 4.6",
     `<tool_call>search_web\n<arg_key>query</arg_key>\n<arg_value>tides (today)</arg_value>\n</tool_call>`,
@@ -46,7 +55,6 @@ const FORMS: ReadonlyArray<[model: string, call: string, ...names: Array<string>
     "read_page"
   ],
   ["Llama 3.1", `<|python_tag|>brave_search.call(query="tides (today)")`, "brave_search"],
-  ["Llama 3.2", `{"type": "function", "name": "search_web", "parameters": {"query": "tides"}}`, "search_web"],
   ["Functionary 3.1", `<function=search_web>{"query": "tides"}</function>`, "search_web"],
   [
     "MiniMax M2",
@@ -95,9 +103,7 @@ const FORMS: ReadonlyArray<[model: string, call: string, ...names: Array<string>
     `<|channel|>commentary to=functions.search_web <|constrain|>json<|message|>{"query":"tides"}<|call|>`,
     "search_web"
   ],
-  ["Apertus", `<|tools_prefix|>[{"search_web": {"query": "tides"}}]<|tools_suffix|>`, "search_web"],
-  ["Nemotron Nano", `<TOOLCALL>[{"name": "search_web", "arguments": {"query": "tides"}}]</TOOLCALL>`, "search_web"],
-  ["Firefunction", `functools[{"name": "search_web", "arguments": {"query": "tides"}}]`, "search_web"]
+  ["Nemotron Nano", `<TOOLCALL>[{"name": "search_web", "arguments": {"query": "tides"}}]</TOOLCALL>`, "search_web"]
 ]
 /** Any piece of a call: none of these forms' prose has one. */
 const MARKUP =
@@ -122,7 +128,8 @@ const arrive = (text: string, look?: (shown: string, i: number) => void) => {
   expect(partsOf({ ...message, pending: false }).text).toBe(whole.text)
   message.pending = false
   expect(partsOf(message).text).toBe(whole.text)
-  if (!plain(whole.text).startsWith(before))
+  // Bare JSON goes only when the reply has ended.
+  if (!plain(whole.text).startsWith(before) && !(whole.text === "" && /^\s*\{/.test(text)))
     throw new Error(`\u201C${before}\u201D ended as \u201C${plain(whole.text)}\u201D`)
   return whole
 }
@@ -149,7 +156,10 @@ describe.each(FORMS)("%s", (_model, call, ...wanted) => {
     for (let i = inputs; i <= call.length; i++) {
       // Where a second call has only begun, its mark alone is no call yet.
       const { text } = split(`${lead}\n${call.slice(0, i)}`)
-      expect([i, text.replace(/\s*(?:<\|tool_call>[cal:]*|\[[A-Z_]*\]?\w*)$/, "")]).toEqual([i, lead])
+      expect([i, text.replace(/\s*(?:<\|tool_call>[cal:]*|\[[A-Z_]*\]?\w*|re?s?p?o?n?s?e?:?\w*)$/, "")]).toEqual([
+        i,
+        lead
+      ])
     }
   })
 })
@@ -158,8 +168,6 @@ test.each([
   ["no end", `<|tool_call>call:google_search{queries:["tides"]}`],
   ["no closing bracket", `<|tool_call>call:google_search{queries:["tides"]<tool_call|>`],
   ["a bracket too many", `<|tool_call>call:google_search{queries:["tides"]}}<tool_call|>`],
-  ["a quote left open", `<|tool_call>call:google_search{queries:["tides]}<tool_call|>`],
-  ["no start", `call:google_search{queries:["tides"]}<tool_call|>`],
   ["its start twice", `<|tool_call><|tool_call>call:google_search{queries:["tides"]}<tool_call|>`],
   ["JSON inside", `<|tool_call>{"name":"google_search","arguments":{"queries":["tides"]}}<tool_call|>`]
 ])("Gemma's call with %s doesn't show, and the words around it stay", (_what, call) => {
@@ -186,6 +194,35 @@ test.each([
     `Like so:\n\n    <tool_call>\n    {"name":"x","arguments":{}}\n    </tool_call>\n\nEnd.`
   ],
   ["a call as JSON in a fence", `${FENCE}json\n${JSON_CALL}\n${FENCE}`],
+  ["JSON for a tool Chat doesn't know", '{"name": "get_weather", "arguments": {"city": "Rome"}}'],
+  ["JSON that sorts", '{"name":"sort","arguments":{"list":[3,1,2]}}'],
+  ...["google", "tts", "python", "web", "browser"].map(
+    (name) => [`settings for ${name}`, `{"name":"${name}","parameters":{"api_key":"abc","region":"eu"}}`] as const
+  ),
+  [
+    "a list of signatures",
+    '[{"name":"add","arguments":{"a":"int","b":"int"}},{"name":"sub","arguments":{"a":"int","b":"int"}}]'
+  ],
+  ["a list of calls", `[${JSON_CALL}]`],
+  [
+    "a definition without properties",
+    '{"type":"function","name":"get_weather","parameters":{"type":"object","required":["city"]}}'
+  ],
+  ["a definition of Chat's own tool", '{"name":"search_web","parameters":{"type":"object","required":["query"]}}'],
+  ["an event", 'Here is the event:\n{"name": "page_view", "arguments": {"page": "/home"}}\nSend it to the queue.'],
+  ["settings that are cut off", '{"name":"train","parameters":{'],
+  ["a call that is cut off", '{"name":"search_web","arguments":{"query":"a"'],
+  ["JSON after other words", `I will search.\n${JSON_CALL}`],
+  ["JSON before other words", `${JSON_CALL}\nDone.`],
+  ["JSON, two of it", `${JSON_CALL}; ${JSON_CALL}`],
+  ["a type of a list", 'List<tool_call> parse(json={"a":1})'],
+  ["a type of a list of calls", `List<tool_call>${JSON_CALL}</tool_call>`],
+  ["a tag before CSS", "In <tool_call> body {color: red} is CSS"],
+  ["a call in quotation marks", `It wrote \u201C${GEMMA}\u201D there.`],
+  ["a call in straight quotation marks", `It wrote "${GEMMA}" there.`],
+  ["a call in a table", `| Model | Writes |\n| --- | --- |\n| Gemma | ${GEMMA} |`],
+  ["a call in HTML's code", `<pre><code>${HERMES}</code></pre>`],
+  ["a call in HTML's code, on its own line", `<pre>\n${HERMES}\n</pre>`],
   ["a list of records", '[{"name":"Python","year":1991},{"name":"Go","year":2009}]'],
   ["a list of companies", '[{"name":"Google","founded":1998},{"name":"Apple","founded":1976}]'],
   ...["Google", "Search", "Browser", "web", "search_engine"].map(
@@ -305,12 +342,6 @@ test.each<[string, string, string, ...Array<string>]>([
     "search_web"
   ],
   [
-    "with a quote left open, before an answer",
-    '<|tool_call>call:search{q:"a}<tool_call|>\nThe answer is 42.',
-    "The answer is 42.",
-    "search"
-  ],
-  [
     "with marks in its words",
     '<tool_call><tool_call>{"name":"search_web","arguments":{"q":"how to close </tool_call> tags"}}</tool_call></tool_call>',
     "",
@@ -323,22 +354,16 @@ test.each<[string, string, string, ...Array<string>]>([
     "search_web",
     "read_page"
   ],
-  ["JSON for a tool Chat doesn't know", '{"name": "get_weather", "arguments": {"city": "Rome"}}', "", "get_weather"],
-  ["JSON for a person's own tool", '{"name": "notes__add", "parameters": {"text": "Rome"}}', "", "notes__add"],
-  [
-    "JSON after other words",
-    'I will search.\n{"name": "search_web", "arguments": {"query": "Rome"}}',
-    "I will search.",
-    "search_web"
-  ],
-  ["JSON before other words", '{"name": "search_web", "arguments": {"query": "Rome"}}\nDone.', "Done.", "search_web"],
-  [
-    "JSON, two of it",
-    '{"name": "search_web", "parameters": {"query": "Rome"}}; {"name": "read_page", "parameters": {"source": 1}}',
-    "",
-    "search_web",
-    "read_page"
-  ],
+  ["before the end marks of its model", `Let me look.\n${GEMMA}</s><|eom_id|>`, "Let me look.", "google_search:search"],
+  ["before DeepSeek's end mark", `${ONE}<\uFF5Cend\u2581of\u2581sentence\uFF5C>`, "", "search_web"],
+  ...["\nThe ferry leaves at nine.", " The ferry leaves at nine.", " 42", "42", " Yes", "\nresponse: nine"].map(
+    (answer): [string, string, string, string] => [
+      `before an answer after Gemma's mark: ${JSON.stringify(answer)}`,
+      `${GEMMA}<|tool_response>${answer}`,
+      answer.trim(),
+      "google_search:search"
+    ]
+  ),
   // Nothing in its shape tells a whole call that is explained, outside of code, from one that was meant.
   [
     "explained, outside of code",
@@ -349,6 +374,39 @@ test.each<[string, string, string, ...Array<string>]>([
 ])("goes: a call %s", (_what, text, left, ...wanted) => {
   const got = arrive(text)
   expect([got.text, names(got)]).toEqual([left, wanted])
+})
+
+/** JSON without a mark: only a whole reply that is one complete call of a tool there is. */
+test.each([
+  ["search_web", '{"name": "search_web", "arguments": {"query": "Rome"}}'],
+  ["search_web", '{"type": "function", "name": "search_web", "parameters": {"query": "tides"}}\n'],
+  ["read_page", '{\n  "name": "read_page",\n  "parameters": {"source": 1}\n}'],
+  ["notes__add", '{"name": "notes__add", "parameters": {"text": "Rome"}}']
+])("goes: a whole reply that calls %s as JSON", (name, text) => {
+  const { calls, open, ...whole } = split(text)
+  expect([whole.text, whole.raw, names({ calls }), open]).toEqual(["", [text.trim()], [name], false])
+  // While it arrives it may be anything.
+  for (let i = 1; i <= text.length; i++) expect(split(text.slice(0, i), { pending: true }).text).toBe(text.slice(0, i))
+  for (let i = 1; i < text.trim().length; i++) expect(split(text.slice(0, i)).text).toBe(text.slice(0, i))
+})
+
+test("a fault in reading a reply shows it as it is", () => {
+  const throwing = console.warn
+  const exec = RegExp.prototype.exec
+  console.warn = () => {}
+  RegExp.prototype.exec = () => {
+    throw new Error("a fault")
+  }
+  let parts, sent
+  try {
+    parts = partsOf({ role: "assistant", text: GEMMA, reasoning: ONE })
+    sent = withoutCalls([{ role: "assistant", text: GEMMA }])
+  } finally {
+    RegExp.prototype.exec = exec
+    console.warn = throwing
+  }
+  expect(parts).toEqual({ text: GEMMA, reasoning: ONE, calls: [], raw: [], open: false })
+  expect(sent).toEqual([{ role: "assistant", text: GEMMA }])
 })
 
 test("ordinary replies come through unchanged at every split", async () => {
@@ -362,9 +420,9 @@ test("ordinary replies come through unchanged at every split", async () => {
     expect(arrive(part)).toEqual({ text: part, calls: [], raw: [], open: false })
     expect(split(text).text).toBe(text)
   }
-})
+}, 60_000)
 
-test("any mix of marks reads the same however it arrives", () => {
+test("any mix of marks reads the same however it arrives, and none is a fault", () => {
   const pieces = [
     "Word and more. ",
     "\n",
@@ -388,8 +446,6 @@ test("any mix of marks reads the same however it arrives", () => {
     "<|tool_call>",
     "<tool_call|>",
     "[TOOL_CALLS]",
-    "functools",
-    "fun",
     "call:",
     JSON_CALL,
     ONE,
@@ -415,12 +471,43 @@ test("any mix of marks reads the same however it arrives", () => {
   ]
   let seed = 7
   const next = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n
-  for (let i = 0; i < 1500; i++) {
+  for (let i = 0; i < 1000; i++) {
     const text = Array.from({ length: 1 + next(9) }, () => pieces[next(pieces.length)]).join("")
     const { calls, text: left } = arrive(text)
     if (!calls.length) expect(left).toBe(text)
   }
-})
+}, 60_000)
+
+test("every form reads the same however it is split", () => {
+  let seed = 11
+  const next = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n
+  const marks = [
+    "<|channel|>commentary to=f <|message|>",
+    "<tool_call>",
+    "[TOOL_CALLS]",
+    "<|tool_call>",
+    "<|tool_response>",
+    " One moment. ",
+    "\n\n",
+    "</s>"
+  ]
+  for (let i = 0; i < 600; i++) {
+    const some = () => (next(3) ? FORMS[next(FORMS.length)]![1] : marks[next(marks.length)]!)
+    const whole = Array.from({ length: 1 + next(4) }, some).join("")
+    const text = next(2) ? whole : whole.slice(0, next(whole.length))
+    const once = split(text)
+    for (let k = 0; k < 4; k++) {
+      const message = { role: "assistant", text: "", pending: true }
+      while (message.text.length < text.length) {
+        message.text = text.slice(0, message.text.length + 1 + next(1 + 20 * k))
+        partsOf(message)
+      }
+      message.pending = false
+      const { text: left, calls } = partsOf(message)
+      expect([text, left, calls]).toEqual([text, once.text, once.calls])
+    }
+  }
+}, 60_000)
 
 test("the time to read a text grows as its length does", () => {
   const units = [

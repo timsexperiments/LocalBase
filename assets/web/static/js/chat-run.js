@@ -76,7 +76,7 @@ export async function runChat(options) {
     if (calls.length && !tools.length) {
       // None was offered, so none runs. In the reply's text it is explained like one the model wrote there.
       for (const { function: { name, arguments: given } } of calls) {
-        const said = `<tool_call>${JSON.stringify({ name, arguments: given.trim().startsWith("{") ? given : {} })}</tool_call>`;
+        const said = `${content && "\n"}<tool_call>${JSON.stringify({ name, arguments: given.trim().startsWith("{") ? given : {} })}</tool_call>`;
         content += said;
         append(said);
       }

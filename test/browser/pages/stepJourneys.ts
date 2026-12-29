@@ -293,5 +293,48 @@ export const STEP_JOURNEYS: ReadonlyArray<Journey> = [
       await forget(tab)
       await keepChats(tab, kept)
     }
+  },
+  {
+    name: "a fault in reading replies costs no chat: they show as they are, and Chat goes on",
+    run: async ({ tab }) => {
+      const kept = await keepChats(tab, true)
+      await openNewChat(tab)
+      await forget(tab)
+      await nextSteps(tab, `Let me look.\n\n${WRITTEN}`)
+      await openNewChat(tab)
+      await sendMessage(tab, "Harbor notes please")
+      await tab.until("the note", `!!${NOTE} && !(${IS_SENDING})`, 30_000)
+      // From the next load on, whatever looks for how a call starts or ends throws.
+      const { identifier } = await tab.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `{
+          const exec = RegExp.prototype.exec;
+          RegExp.prototype.exec = function (text) {
+            if (this.sticky && this.source.includes("tool_call")) {
+              window.faults = (window.faults ?? 0) + 1;
+              throw new Error("a fault for a test");
+            }
+            return exec.call(this, text);
+          };
+        }`
+      })
+      await tab.open(await tab.evaluate("location.pathname + location.search"))
+      const reply = `(${LAST}?.querySelector(".reply")?.innerText ?? "")`
+      await tab.until("the text as it is", `${reply}.includes("Let me look.") && ${reply}.includes("google_search")`)
+      need((await tab.evaluate("window.faults")) > 0, "nothing threw")
+      const listed: string = await tab.evaluate(`document.querySelector("[data-conversations]").textContent`)
+      need(listed.includes("Harbor notes"), "the chat isn't listed")
+      // The chat goes on, and its history is sent.
+      await nextSteps(tab, `Second try.\n\n${WRITTEN}`)
+      await sendMessage(tab, "And now?")
+      await tab.until("the next reply", `${reply}.includes("Second try.") && !(${IS_SENDING})`, 30_000)
+      need(await tab.evaluate(`${reply}.includes("google_search")`), "the next reply lost its text")
+      await tab.capture("matcher-fault")
+      await tab.send("Page.removeScriptToEvaluateOnNewDocument", { identifier })
+      tab.problems.length = 0 // what it warned of
+      await tab.open(await tab.evaluate("location.pathname + location.search"))
+      await tab.until("the note again", `!!${NOTE}`)
+      await forget(tab)
+      await keepChats(tab, kept)
+    }
   }
 ]

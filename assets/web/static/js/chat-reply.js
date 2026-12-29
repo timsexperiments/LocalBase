@@ -51,15 +51,12 @@ function notesOf(m, page) {
 /** The same in words, for who can't see them appear. */
 export const said = (m, page) => notesOf(m, page).map(({ line }) => ` ${line}`).join("");
 
-// Few and plain: a hint that is missing is better than a wrong one. Each must begin a sentence.
-const politely = "(?:(?:hey|hi|ok|okay|please|now|then|and|so|just|can you|could you|would you|will you|try to|i want you to|i need you to|i['\u2019]d like you to)[\\s,!]+)*";
-const web = "(?:the +)?(?:web|internet)", over = "(?= +please\\b| *(?:[.!?,](?:\\s|$)|$))", forIt = " +(?:for|to|on|and|about)\\b";
-const thing = " +(?:(?!(?:out|how|whether|if|way|ways|that|who|why)\\b)[^\\s.!?]+ +){1,8}";
-const asksToSearch = new RegExp(`(?:^|[.!?]\\s+)${politely}(?:${[
-  `(?:search|check|look on) +${web}(?: +for\\b|${over})`, `(?:search|browse) +${web} +(?:to|and|about)\\b`,
-  `(?:search|look|go) +online(?:${forIt}|${over})`, `(?:do|run|make|try) +an? +(?:quick +)?(?:web|internet|online) +search`,
-  `(?:(?:search|search for|look up|find)${thing}|look${thing}up +)(?:online|on +the +(?:web|internet))${over}`,
-  `use +the +(?:web|internet) +to\\b`, "turn +on +web +search\\b", "search +google +for\\b", `google +(?:(?:it|this|that)${over}|(?:for|how|what|when|where|who|why)\\b)`,
+// Few and plain: a hint that is missing is better than a wrong one. It must be how the message begins.
+const politely = "(?:(?:hey|hi|ok|okay|please|now|can you|could you|would you|will you|i want you to|i need you to|i['\u2019]d like you to)[\\s,!]+)*";
+const over = "(?= +please\\b| *(?:[.!?,](?:\\s|$)|$))", web = "(?:the +)?(?:web|internet)", words = " +(?:[^\\s.!?]+ +){1,8}";
+const asksToSearch = new RegExp(`^${politely}(?:${[
+  `(?:search|check|browse) +${web}(?: +for\\b|${over})`, `(?:search|look) +online(?: +for\\b|${over})`, "do +an? +(?:web|internet|online) +search +(?:for|on)\\b",
+  `(?:search +for|look +up)${words}(?:online|on +${web})${over}`, `(?:look +(?:it|this|that) +up +online|google +(?:it|this|that))${over}`, "google +for\\b",
 ].join("|")})`, "i");
 /** Whether a message plainly tells the model to search the web. */
 export const wantsSearch = (text) => text.length <= 400 && asksToSearch.test(text.trim());
