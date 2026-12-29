@@ -31,6 +31,7 @@ export async function runChat(options) {
   const result = [];
   const last = (web?.rounds ?? 4) - 1;
   let count = 0;
+  let looked = false, reminded = false;
   const browserIds = new Set(history.flatMap((message) =>
     message.role === "assistant" ? (message.tool_calls ?? []).map((call) => call.id) : message.role === "tool" ? [message.tool_call_id] : []));
   for (let round = 0; round <= last; round++) {
@@ -64,6 +65,12 @@ export async function runChat(options) {
       browserIds.add(id);
       return { ...call, id };
     });
+    // Some models answer only in their thoughts once a tool has told them something. They are asked once more.
+    if (looked && !calls.length && !content.trim() && !reminded && round < last) {
+      reminded = true;
+      history.push({ role: "user", content: "Write your answer to me now." });
+      continue;
+    }
     const message = { role: "assistant", content: content || null, ...(calls.length ? { tool_calls: calls } : {}) };
     history.push(message);
     result.push(message);
@@ -71,6 +78,7 @@ export async function runChat(options) {
     if (!tools.length) throw new Error("This chat model has no available generation tools.");
     const searches = new Set(web && calls.filter((call) => !makers.some((t) => t.function.name === call.function.name)));
     if (round === last || (!web && count + calls.length > 4)) throw new Error("Generation tool limit reached. Ask to continue in a new turn.");
+    looked = searches.size > 0;
     for (const call of calls) {
       const content = await (searches.has(call) ? web.run(call, history)
         : ++count > 4 ? "No more media in this reply. Answer with what you have."

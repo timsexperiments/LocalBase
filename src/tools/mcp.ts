@@ -23,6 +23,8 @@ const OLDER: ReadonlyArray<string> = ["2025-11-25", "2025-06-18", "2025-03-26"]
 const CLIENT = { name: "LocalBase", version: Version }
 
 export const MAX_TOOLS = 100
+/** Characters of all a server’s tools together, which are kept in the database. */
+export const MAX_LISTED = 512 << 10
 const MAX_PAGES = 20
 const MAX_ANSWER = 4 << 20
 const MAX_DEPTH = 100
@@ -374,6 +376,7 @@ export class Mcp {
     const tools = new Map<string, Definition>()
     const asked = new Set<string>()
     let leftOut = 0
+    let size = 0
     let cursor: string | undefined
     for (let page = 0; page < MAX_PAGES; page++) {
       const reply = yield* this.request(server, {
@@ -389,8 +392,13 @@ export class Mcp {
       for (const v of given) {
         const d = definition(v)
         // Of two by one name, a call could only mean one.
-        if (d === undefined || tools.has(d.name) || tools.size >= MAX_TOOLS) leftOut++
-        else tools.set(d.name, d)
+        const more = d === undefined ? 0 : JSON.stringify(d).length
+        if (d === undefined || tools.has(d.name) || tools.size >= MAX_TOOLS || size + more > MAX_LISTED) {
+          leftOut++
+          continue
+        }
+        size += more
+        tools.set(d.name, d)
       }
       // A server that hands out the same place again would go round for ever.
       if (typeof nextCursor !== "string" || asked.has(nextCursor) || tools.size >= MAX_TOOLS) break

@@ -6,7 +6,7 @@ import { Effect } from "effect"
 import * as netguard from "../../src/netguard/netguard.ts"
 import type { Target } from "../../src/tools/address.ts"
 import { type Definition, definition } from "../../src/tools/definition.ts"
-import { MAX_RESULT, MAX_TOOLS, Mcp } from "../../src/tools/mcp.ts"
+import { MAX_LISTED, MAX_RESULT, MAX_TOOLS, Mcp } from "../../src/tools/mcp.ts"
 import { endless, makeServers, type Spec, TOOLS } from "./servers.ts"
 
 const { serve, undo } = makeServers()
@@ -150,6 +150,14 @@ test.each<[string, Spec["instead"], string]>([
 test("a list is bounded: how many tools, how many pages, and the same page over and over", async () => {
   const many = serve({ page: 40, tools: Array.from({ length: 500 }, (_, i) => ({ ...TOOLS[2], name: `t${i}` })) })
   expect((await list(new Mcp(), target(many.address))).tools.length).toBe(MAX_TOOLS)
+  const wordy = Array.from({ length: 80 }, (_, i) => ({
+    name: `t${i}`,
+    inputSchema: { type: "object", properties: { a: { enum: ["x".repeat(15_000)] } } }
+  }))
+  const large = await list(new Mcp(), target(serve({ tools: wordy }).address))
+  expect(large.tools.length).toBeWithin(10, 80)
+  expect(large).toMatchObject({ leftOut: 80 - large.tools.length })
+  expect(JSON.stringify(large.tools).length).toBeLessThanOrEqual(MAX_LISTED + 100)
 
   let n = 0
   const round = serve({ instead: (a) => new Response(message(a.body.id, { tools: [], nextCursor: "again" })) })

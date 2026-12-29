@@ -329,6 +329,15 @@ test("a long answer is cut to the room there is, and a chat keeps only its begin
   expect(answer.web.steps[0].result).toHaveLength(4001)
 })
 
+test("a model that only thinks its answer after a tool ran is asked for it once", async () => {
+  const said = await reply([add(), "", "Added."])
+  expect([said.answer.text, said.sent.length]).toEqual(["Added.", 3])
+  expect(said.sent[2].messages.at(-1)).toEqual({ role: "user", content: "Write your answer to me now." })
+  expect(JSON.stringify(said.kept)).not.toContain("Write your answer")
+  expect((await reply([add(), "", "", "Never."])).sent).toHaveLength(3)
+  expect((await reply(["", "Never."])).sent).toHaveLength(1)
+})
+
 test("a chat keeps which tools it uses and what they did, and nothing that isn't one", () => {
   const step = { kind: "tool", text: "add · Notes", state: "done", input: "{}", result: "ok" }
   const chat = chatOf(

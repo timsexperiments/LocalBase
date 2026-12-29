@@ -9,7 +9,7 @@ local-base --root ~/restored restore <file>       # restore it
 
 ## Privacy: a backup is a secret
 
-By default it holds your Hugging Face token, OTLP headers, sign-in client secrets, SMTP password and download credentials, **in plain text, and it is not encrypted**. Anyone who can read the file can use them. The command says so every time.
+By default it holds your Hugging Face token, OTLP headers, sign-in client secrets, SMTP password, download credentials and the secrets of people's tool servers, **in plain text, and it is not encrypted**. Anyone who can read the file can use them. The command says so every time.
 
 - **It is a private file:** 0600, in a 0700 directory beside the root (`~/.local/share/local-base-backups/`). `--output` chooses another place, but not inside the root or in a directory other users can change, and it never overwrites a file.
 - **LocalBase never uploads it.** There is no route, no page and no sync. Nothing in this feature uses the network.
@@ -26,7 +26,7 @@ While it works, it uses a private directory named `.local-base-temporary-…`, b
 
 | Included | Secrets in it |
 |---|---|
-| Settings, API keys, users, roles, policies, imported models, backend choices, voice records, usage totals (the database) | Hugging Face token, OTLP headers. **API keys are hashes only**, so they can't be read back. A restored root accepts each key's secret as it was when the backup was made |
+| Settings, API keys, users, roles, policies, imported models, backend choices, voice records, people's tool servers, usage totals (the database) | Hugging Face token, OTLP headers, tool servers' secrets. **API keys are hashes only**, so they can't be read back. A restored root accepts each key's secret as it was when the backup was made |
 | Sign-in providers (`ui-access.json`) | OIDC client secrets |
 | Email delivery (`email-delivery.json`) | SMTP password |
 | Download credentials (`credentials/auth-profiles.json`) | Header values |
@@ -51,7 +51,7 @@ While it works, it uses a private directory named `.local-base-temporary-…`, b
 local-base backup --exclude-secrets
 ```
 
-Secrets are removed from the copy, never from your root. The finished file holds none of them, though a working copy holds the token and OTLP headers for a moment, in the private working directory. Because a blank secret would stop the gateway, a sign-in provider that needs one is left out whole, as are the SMTP settings and download credentials. The file lists each by name, with the command that puts it back, and `restore` prints that list.
+Secrets are removed from the copy, never from your root. The finished file holds none of them, though a working copy holds the token and OTLP headers for a moment, in the private working directory. Because a blank secret would stop the gateway, a sign-in provider that needs one is left out whole, as are the SMTP settings and download credentials. A tool server stays without its secret, and its owner types it again under Tools. The file lists each by name, with how to put it back, and `restore` prints that list.
 
 **This does not anonymise.** The file still holds users' email addresses, API key hashes, voice recordings and usage totals.
 
@@ -65,7 +65,7 @@ Restore checks the whole file before changing anything. It refuses a file you do
 - **Who can sign in, by the values that decide it:** each sign-in provider's issuer, what everyone who signs in gets, the address people sign in at, and the mail server that can read sign-in links, each set against what this root has. A provider's label, such as `oidc:google`, is only the file's own name for it.
 - **What each role gives, and who has it:** each account, address, domain and invitation, with anyone new to this root first, and anyone who would lose a role. A long list ends with how many more, and `--json` has them all.
 - **"A restore signs everyone out. Active API keys keep working, except as said here, and revoked ones stay revoked."** Then which keys would work, which are held back, and which stay as this root has them, as described below.
-- **Some of the settings that change who can reach it, or where it reaches:** the gateway's address and who can reach it, the OTLP endpoint, the import settings and connection caps. Backends only ever listen on this computer, whatever their stored host says, because they have no authentication.
+- **Some of the settings that change who can reach it, or where it reaches:** the gateway's address and who can reach it, the OTLP endpoint, the SearXNG address, every tool server's address and whether it is sent a secret, the import settings and connection caps. Backends only ever listen on this computer, whatever their stored host says, because they have no authentication.
 - **Which secrets it holds,** found in its files rather than taken from its own list, and how to put back each one it leaves out. If its own list leaves one out, the report says so, since the file may have been changed after it was made.
 - **Catalog entries this root will trust as its own,** with where each downloads from. One that changes a built-in entry says which fields, and if it changes where the model downloads from, where it downloaded from before.
 - **Download credentials, and where each is sent:** header names and origins, never values.
@@ -112,11 +112,11 @@ Files are created 0600 and directories 0700, owned by you, and the restored root
 
 - **A root that doesn't fit isn't backed up.** One file can be at most 8 GiB, and the whole backup 16 GiB and 20,000 files. `backup` says what went over, and keeps nothing.
 - **A file with a path over 512 bytes is left out,** and listed with what else was left out.
-- **A restore holds each file to what a root can write,** and refuses one over its limit before unpacking anything: the database 8 GiB, a voice 12 MiB, any other file 8 MiB, and all those other files 64 MiB together. In the database, a value can be at most 1 MiB, and a table at most 100,000 rows and 16 MiB, except `usage_hourly`, where only each value is limited. So a small compressed file can't make a restore, or a dry run, use gigabytes of memory.
+- **A restore holds each file to what a root can write,** and refuses one over its limit before unpacking anything: the database 8 GiB, a voice 12 MiB, any other file 8 MiB, and all those other files 64 MiB together. In the database, a value can be at most 1 MiB, and a table at most 100,000 rows and 16 MiB, except `usage_hourly` and `tools`, where only each value is limited. So a small compressed file can't make a restore, or a dry run, use gigabytes of memory.
 - **If a backup of your own root goes over one of these,** `backup` says so and keeps nothing. That root is bigger than LocalBase expects, so please open an issue saying which limit it named.
 - **Each backup is whole.** There's no incremental backup, and nothing deletes old backups for you.
 - **Models aren't in it,** so a restored root installs them again. Restore lists which.
-- **A newer backup can't go into an older LocalBase.** Restore refuses, and asks you to upgrade first.
+- **A newer backup can't go into an older LocalBase.** Restore refuses, and asks you to upgrade first. An older backup goes into a newer one.
 
 ## What has been tested
 

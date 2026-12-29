@@ -17,6 +17,8 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Export a chat as Markdown**, and back up or restore every chat in Settings.
 - **Chat offers to keep chats on this device** once, after a first reply. It stays off unless you choose it.
 - **Chat can search the web,** through a SearXNG of your own. It is off until an administrator enters its address in Settings, or with `local-base configure --web-search`, and off in each chat until you turn it on. The model searches by itself, or shows you the words first. Answers have numbered links and a list of sources. LocalBase makes the requests, without cookies or its name, and logs no searches. Page text is treated as untrusted. See [web search](docs/web-search.md).
+- **Add your own tools to Chat,** from servers that speak the Model Context Protocol. The new Tools page adds a server by its address, and a chat uses only the tools you turn on. The model asks before each use and shows what it sends, unless you always allow that tool. Your tools are yours alone. Servers on your own network need `system:manage`, and LocalBase never runs a program for a tool. See [your own tools](docs/tools.md).
+- **A `tools:manage` permission** says who may add tools. Over the API: `/_localbase/tools`.
 - **A `web:search` permission** says who may search. Over the API: `/_localbase/web-search`, `/_localbase/web-search/query` and `/_localbase/web-search/page`.
 - **Find a chat, page or model** with Cmd+K, or Ctrl+K on Windows and Linux. "?" lists the shortcuts: Esc stops a reply, and the up arrow in an empty box edits your last message.
 - **Pin a chat** to the top of the list, and **continue in a new chat** from any reply.
@@ -51,6 +53,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Changed
 
+- **The database changes with this version,** which keeps people's tool servers in it. Going back to an earlier version needs a [backup](docs/backup.md) made before: an older LocalBase refuses the changed database.
 - **Transcription API:** a recording with no speech gives empty text. `verbose_json` no longer has `language_probabilities`, has `detected_language` only with `language=auto`, and has `words` in its segments only when you ask for word times. `prompt` is ignored with word times, or with your own `whisper-server` if it can't detect speech.
 - **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
 - **Pages say whether a model fits in the same three ways,** by the memory free now: "Fits now", "Close other apps first" and "Too big". Hugging Face results used the computer's total memory before. They are estimates, and count the memory of a separate GPU.

@@ -7104,7 +7104,7 @@
           },
           "left_out": {
             "type": "integer",
-            "description": "Tools that can't be used, or are past the first 100."
+            "description": "Tools that can't be used, or are more than LocalBase keeps for one server: 100, and 512 KiB of descriptions and inputs."
           },
           "tools": {
             "type": "array",
