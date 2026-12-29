@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, test } from "bun:test"
+import { expectWorkInStep } from "../../growth.ts"
 import { script } from "./support.ts"
 
 const { LIMITS, capPassages, closest, cosine, joinFiles, marks, rank, readFrom, splitParts, splitText } =
@@ -327,15 +328,12 @@ describe("readFrom", () => {
 })
 
 test.each([
-  ["one long run of dots", () => `${".".repeat(1_000_000)}x`],
-  ["dots and quotes in turn", () => '."'.repeat(500_000)],
-  ["long paragraphs without a full stop", () => `${"word ".repeat(300)}\n\n`.repeat(3000)],
-  ["a break and a long run of spaces", () => `\n${" ".repeat(1_000_000)}x`],
-  ["blank lines", () => `${"\n \n".repeat(300_000)}x`]
-])("splitting takes no longer than its text is long: %s", (_, make) => {
-  const text = make()
-  const start = performance.now()
-  expect(splitText(text).length).toBeGreaterThan(0)
-  // It takes well under a tenth of a second. Trying again from each character would take minutes.
-  expect(performance.now() - start).toBeLessThan(3000)
+  ["one long run of dots", 1_000_000, (n: number) => `${".".repeat(n)}x`],
+  ["dots and quotes in turn", 500_000, (n: number) => '."'.repeat(n)],
+  ["long paragraphs without a full stop", 3000, (n: number) => `${"word ".repeat(300)}\n\n`.repeat(n)],
+  ["a break and a long run of spaces", 1_000_000, (n: number) => `\n${" ".repeat(n)}x`],
+  ["blank lines", 300_000, (n: number) => `${"\n \n".repeat(n)}x`]
+])("splitting takes no longer than its text is long: %s", async (_, size, make) => {
+  expect(splitText(make(size)).length).toBeGreaterThan(0)
+  await expectWorkInStep(size, make, splitText)
 })

@@ -101,7 +101,7 @@ These are for LocalBase itself and its developers. A release build ignores the `
 | `LOCALBASE_SERVICE_ID` | text |  | The service a gateway was started by |
 | `LOCALBASE_SERVICE_TOKEN` | secret |  | Proves to the CLI that a gateway is the one its service started |
 | `LOCALBASE_LAB_DEBUG_ADDR` | `host:port` |  | Loopback address that serves process statistics |
-| `LOCALBASE_LAB_HOST_FILE` | path |  | JSON file that stands in for this computer's memory |
+| `LOCALBASE_LAB_HOST_FILE` | path |  | JSON file that stands in for this computer's memory. No NVIDIA GPU is looked for |
 | `LOCALBASE_LAB_STOP_STUCK` | text |  | When set, a stop never finishes, to test its deadline |
 
 <!-- End of generated tables. -->

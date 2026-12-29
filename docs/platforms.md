@@ -5,7 +5,7 @@ This page says what has actually been run, and on what. "Not run" doesn't mean i
 | Platform | Chat | Images | Speech | Transcription | Video |
 | --- | --- | --- | --- | --- | --- |
 | **macOS, Apple Silicon** | Works | Works | Works | Works | Experimental |
-| **Linux x86-64, with a GPU** | Not run | Not run | Not run | Not run | Not supported |
+| **Linux x86-64, with a GPU** | [Ran on one NVIDIA GPU](#linux-with-an-nvidia-gpu) | Ran on one NVIDIA GPU | Crashes on one NVIDIA GPU | Ran on one NVIDIA GPU | Not supported |
 | **Linux x86-64, no GPU** | Works slowly, with a lowered memory reserve | Needs a Vulkan driver, not run | Needs a Vulkan driver, not run | Works on the CPU | Not supported |
 | **Windows x64** ([preview](install.md#windows-x64-preview)) | CPU, not run | CPU, not run | Kokoro, imported, not run | CPU, not run | Needs NVIDIA, not run |
 | **Linux ARM64** | No runtime | No runtime | No runtime | Works on the CPU | Not supported |
@@ -13,7 +13,7 @@ This page says what has actually been run, and on what. "Not run" doesn't mean i
 
 "No runtime" means the gateway, the web interface and the CLI run, but LocalBase packages nothing to run such a model with. Those requests answer `409 backend_not_selected`. You can set `LOCALBASE_LLAMA_SERVER`, put `llama-server` on your `PATH`, or add your own backend with `local-base backends add`. Nobody has tried that there.
 
-**These results came from development builds of 0.0.1, some of them older than the current code,** on a Mac with an M4 Max and 64 GB, and on GitHub's Linux and Intel Mac machines. The released archives still have to be checked. See the [release checklist](release-checklist.md).
+**These results came from development builds of 0.0.1, some of them older than the current code,** on a Mac with an M4 Max and 64 GB, a Linux computer with an NVIDIA GPU, and GitHub's Linux and Intel Mac machines. The released archives still have to be checked. See the [release checklist](release-checklist.md).
 
 **On Windows,** GitHub's machines build LocalBase, start the gateway, open its sign-in page and restart it. No model has a recorded run there, and nobody has tried it on a real computer.
 
@@ -33,7 +33,15 @@ On Linux ARM64 it can download only whisper.cpp, for the CPU.
 
 ## Several NVIDIA GPUs
 
-LocalBase uses one GPU, the first that `nvidia-smi` lists, for every model. To use another, set `CUDA_VISIBLE_DEVICES` to its number in `nvidia-smi` or its UUID where the gateway starts. `local-base doctor` says which one it uses. This has been tested only with stand-in programs, not on real hardware.
+LocalBase uses one GPU, the first that `nvidia-smi` lists, for every model. To use another, set `CUDA_VISIBLE_DEVICES` to its number in `nvidia-smi` or its UUID where the gateway starts. `local-base doctor` says which one it uses. Choosing between several has been tested only with stand-in programs, not on real hardware.
+
+## Linux with an NVIDIA GPU
+
+One computer, with an RTX 4070 SUPER of 12 GB, an Intel GPU beside it and NVIDIA's Vulkan driver, tried a few requests of each kind on the NVIDIA GPU:
+
+- **Qwen3.5 4B, Qwen3 Embedding 0.6B, DreamShaper 8 LCM and Whisper Base** answered. Nobody has tried models that only partly fit, or long use.
+- **Qwen3 speech** crashed at its first request.
+- **With NVIDIA's Vulkan driver hidden,** chat, a question about a picture and embeddings ran on the CPU, and no part of a model went onto the Intel GPU. Transcription failed.
 
 ## Linux without a GPU
 
@@ -56,7 +64,7 @@ A container isn't a real computer: signing in, a real reboot and GPUs are still 
 ## Not run anywhere yet
 
 - A real Windows computer, and any model on Windows.
-- Any NVIDIA GPU, and Vulkan on a Linux GPU.
+- An AMD or Intel GPU on Linux, several NVIDIA GPUs, and NVIDIA on Windows.
 - A Mac with 8 or 16 GB of memory.
 - `local-base start` on a real Linux computer, outside a container.
 - Your own `llama-server` on Linux ARM64 or macOS Intel.

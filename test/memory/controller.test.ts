@@ -6,7 +6,7 @@ import { AdmissionError, admissionAttributes } from "../../src/memory/admission.
 import { Controller, RECOVERY_SAMPLES, reserveBytes } from "../../src/memory/controller.ts"
 import { type Demand, GIB } from "../../src/memory/estimate.ts"
 import type { HostProvider } from "../../src/memory/host.ts"
-import { nvidiaPresent } from "../../src/memory/specs.ts"
+import { nvidiaGpu } from "./gpus.ts"
 import { failureOf, run } from "../effects.ts"
 import { controllerOf, demand, FakeHost, measured, RESERVE, unified } from "./memorytest.ts"
 
@@ -232,8 +232,8 @@ test("a host that does not measure its processes has them measured, and says whe
 
   const refusal = async (host: HostProvider) =>
     failureOf((await run(Controller.make(host, RESERVE, false))).checkAdmission(demand(100)))
-  expect(await refusal(h)).toMatchObject({ nvidiaPresent: await run(nvidiaPresent) })
-  const beside = await refusal({ topology: h.topology, snapshot: h.snapshot, nvidiaPresent: () => true })
+  expect(await refusal({ ...h, gpus: Effect.succeed([]) })).toMatchObject({ nvidiaPresent: false })
+  const beside = await refusal({ ...h, gpus: Effect.succeed([nvidiaGpu(0)]) })
   expect(beside).toMatchObject({ nvidiaPresent: true })
   expect(JSON.stringify(beside).toLowerCase()).not.toContain("nvidia")
 })

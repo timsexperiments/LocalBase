@@ -101,8 +101,6 @@ export const nvidiaPresentWith = (sp: Spawner): Effect.Effect<boolean> =>
         })
       )
 
-export const nvidiaPresent = Effect.flatMap(spawner, nvidiaPresentWith)
-
 const APPLE_CHIP_RE = /\bApple\s+M\d+(?:\s+(?:Pro|Max|Ultra))?\b/i
 
 /** sysctl -n name, trimmed, or "" when it fails. */

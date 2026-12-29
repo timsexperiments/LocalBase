@@ -24,7 +24,7 @@ import { failure, ModelNotFoundError, NotInstalledError, type RuntimeFailure } f
 import { logAdmissionRejected, logSmallerLoad } from "./events.ts"
 import { onPlannedGpu } from "./gpuPin.ts"
 import { Life } from "./life.ts"
-import { llmCommand } from "./llmCommand.ts"
+import { installEngine, llmCommand } from "./llmCommand.ts"
 import { applyPlacement, verifyPlacement } from "./llmPlacement.ts"
 import { LlmPlanner } from "./llmPlan.ts"
 import { chooseLoad } from "./loadSize.ts"
@@ -213,6 +213,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     const { target, err } = yield* resolveTarget(life, modelId)
     if (err !== undefined) return yield* Effect.fail(err)
     if (target === undefined && !cataloged) yield* ensureInstalled(d, life, modelId)
+    if ((yield* gpus(d)).length > 0) yield* installEngine(d, life, target)
     // Placed once per load and kept with it: it does not follow free VRAM.
     const { plan, demand } = yield* chosenLoad(modelId, target, (p) => place(modelId, p, target))
     const intoReserve = d.memory.mayTakeReserve(demand)
@@ -313,7 +314,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
         return yield* failure(`model file ${basename(plan.modelPath)} is not installed`)
       }
       const command = yield* llmCommand(d, life, plan, target)
-      return yield* onPlannedGpu(yield* gpus(d), target, plan.placement?.gpuLayers !== 0, {
+      return yield* onPlannedGpu(yield* gpus(d), target, (plan.placement?.gpuLayers ?? 0) > 0, {
         ...command,
         host: plan.host,
         port: plan.port,

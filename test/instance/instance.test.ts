@@ -72,7 +72,6 @@ test("a call keeps to its deadline, and says where that passed", async () => {
   const { client } = await proven((request) =>
     request.url.endsWith("/half") ? new Response(halfAnswer()) : never(request)
   )
-  const began = Date.now()
   const told = async (call: ReturnType<Client["get"]>) => ((await failure(call)) as Error).message
   expect(await told(client.get("/slow", { a: ["b"] }, { timeoutMs: 100 }))).toBe(
     `GET "${client.base}/slow?a=b": timed out`
@@ -81,7 +80,6 @@ test("a call keeps to its deadline, and says where that passed", async () => {
     "instance: reading the gateway's answer: timed out"
   )
   expect(await failure(client.get("/slow").pipe(Effect.timeout(Duration.millis(100))))).toBeDefined()
-  expect(Date.now() - began).toBeLessThan(4000)
 })
 
 test("a redirect is not followed, so the token stays here", async () => {

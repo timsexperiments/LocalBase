@@ -3,7 +3,9 @@
 /** Speaking to tool servers of every revision, and to ones that misbehave. */
 import { afterEach, expect, test } from "bun:test"
 import { Effect, Fiber } from "effect"
+import { TestClock } from "effect/testing"
 import * as net from "node:net"
+import { expectWorkLike } from "../growth.ts"
 import * as netguard from "../../src/netguard/netguard.ts"
 import type { Target } from "../../src/tools/address.ts"
 import { type Definition, definition } from "../../src/tools/definition.ts"
@@ -316,10 +318,13 @@ test("a secret of digits is cut out where the server gives it as a number", asyn
 test("a repetitive secret isn't slow to look for in a long answer", async () => {
   for (const c of ["a", "\\"]) {
     const s = serve({ call: () => ({ content: [{ type: "text", text: c.repeat(1_900_000) }] }) })
-    const at = performance.now()
-    const { text } = await call(new Mcp(), target(s.address, { secret: c.repeat(4095) + "b" }))
-    expect(performance.now() - at).toBeLessThan(3000)
-    expect(text).toHaveLength(MAX_RESULT)
+    const answer = async (length: number) =>
+      (await call(new Mcp(), target(s.address, { secret: c.repeat(length - 1) + "b" }))).text
+    expect(await answer(4096)).toHaveLength(MAX_RESULT)
+    await expectWorkLike(
+      () => answer(128),
+      () => answer(4096)
+    )
   }
 })
 
@@ -330,15 +335,16 @@ test("stopping a call tells an older server so, and doesn't wait for it to hear"
     await list(mcp, target(s.address))
     s.spec.instead = (a) =>
       a.method === "tools/call" || a.method === "notifications/cancelled" ? new Promise<Response>(() => {}) : undefined
-    const fiber = Effect.runFork(mcp.call(target(s.address), tool("echo"), { text: "hi" }))
+    // Its clock stands still, so a stop that waited for the server would never end.
+    const fiber = Effect.runFork(
+      mcp.call(target(s.address), tool("echo"), { text: "hi" }).pipe(Effect.provide(TestClock.layer()))
+    )
     const until = async (method: string) => {
       for (let i = 0; i < 200 && s.asked.at(-1)!.method !== method; i++) await Bun.sleep(5)
       return s.asked.at(-1)!
     }
     const sent = await until("tools/call")
-    const at = performance.now()
     await Effect.runPromise(Fiber.interrupt(fiber))
-    expect(performance.now() - at).toBeLessThan(1000)
     if (era === "current") {
       await Bun.sleep(50)
       expect(s.asked.at(-1)!.method).toBe("tools/call")

@@ -5,6 +5,7 @@ import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
+import { expectWorkInStep } from "../../growth.ts"
 import { ApiError } from "../../../src/gateway/httpx/errors.ts"
 import { MAX_FORM_PARTS } from "../../../src/gateway/httpx/multipart.ts"
 import { streamingChatBody } from "../../../src/gateway/runs/chatbody.ts"
@@ -212,13 +213,14 @@ cases<[wait: string, ms: number]>(
   (wait, ms) => expect(afterTheStop(ms)).toBe(wait)
 )
 
-test("a long backend error is bounded and its URL credentials are redacted in linear time", () => {
+test("a long backend error is bounded and its URL credentials are redacted in linear time", async () => {
   expect(redactUrlCredentials("see https://user:pw@host/x and ftp://a@b, not c@d")).toBe(
     "see https://[REDACTED]@host/x and ftp://[REDACTED]@b, not c@d"
   )
-  for (const text of ["x".repeat(400 << 10), "x".repeat(400 << 10) + "://"]) {
-    const started = performance.now()
-    boundedText(text, MAX_LIST_ERROR_TEXT)
-    expect(performance.now() - started).toBeLessThan(1000)
-  }
+  for (const end of ["", "://"])
+    await expectWorkInStep(
+      400 << 10,
+      (length) => "x".repeat(length) + end,
+      (text) => boundedText(text, MAX_LIST_ERROR_TEXT)
+    )
 })

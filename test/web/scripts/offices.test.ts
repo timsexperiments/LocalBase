@@ -18,6 +18,7 @@ import {
   xlsx,
   zip
 } from "../../browser/offices.ts"
+import { expectWorkInStep } from "../../growth.ts"
 import { script } from "./support.ts"
 
 const { openOffice } = await script("office")
@@ -300,12 +301,13 @@ Only for its looks`
     })
   })
 
-  test("a long run of spaces takes no time", async () => {
-    const spaces = " ".repeat(500_000)
-    const from = performance.now()
-    const { text } = await word(docx(`${paragraph(`a${spaces}b`)}${wordTable([["x", `c${spaces}d`]])}`), 2_000_000)
-    expect(text).toContain(`${spaces}b`)
-    expect(performance.now() - from).toBeLessThan(2000)
+  test("a long run of spaces takes time in step with its length", async () => {
+    const spaced = (length: number) => {
+      const spaces = " ".repeat(length)
+      return docx(`${paragraph(`a${spaces}b`)}${wordTable([["x", `c${spaces}d`]])}`)
+    }
+    expect((await word(spaced(500_000), 2_000_000)).text).toContain(`${" ".repeat(500_000)}b`)
+    await expectWorkInStep(500_000, spaced, (file) => word(file, 2_000_000))
   })
 
   test("empty paragraphs take none of the room", async () => {
@@ -359,12 +361,11 @@ describe("numbers in Word", () => {
     expect(read).toEqual({ text: `is ${expected} so`, partial: false, notes: out ? ["equations"] : [] })
   })
 
-  test("a very long equation takes no time", async () => {
-    const from = performance.now()
-    const parts = fraction(maths("3"), maths("4")).repeat(50_000)
-    const { text } = await word(docx(paragraph(`<m:oMath>${parts}</m:oMath>`)), 2_000_000)
-    expect(text).toStartWith("(3)/(4) (3)/(4) ")
-    expect(performance.now() - from).toBeLessThan(4000)
+  test("a very long equation takes time in step with its length", async () => {
+    const equation = (parts: number) =>
+      docx(paragraph(`<m:oMath>${fraction(maths("3"), maths("4")).repeat(parts)}</m:oMath>`))
+    expect((await word(equation(100), 2_000_000)).text).toStartWith("(3)/(4) (3)/(4) ")
+    await expectWorkInStep(25_000, equation, (file) => word(file, 2_000_000))
   })
 
   test("an equation that is no paragraph's own keeps its place", async () => {
@@ -620,11 +621,8 @@ describe("Excel", () => {
     expect((await sections(xlsx([{ name: "A", data }], { more }), "xlsx")).texts[0].text).toContain("00:30:55.2")
   })
 
-  test("odd number formats take no time", () => {
-    const from = performance.now()
-    for (let i = 0; i < 20_000; i++) formatOf("[".repeat(990) + i)
-    expect(performance.now() - from).toBeLessThan(1000)
-  })
+  test("odd number formats take time in step with their length", () =>
+    expectWorkInStep(100_000, (length) => "[".repeat(length), formatOf))
 
   test("a row that doesn't say which it is goes by its cells", async () => {
     const data = `<row><c r="A5"><v>1</v></c><c r="B5"><v>2</v></c></row><row><c><v>3</v></c></row><row r="9"><c r="A9"><v>4</v></c></row>`

@@ -10,6 +10,7 @@ import { Effect, References, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { installation } from "../catalog/download.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
+import { environment, valueOf } from "../conf/environment.ts"
 import type { Library } from "../library/library.ts"
 import { invalidPlacement, type Placement, placementRequest, storedPlacement } from "../library/placementChange.ts"
 import { Controller } from "../memory/controller.ts"
@@ -38,7 +39,10 @@ export const placementLLM = (e: Env, lib: Library) =>
       { percent: e.config.systemReserve.percent, minimumGB: e.config.systemReserve.minimumGb },
       false
     )
-    const src = yield* hostPlacement({ store: e.store, deviceId: lib.deviceId, memory: mem })
+    const src = yield* hostPlacement({
+      ...{ store: e.store, deviceId: lib.deviceId, memory: mem },
+      ...{ runtimesDir: e.root.runtimesDir, llamaServer: yield* valueOf(environment.llamaServer) }
+    })
     const llm = yield* Effect.acquireRelease(
       LLM.make(
         llmDeps({

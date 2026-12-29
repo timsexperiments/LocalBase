@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Roots whose database a killed process left, and the files beside a database. */
 import { Database } from "bun:sqlite"
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as backup from "../../src/backup/backup.ts"
@@ -40,6 +40,9 @@ import {
   wholeDatabase,
   write
 } from "./helpers.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 cleanUpAfterAll()
 

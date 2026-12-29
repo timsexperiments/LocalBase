@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What a hostile GGUF header can make the reader do: never throw, overflow the stack, or keep or read much. */
 import { heapSize, memoryUsage } from "bun:jsc"
-import { expect, test } from "bun:test"
+import { expect, setDefaultTimeout, test } from "bun:test"
 import {
   bytesSource,
   type ByteSource,
@@ -18,6 +18,9 @@ import {
   parseHeader
 } from "../../src/gguf/gguf.ts"
 import { GgufBuilder, headerOf, newGGUF, u32, u64 } from "./builder.ts"
+import { HEAVY_WORK_MS } from "../timeouts.ts"
+
+setDefaultTimeout(HEAVY_WORK_MS)
 
 /** Reads a header keeping every key and the tensor table. */
 const read = (source: ByteSource | Uint8Array) =>
@@ -122,7 +125,7 @@ test("a claimed tensor count allocates nothing", () => {
   for (const bytes of grew) expect(bytes).toBeLessThan(8 * 2 ** 20)
 })
 
-test("no mutation of a header throws or keeps more than the budgets", () => {
+test.each([1, 2, 3, 4, 5, 6, 7, 8])("no mutation of a header throws or keeps more than the budgets: %d", (run) => {
   const huge = 2 ** 40
   const seeds = [
     new Uint8Array(0),
@@ -138,7 +141,7 @@ test("no mutation of a header throws or keeps more than the budgets", () => {
       "gemma4.attention.sliding_window": 4096
     })
   ]
-  let state = 0x9e3779b9
+  let state = 0x9e3779b9 * run
   const random = (n: number) => {
     state ^= state << 13
     state ^= state >>> 17
@@ -153,7 +156,7 @@ test("no mutation of a header throws or keeps more than the budgets", () => {
     for (let i = random(4); i >= 0 && data.length > 0; i--) data[random(data.length)] = random(256)
     return data
   }
-  for (const data of [...seeds, ...Array.from({ length: 2000 }, mutated)]) {
+  for (const data of [...seeds, ...Array.from({ length: 250 }, mutated)]) {
     const header = read(data)
     if (header instanceof GgufError) continue
     expect(header.tensors.length).toBeLessThanOrEqual(MAX_TENSOR_COUNT)

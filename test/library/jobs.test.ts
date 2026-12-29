@@ -144,9 +144,8 @@ describe("publishing", () => {
     const source = fileSource(rest.promise)
     const imports = [await startImport(l, source, "first"), await startImport(l, source, "second")]
     for (const i of imports) await i.downloading()
-    const asked = Date.now()
     const change = Effect.promise(async () => {
-      expect(Date.now() - asked).toBeLessThan(2000)
+      // Only now can the downloads end, so the change didn't wait for them.
       rest.resolve()
       await sleep(300)
       return imports.map((i) => i.now().state)

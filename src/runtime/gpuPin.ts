@@ -21,6 +21,8 @@ const LIST_DEVICES = ["--host", "127.0.0.1", "--port", "1", "--list-devices"]
 const LISTED_DEVICE = /^\s+(\w+): (.+) \(\d+ MiB, \d+ MiB free\)$/gm
 const DEVICE_IN_USE = /using device (\S+) \(.*\) \(([^()]+)\) - \d+ MiB free/g
 
+const twinsOf = (gpus: ReadonlyArray<GPUMemory>, gpu: GPUMemory) => gpus.filter((g) => g.name === gpu.name)
+
 /**
  * The name llama.cpp gives the GPU. It lists devices by model name alone; the Vulkan loader orders
  * twins by PCI address, as nvidia-smi does.
@@ -30,6 +32,14 @@ const deviceName = (listing: string, gpu: GPUMemory, twins: ReadonlyArray<GPUMem
   const cuda = devices.find((d) => d.device === "CUDA0") // the only one CUDA_VISIBLE_DEVICES leaves
   return (cuda ?? devices.filter((d) => d.name === gpu.name)[twins.indexOf(gpu)])?.device
 }
+
+const installDriver = "Install NVIDIA's Vulkan driver"
+
+/** Whether this llama-server can use the planned GPU; undefined when it doesn't answer. */
+export const seesGpu = Effect.fnUntraced(function* (bin: string, gpus: ReadonlyArray<GPUMemory>, gpu: GPUMemory) {
+  const listing = yield* askProgram({ bin, env: { CUDA_VISIBLE_DEVICES: gpu.uuid } }, LIST_DEVICES)
+  return listing === undefined ? undefined : deviceName(listing, gpu, twinsOf(gpus, gpu)) !== undefined
+})
 
 const usesOnly = (gpu: GPUMemory) =>
   Effect.fnUntraced(function* (proc: Process) {
@@ -50,13 +60,14 @@ const onListedDevice = Effect.fnUntraced(function* (
 ) {
   const listing = yield* askProgram(command, LIST_DEVICES)
   if (listing === undefined) return undefined
-  const twins = gpus.filter((g) => g.name === gpu.name)
+  const twins = twinsOf(gpus, gpu)
   const device = deviceName(listing, gpu, twins)
   if (device === undefined) {
-    if (!needed) return command
+    // Left to itself the engine takes any other GPU it finds, whose memory nobody planned with.
+    if (!needed) return { ...command, args: [...command.args, "--device", "none"] }
     return yield* new LaunchError({
       code: "backend_unavailable",
-      message: `${command.name} can't use ${gpu.name}, the GPU this model was planned for. Install NVIDIA's Vulkan driver${command.name === "llama-server" ? ", or choose CPU-only placement for a chat model" : ""}.`
+      message: `${command.name} can't use ${gpu.name}, the GPU this model was planned for. ${installDriver}${command.name === "llama-server" ? ", or choose CPU-only placement for a chat model" : ""}.`
     })
   }
   const pinned = {
@@ -84,7 +95,7 @@ const byPciAddress = Effect.fnUntraced(function* (command: LaunchCommand, gpu: G
 
 /**
  * The command, held to the planned GPU. `needed` is false for a model kept off the GPU, which runs
- * without one too. A target of undefined is the managed llama-server.
+ * on the CPU when the engine can't use that GPU. A target of undefined is the managed llama-server.
  */
 export const onPlannedGpu = Effect.fnUntraced(function* (
   gpus: ReadonlyArray<GPUMemory>,

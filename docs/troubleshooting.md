@@ -21,7 +21,7 @@ See [why a model was refused](model-refusals.md) and [the memory reserve](memory
 
 **A media model refused for more than it needs:** an image, video, speech or transcription model is sized from the highest memory peak seen for its file and backend, when that is above its estimate. A peak from an unusually large request keeps counting. `local-base models show <modelId>` lists them, and `local-base models forget-peaks <modelId>` clears them. Its next load is then sized from its estimate.
 
-**On hosts with an NVIDIA GPU:** memory admission and placement for NVIDIA aren't qualified on real hardware yet. Rejection logs say which pool refused.
+**On hosts with an NVIDIA GPU:** memory admission and placement have only been [tried on one](platforms.md#linux-with-an-nvidia-gpu). Rejection logs say which pool refused.
 
 **A model list with `degraded: true`, or `X-Localbase-Warning` on `/v1/models`:** a read behind the list failed, usually because the database stayed busy. The list is still given, without the figures that needed that read and with `unknown` naming the models a `fit` filter can't place, and the log has a `models.read-failed` event naming the step. Try again in a moment.
 

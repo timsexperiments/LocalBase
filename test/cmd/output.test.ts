@@ -169,6 +169,11 @@ test("doctor says what each NVIDIA GPU has free, and how to choose between two",
   expect(one).not.toContain("CUDA_VISIBLE_DEVICES")
   const two = { ...host, nvidiaGpus: [card, { name: "NVIDIA A10", memoryMiB: 23028 }] }
   expect(gpuLines(two, [free, nvidiaGpu(1)]).join("\n")).toContain("only one GPU, GPU 0.")
+  const unusable = gpuLines(host, [free], card.name).join("\n")
+  expect(unusable).toContain(
+    `run on the CPU. The engine can't use ${card.name}. To run models on it, install NVIDIA's Vulkan`
+  )
+  expect(unusable).not.toContain("planned against")
   setEnv({ CUDA_VISIBLE_DEVICES: "7" })
   expect(gpuLines(host, [free]).join("\n")).toContain("names no GPU here")
 })
