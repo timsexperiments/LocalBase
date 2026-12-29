@@ -1,4 +1,5 @@
 // Making the pictures, speech and video a chat model asks for. Loaded when one first does.
+import { blockOf, keyed, make, rowNode, stepLine } from "./chat-steps.js";
 import { ArgumentsError, imageLora, imageSizes, parseArguments } from "./chat-tools.js";
 import { api, check, defaultGenerationSettings, defined, isInt, jsonRequest } from "./tools.js";
 
@@ -150,29 +151,30 @@ export async function generateMedia(options) {
   return { kind: "audio", url };
 }
 
-// artifactNode shows a tool call: its progress, its error, or the media it
-// made. Media lives in this page only; history keeps text.
+const kinds = { generate_image: "image", generate_video: "video", synthesize_speech: "speech" };
+/** What a tool call that makes something is doing or did, as a step. */
+function mediaStep(a) {
+  const isStopped = a.state === "error" && ["Stopped", "Interrupted"].includes(a.detail);
+  const state = a.state === "complete" ? "done" : isStopped ? "stopped" : a.state === "error" ? "failed" : "working";
+  const step = { kind: kinds[a.label] ?? "tool", text: a.label, state };
+  return state === "failed" ? { ...step, note: a.detail } : step;
+}
+
+export const mediaLine = (a) => (a.detail === "Video queued" ? "The video is waiting for its turn…" : stepLine(mediaStep(a)));
+
+/** Shows a tool call that makes something: a row, and what it made. That lives in this page only; history keeps text. */
 export function artifactNode(a) {
-  const section = document.createElement("section");
-  section.className = "artifact";
-  section.dataset.artifact = `${a.id}:${a.state}`;
-  const title = document.createElement("h3");
-  title.className = "text-sm font-semibold capitalize";
-  title.textContent = a.label.replaceAll("_", " ");
-  section.append(title);
-  if (a.state !== "complete") {
-    const p = document.createElement("p");
-    p.className = `text-sm ${a.state === "error" ? "text-danger" : "working text-muted"}`;
-    p.textContent = a.detail;
-    section.append(p);
-    return section;
-  }
+  const section = keyed(`made-${a.id}`, make("section", "steps mt-2 grid gap-1"));
+  const step = mediaStep(a);
+  const more = a.asked ? [blockOf(step.kind === "speech" ? "What it says" : "What was asked for", a.asked.text), make("p", "", `Made with ${a.asked.model}`)] : [];
+  section.append(rowNode({ id: a.id, kind: step.kind, state: step.state, line: mediaLine(a), more }));
+  if (a.state !== "complete") return section;
   const media = a.media;
   if (media.kind === "image") {
     const img = document.createElement("img");
     img.src = media.url;
-    img.alt = "Generated from your prompt";
-    img.className = "max-h-[60dvh] w-auto max-w-full rounded-xl";
+    img.alt = a.asked ? `Generated picture: ${a.asked.text.slice(0, 300)}` : "Generated from your prompt";
+    img.className = "max-h-[60dvh] w-auto max-w-full justify-self-start rounded-xl";
     section.append(img);
   } else {
     const player = document.createElement(media.kind);
@@ -185,6 +187,7 @@ export function artifactNode(a) {
       player.setAttribute("aria-label", "Generated video");
       player.addEventListener("error", () => {
         const note = document.createElement("p");
+        note.dataset.kept = "";
         note.setAttribute("role", "status");
         note.className = "text-sm text-muted";
         note.textContent = "This browser could not play the video. Download the MP4 to play it in another player.";
@@ -196,7 +199,7 @@ export function artifactNode(a) {
   const download = document.createElement("a");
   download.href = media.url;
   download.download = `localbase.${media.kind === "image" ? "png" : media.kind === "audio" ? "wav" : media.format}`;
-  download.className = "md-copy";
+  download.className = "md-copy justify-self-start";
   download.textContent = `Download ${media.kind}`;
   section.append(download);
   return section;

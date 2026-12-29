@@ -56,7 +56,9 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | Pills and badges, `.pill`, `.badge` | Models, Running now |
 | Notices, `.notice` | Everywhere |
 | Empty states, `empty-state`, `.lab-empty` | Voices, Admin, Running now, Studio |
-| Searches and pages in a reply, numbered links and sources, `chat-web-view.js` | Chat |
+| What a reply did, `.step`, `chat-steps.js`: a row for each search, page, tool, picture or clip, and one line for several | Chat |
+| The note on a tool a model asked for in vain, `chat-reply.js` | Chat |
+| Numbered links and sources, `chat-web-view.js` | Chat |
 | Skeleton, `.skeleton` | Trays |
 
 ## Studio

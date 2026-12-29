@@ -1,5 +1,6 @@
 // Chats as files: one chat as Markdown to read, or all of them as JSON to bring back. Loaded when
 // either is asked for.
+import { partsOf } from "./chat-markup.js";
 import { startSaving } from "./chat-saving.js";
 import { loadChats, loadFiles, parseChat, parseFileRef, storedChat, tell, unreadable, write } from "./chat-store.js";
 
@@ -31,7 +32,8 @@ export function markdown(chat, model) {
     `Model: ${model}`,
     ...(chat.instructions ? [part("Instructions", chat.instructions)] : []),
     ...chat.messages.map((m) => part(m.role === "user" ? "You" : "Reply",
-      m.text,
+      partsOf(m).text,
+      partsOf(m).calls.length > 0 && "*The model asked for a tool here, and nothing ran.*",
       m.attachments?.length && `Files: ${m.attachments.map(({ name }) => name).join(", ")}`,
       m.role === "assistant" && sources(m, known),
       m.interrupted && "*The reply was cut off here.*")),

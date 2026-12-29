@@ -64,13 +64,15 @@ export function toolModels(models, name) {
     (model) => name !== "generate_video" || (model.catalog.capabilities?.kind === "video" && model.catalog.capabilities.mode !== "s2v"));
 }
 
+/** Whether a person may have a tool make something, with a model for it here. */
+export const canMake = (models, permissions, name) => permissions.includes(toolPermissions[name]) && toolModels(models, name).length > 0;
+
 /** The tools a chat model may call: it must call tools, and each needs a permission and an installed model. */
 export function generationTools(models, chatModel, permissions) {
   if (!modelHasCapability(chatModel, "tool-calling")) return [];
   return toolNames.flatMap((name) => {
-    if (!permissions.includes(toolPermissions[name])) return [];
+    if (!canMake(models, permissions, name)) return [];
     const candidates = toolModels(models, name);
-    if (!candidates.length) return [];
     const parameters = schemaFor(name);
     return [{
       type: "function",
@@ -89,14 +91,18 @@ export const toolSystemPrompt =
 /** Runs a tool call and shows it as it goes. Resolves to what the model is told of it. */
 export async function runTool(call, tools, options) {
   const { models, signal, artifact } = options;
-  artifact({ id: call.id, label: call.function.name, state: "working", detail: "Starting" });
+  let asked; // what is made, by which model
+  const show = (a) => artifact({ id: call.id, label: call.function.name, ...a, ...(asked ? { asked } : {}) });
+  show({ state: "working", detail: "Starting" });
   try {
-    if (!toolNames.includes(call.function.name)) throw new Error("Unknown generation tool.");
+    if (!toolNames.includes(call.function.name)) throw new Error("There is no such tool.");
     const name = call.function.name;
     if (!tools.some((tool) => tool.function.name === name)) throw new Error(`Unavailable tool: ${name}`);
     const args = parseArguments(name, JSON.parse(call.function.arguments));
     const target = toolModels(models, name).find((candidate) => candidate.id === args.model);
-    if (!target) throw new Error("Tool model is not selected and installed.");
+    if (!target) throw new Error("The model for it isn’t here.");
+    asked = { text: args.prompt ?? args.input, model: modelName(target) };
+    show({ state: "working", detail: "Starting" });
     const { generateMedia } = await import("./chat-media.js");
     const media = await generateMedia({
       ...options,
@@ -104,15 +110,15 @@ export async function runTool(call, tools, options) {
       name,
       arguments: call.function.arguments,
       model: target,
-      progress: (detail) => artifact({ id: call.id, label: name, state: "working", detail }),
+      progress: (detail) => show({ state: "working", detail }),
     });
-    artifact({ id: call.id, label: name, state: "complete", media });
+    show({ state: "complete", media });
     return JSON.stringify({ status: "completed", kind: media.kind, model: target.id, displayed_to_user: true });
   } catch (error) {
     const detail = signal.aborted ? "Stopped"
       : error instanceof ArgumentsError || error instanceof SyntaxError ? "Malformed tool arguments. Check the tool schema."
       : error instanceof Error ? error.message : "Tool failed";
-    artifact({ id: call.id, label: call.function.name, state: "error", detail });
+    show({ state: "error", detail: error instanceof ArgumentsError || error instanceof SyntaxError ? "the model’s request can’t be read" : detail });
     signal.throwIfAborted();
     if (error instanceof SessionRequiredError) throw error;
     return JSON.stringify({ status: "error", message: detail.slice(0, 1000) });
