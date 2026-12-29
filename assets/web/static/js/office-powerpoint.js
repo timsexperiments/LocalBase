@@ -1,7 +1,7 @@
 // Reads a PowerPoint presentation: each slide's title, text, tables and speaker notes, in the order the
 // slides are shown in. What repeats on every slide, such as its number and footer, is left out.
 import { coded } from "./document-worker.js";
-import { clean, counter, table } from "./office.js";
+import { clean, counter, oneLine, table } from "./office.js";
 
 export async function openPowerPoint(file, main) {
   const relations = await file.relations(main);
@@ -73,7 +73,7 @@ function shapes(options, points = true) {
       end() {
         const read = text?.text();
         if (!read) return;
-        if (type === "title" || type === "ctrTitle") titles.push(`# ${read.replace(/\s*\n\s*/g, " ")}`);
+        if (type === "title" || type === "ctrTitle") titles.push(`# ${oneLine(read)}`);
         else texts.push(read);
       },
     };

@@ -2,7 +2,7 @@
 // footnotes become Markdown. Text boxes come after the paragraph they are fixed to, and headers, footers
 // and comments after the document. Hidden text is left out, as Word doesn't show it either.
 import { coded } from "./document-worker.js";
-import { clean, counter, table } from "./office.js";
+import { clean, counter, oneLine, table } from "./office.js";
 
 const on = (attribute) => !/^(0|false|off|none)$/.test(attribute("*:val") ?? "1");
 
@@ -223,7 +223,7 @@ function paragraph(options, before, { goOn, finish }) {
       const indent = "  ".repeat(marked?.level ?? 0);
       take((heading ? level + 2 : 0) + (marked ? marked.mark.length + (indent.length + 2) * text.split("\n").length : 0));
       let line = text;
-      if (heading) line = `${"#".repeat(Math.min(6, level + 1))} ${marked && marked.mark !== "-" ? `${marked.mark} ` : ""}${text.replace(/\s*\n\s*/g, " ")}`;
+      if (heading) line = `${"#".repeat(Math.min(6, level + 1))} ${marked && marked.mark !== "-" ? `${marked.mark} ` : ""}${oneLine(text)}`;
       else if (marked) line = `${indent}${marked.mark} ${text.replace(/\n/g, `\n${indent}  `)}`;
       finish({ text: text ? line : "", list: !!marked && !heading, boxes: state.boxes });
     },

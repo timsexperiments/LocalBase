@@ -113,13 +113,17 @@ export function utf8Length(text) {
 }
 
 /** Text without control characters and lines' trailing spaces. */
-export const clean = (text) => text.replace(/\r\n?|[\u2028\u2029\x0b]/g, "\n").replace(/[\0-\x08\x0c-\x1f\x7f]/g, "").replace(/[ \t]+$/gm, "").trim();
+export const clean = (text) => text.replace(/\r\n?|[\u2028\u2029\x0b]/g, "\n").replace(/[\0-\x08\x0c-\x1f\x7f]/g, "")
+  // A pattern for spaces before a line's end would try a long run of them again from each.
+  .split("\n").map((line) => line.trimEnd()).join("\n").trim();
+
+/** Several lines as one. */
+export const oneLine = (text) => (text.includes("\n") ? text.split("\n").map((line) => line.trim()).filter(Boolean).join(" ") : text);
 
 /** One cell of a Markdown table. A table within it loses its own marks. */
-export const cell = (text) => clean(text)
+export const cell = (text) => oneLine(clean(text)
   .replace(/^\|( --- \|)+\n/gm, "")
-  .replace(/^\| (.*) \|$/gm, (_, row) => row.split(" | ").join(", "))
-  .replace(/\s*\n\s*/g, " ")
+  .replace(/^\| (.*) \|$/gm, (_, row) => row.split(" | ").join(", ")))
   .replace(/\\?\|/g, "\\|");
 
 /**

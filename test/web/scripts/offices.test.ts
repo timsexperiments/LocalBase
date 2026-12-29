@@ -141,6 +141,7 @@ describe("XML", () => {
     ["a DTD", `<!DOCTYPE r [<!ENTITY a "aaaa">]><r>&a;</r>`, "damaged"],
     ["an entity nobody defined", "<r>&a;</r>", "damaged"],
     ["a character that doesn't exist", "<r>&#x110000;</r>", "damaged"],
+    ["a tag that is one long word", `<a ${"x".repeat(1 << 20)}/>`, "damaged"],
     ["tags that cross", "<a><b></a></b>", "damaged"],
     ["a missing end", "<a><b></b>", "damaged"],
     ["two outermost elements", "<a/><b/>", "damaged"],
@@ -282,6 +283,14 @@ Only for its looks`
       partial: true,
       notes: ["charts"]
     })
+  })
+
+  test("a long run of spaces takes no time", async () => {
+    const spaces = " ".repeat(500_000)
+    const from = performance.now()
+    const { text } = await word(docx(`${paragraph(`a${spaces}b`)}${wordTable([["x", `c${spaces}d`]])}`), 2_000_000)
+    expect(text).toContain(`${spaces}b`)
+    expect(performance.now() - from).toBeLessThan(2000)
   })
 
   test("empty paragraphs take none of the room", async () => {

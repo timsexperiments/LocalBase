@@ -28,7 +28,13 @@ function attributes(source) {
   return (name) => {
     if (!all) {
       all = new Map();
-      for (const [, key, , double, single] of source.matchAll(/([^\s=]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) {
+      const next = /\s*([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+      for (let at = 0; at < source.length; at = next.lastIndex) {
+        const [found, key, double, single] = next.exec(source) ?? [];
+        if (!found) {
+          if (source.slice(at).trim()) throw coded("damaged");
+          break;
+        }
         all.set(key, double ?? single);
         if (key.includes(":")) all.set(`*:${local(key)}`, double ?? single);
       }
