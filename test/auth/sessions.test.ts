@@ -192,10 +192,8 @@ describe("local sessions", () => {
       ["owner", "someone@example.com"],
       ["other", "other@example.com"]
     ] as const)
-      await run(
-        addToolServer(st.sql, { id, issuer: ISSUER, subject: id, email }, id, server, { tools: [], leftOut: 0 })
-      )
-    const kept = async (id: string) => (await run(toolServers(st.sql, id)))[0]!.email
+      await run(addToolServer(st, { id, issuer: ISSUER, subject: id, email }, id, server, { tools: [], leftOut: 0 }))
+    const kept = async (id: string) => (await run(toolServers(st, id)))[0]!.email
     await run(createSession(st, "owner", identity(ISSUER, "s", "Renamed@Example.com")))
     expect([await kept("owner"), await kept("other")]).toEqual(["renamed@example.com", "other@example.com"])
     await refuseWrites(st, "UPDATE", "tool_servers")

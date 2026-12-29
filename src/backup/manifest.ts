@@ -4,7 +4,7 @@
 import { Schema, type Types } from "effect"
 import { marshalIndent } from "../shared/json.ts"
 import { flag, jsonReader, orEmpty, sparse, text, texts, whole } from "../shared/schema.ts"
-import { RemovedSecretSchema } from "./secrets.ts"
+import { RemovedSecretSchema } from "../secrets/putback.ts"
 
 /** What this version writes and reads. */
 export const FORMAT = "localbase.backup/v2"

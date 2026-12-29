@@ -282,7 +282,12 @@ const TOOLS: ReadonlyArray<string> = [
   )`
 ]
 
-export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL, TOOLS]
+/** A row says that the file was rewritten after its secrets were encrypted, so no page still holds one as text. */
+const SECRET_STORAGE: ReadonlyArray<string> = [
+  `CREATE TABLE secret_storage (id INTEGER PRIMARY KEY CHECK (id = 1), rewritten_at TEXT NOT NULL)`
+]
+
+export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL, TOOLS, SECRET_STORAGE]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
 

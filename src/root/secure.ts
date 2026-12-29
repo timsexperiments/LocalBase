@@ -12,6 +12,7 @@ import { Data, Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { FileSystemError } from "../safefile/safefile.ts"
+import { RECORD_NAME } from "../secrets/record.ts"
 import { chmodDirectory, currentUid, etc, MARKER_NAME, type Options, ownerOf, RESTORE_JOURNAL_NAME } from "./files.ts"
 
 /** What makes a root unsafe to use, and what to run about it. */
@@ -207,6 +208,7 @@ const groupIsPrivate = (gid: number, o: Options): boolean => {
 const TRUSTED_FILES = [
   MARKER_NAME,
   RESTORE_JOURNAL_NAME,
+  RECORD_NAME,
   "ui-access.json",
   "email-delivery.json",
   "catalog-feed.json",

@@ -50,7 +50,7 @@ export const defaultChatModelsAPI = (
     if (models === undefined) return reply.error(ApiError.badRequest(INVALID_DEFAULT_LIST))
     const context = {
       rootDir: h.opts.root.dir,
-      sql: h.opts.store.sql,
+      db: h.opts.store,
       catalog: h.opts.catalog,
       publish: h.management.publish,
       changes: h.management.opts.changes

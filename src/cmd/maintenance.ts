@@ -11,6 +11,7 @@ import { check, defaultConfig } from "../conf/conf.ts"
 import * as lease from "../lease/lease.ts"
 import * as root from "../root/root.ts"
 import { hasEvidence, Manager } from "../service/manager.ts"
+import { keyFileOf } from "../secrets/vault.ts"
 import * as Store from "../store/store.ts"
 import { printable } from "../termsafe/termsafe.ts"
 import { type Cmd, sayIfInstalled, shownPath } from "./common.ts"
@@ -60,6 +61,7 @@ const uninstallRoot = (c: Ctx) =>
       const inn = yield* m.remove(r)
       c.info`Removed LocalBase ${inn.service.manager} service definition.`
     } else c.info`No managed user service was installed.`
+    const key = yield* keyFileOf(r.dir)
     // Found while the root's name still resolves, and gone before the root is.
     const copies = yield* Store.readCopies(r.dir)
     let copiesRemoved = 0
@@ -91,6 +93,10 @@ const uninstallRoot = (c: Ctx) =>
     if (dir !== "") {
       c.info`Backups in ${dir} were left behind. They hold secrets. To delete them: rm -rf '${dir}'`
       out["backupsLeftBehind"] = dir
+    }
+    if (key !== "") {
+      c.info`The key to this root's secrets was left behind, in case you keep a copy of its database: ${key}`
+      out["keyLeftBehind"] = key
     }
     return out
   })

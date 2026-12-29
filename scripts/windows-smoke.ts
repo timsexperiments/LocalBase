@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Exercise the compiled CLI with a disposable Windows profile, including a cold restart. */
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, mkdirSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { tmpdir } from "node:os"
 
@@ -21,6 +21,28 @@ try {
   const doctor = run("doctor")
   assert.equal(doctor.exitCode, 0, doctor.stderr.toString())
   assert(!doctor.stdout.toString().includes("Could not read"))
+  const secret = "hf_SMOKE_PLANTED"
+  const saved = run("configure", "--hf-token", secret)
+  assert.equal(saved.exitCode, 0, saved.stderr.toString())
+  for (const f of readdirSync(root, { recursive: true, withFileTypes: true }))
+    if (f.isFile()) assert(!readFileSync(join(f.parentPath, f.name)).includes(secret), f.name + " holds the token")
+  const keys = join(base, "LocalBase", "keys")
+  assert.equal(readdirSync(keys).length, 1)
+  const key = join(keys, readdirSync(keys)[0]!)
+  const secretsStatus = () => JSON.parse(run("--json", "secrets", "status").stdout.toString()).data
+  assert.deepEqual(secretsStatus(), {
+    encrypted: 1,
+    asText: [],
+    oldText: false,
+    unreadFiles: [],
+    problem: "",
+    unreadable: []
+  })
+  const icacls = (...args: string[]) => assert.equal(Bun.spawnSync(["icacls.exe", key, ...args]).exitCode, 0)
+  icacls("/grant", "*S-1-1-0:R")
+  assert.match(secretsStatus().problem, /Other users can reach/)
+  icacls("/remove", "*S-1-1-0")
+  assert.equal(secretsStatus().problem, "")
   const shared = join(base, "shared")
   mkdirSync(shared)
   const grant = Bun.spawnSync(["icacls.exe", shared, "/grant", "*S-1-1-0:(OI)(CI)R"])
@@ -76,7 +98,7 @@ try {
     }
     console.log("Per-user task lifecycle and removal passed")
   }
-  console.log("Windows initialization, private ACL, SQLite, restart, UI and authentication passed")
+  console.log("Windows initialization, private ACL, encrypted secrets, SQLite, restart, UI and authentication passed")
 } finally {
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }

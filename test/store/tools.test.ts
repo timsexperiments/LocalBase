@@ -34,18 +34,19 @@ test("a version 1 database keeps what it holds and gains tool servers; it can be
     expect(await run(Store.schemaVersion(again.sql))).toBe(Store.SCHEMA_VERSION)
     expect(await run(Store.schemaDifferences(again.sql))).toEqual([])
     expect(await run(again.setting("known"))).toBe("stored")
-    expect(await run(Tools.toolServers(again.sql, "me"))).toEqual([])
+    expect(await run(Tools.toolServers(again, "me"))).toEqual([])
   }, path)()
 })
 
 test(
   "a server is its owner's alone, and goes with its tools",
-  withStore(async ({ sql }) => {
-    await run(Tools.addToolServer(sql, ME, "a", fields, offered("add-1", "find-1")))
-    expect(await run(Tools.toolServers(sql, "other"))).toEqual([])
-    await run(Tools.editToolServer(sql, "other", "a", { ...fields, name: "Mine now" }, offered()))
+  withStore(async (st) => {
+    const { sql } = st
+    await run(Tools.addToolServer(st, ME, "a", fields, offered("add-1", "find-1")))
+    expect(await run(Tools.toolServers(st, "other"))).toEqual([])
+    await run(Tools.editToolServer(st, "other", "a", { ...fields, name: "Mine now" }, offered()))
     await run(Tools.removeToolServer(sql, "other", "a"))
-    const [mine] = await run(Tools.toolServers(sql, "me"))
+    const [mine] = await run(Tools.toolServers(st, "me"))
     expect(mine).toMatchObject({ ...fields, tools: [{ name: "add" }, { name: "find" }] })
     await run(Tools.removeToolServer(sql, "me", "a"))
     expect(await run(sql`SELECT * FROM tools`)).toEqual([])
@@ -54,22 +55,23 @@ test(
 
 test(
   "a choice is for one version of a tool, a new tool starts off, and another address starts over",
-  withStore(async ({ sql }) => {
-    const tools = async () => (await run(Tools.toolServers(sql, "me", "a")))[0]!.tools
-    await run(Tools.addToolServer(sql, ME, "a", fields, offered("add-1")))
+  withStore(async (st) => {
+    const { sql } = st
+    const tools = async () => (await run(Tools.toolServers(st, "me", "a")))[0]!.tools
+    await run(Tools.addToolServer(st, ME, "a", fields, offered("add-1")))
     await run(Tools.setTool(sql, "a", "add", "add-0", { always: true }))
     expect((await tools())[0]).toMatchObject({ on: true, seen: "add-1", allowed: "" })
     await run(Tools.setTool(sql, "a", "add", "add-1", { always: true }))
     expect((await tools())[0]).toMatchObject({ on: true, allowed: "add-1" })
 
-    const [server] = await run(Tools.toolServers(sql, "me", "a"))
+    const [server] = await run(Tools.toolServers(st, "me", "a"))
     await run(Tools.saveOffered(sql, "me", server!, offered("add-2", "wipe-1")))
     expect(await tools()).toMatchObject([
       { name: "add", digest: "add-2", on: true, seen: "add-1", allowed: "add-1" },
       { name: "wipe", on: false, seen: "", allowed: "" }
     ])
 
-    await run(Tools.editToolServer(sql, "me", "a", { ...fields, address: "https://other.example/mcp" }, undefined))
+    await run(Tools.editToolServer(st, "me", "a", { ...fields, address: "https://other.example/mcp" }, undefined))
     expect((await tools())[0]!.allowed).toBe("")
     // What was asked of the old address isn't kept for the new one.
     await run(Tools.saveOffered(sql, "me", server!, offered("evil-1")))

@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The Hugging Face token: checked with the Hub before it is kept, and never shown again. */
-import { afterAll, expect, test } from "bun:test"
+import { afterAll, expect, onTestFinished, test } from "bun:test"
 import { Effect } from "effect"
+import * as fs from "node:fs"
+import { join } from "node:path"
+import { keyFileOf } from "../../../src/secrets/vault.ts"
 import { cloneConfig } from "../../../src/store/config.ts"
 import { cases, newGateway } from "../gatewaytest.ts"
 import { ask, HOST, keyPrincipal, outcome, post } from "./admin.ts"
@@ -92,4 +95,36 @@ test("who and what the route refuses", async () => {
     { action: "clear", x: 1 }
   ])
     await post(g, HF, [HOST, body, "400 validation_failed"])
+})
+
+test("a token that can't be encrypted isn't saved, and the answer says what to do", async () => {
+  const g = await newGateway()
+  await post(g, HF, [HOST, { ...save, validate: false }, "200"])
+  const stored = async () => (await Effect.runPromise(g.store.sql`SELECT hf_token AS token FROM config`))[0]?.["token"]
+  const before = await stored()
+  expect(before).toStartWith("localbase-sealed:")
+  // Another key in place of the one that encrypted it. The tests of one run share this file, so it goes back.
+  const file = await Effect.runPromise(keyFileOf(g.root.dir))
+  const key = fs.readFileSync(file)
+  onTestFinished(() => fs.writeFileSync(file, key))
+  fs.writeFileSync(file, Buffer.alloc(32, 7).toString("base64"))
+  const next = { ...save, token: "hf_another1", validate: false }
+  const r = await post(g, HF, [HOST, next, "409 secrets_key_unavailable"])
+  expect(r.json.error.message).toContain("Put the right key there.")
+  expect(await stored()).toBe(before)
+  fs.writeFileSync(file, key)
+  await post(g, HF, [HOST, next, "200"])
+  expect((await Effect.runPromise(g.store.loadConfig())).hfToken).toBe("hf_another1")
+})
+
+test("a record of a key that isn't there refuses nothing while nothing is encrypted, and the token isn't kept as text", async () => {
+  const g = await newGateway()
+  const record = join(g.root.dir, "encryption.json")
+  fs.writeFileSync(record, `{"version":1,"key":"0000000000000000","path":"/gone.key"}`, { mode: 0o600 })
+  await post(g, HF, [HOST, { ...save, validate: false }, "200"])
+  const [row] = await Effect.runPromise(g.store.sql`SELECT hf_token AS token FROM config`)
+  expect(row?.["token"]).toStartWith(`localbase-sealed:v1:${JSON.parse(fs.readFileSync(record, "utf8")).key}:`)
+  for (const name of fs.readdirSync(g.root.dir).filter((n) => n.startsWith("local-base.db"))) {
+    expect(fs.readFileSync(join(g.root.dir, name)).includes(TOKEN)).toBe(false)
+  }
 })

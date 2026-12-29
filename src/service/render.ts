@@ -42,7 +42,7 @@ export const renderLaunchdWith = (
   inv: Invocation,
   rootDir: string,
   token: string,
-  otel: Readonly<Record<string, string>>,
+  variables: Readonly<Record<string, string>>,
   stderrRoot: string
 ): string => {
   const args = [inv.program, ...inv.arguments]
@@ -68,8 +68,8 @@ export const renderLaunchdWith = (
     "  <dict>",
     "    <key>LOCALBASE_SERVICE_ID</key><string>" + xmlEscape(m.serviceId) + "</string>",
     "    <key>LOCALBASE_SERVICE_TOKEN</key><string>" + xmlEscape(token) + "</string>",
-    ...sortedKeys(otel).map(
-      (k) => "    <key>" + xmlEscape(k) + "</key><string>" + xmlEscape(otel[k] ?? "") + "</string>"
+    ...sortedKeys(variables).map(
+      (k) => "    <key>" + xmlEscape(k) + "</key><string>" + xmlEscape(variables[k] ?? "") + "</string>"
     ),
     "  </dict>",
     "  <key>StandardOutPath</key><string>/dev/null</string>",
@@ -89,9 +89,9 @@ export const renderLaunchd = (
   inv: Invocation,
   rootDir: string,
   token: string,
-  otel: Readonly<Record<string, string>>
+  variables: Readonly<Record<string, string>>
 ): Effect.Effect<string> =>
-  Effect.map(canonicalOrSelf(rootDir), (stderrRoot) => renderLaunchdWith(m, inv, rootDir, token, otel, stderrRoot))
+  Effect.map(canonicalOrSelf(rootDir), (stderrRoot) => renderLaunchdWith(m, inv, rootDir, token, variables, stderrRoot))
 
 /** A systemd quoted word: `\`, `"`, tab and `%` escaped, and `$` when the word is expanded. */
 export const quoteSystemd = (v: string, expandDollar: boolean): string => {
@@ -121,7 +121,7 @@ export const renderSystemd = (
   inv: Invocation,
   rootDir: string,
   token: string,
-  otel: Readonly<Record<string, string>>
+  variables: Readonly<Record<string, string>>
 ): string => {
   const exec = [inv.program, ...inv.arguments].map((a) => quoteSystemd(a, true))
   const lines = [
@@ -141,7 +141,7 @@ export const renderSystemd = (
     "UMask=0077",
     "Environment=" + quoteSystemd("LOCALBASE_SERVICE_ID=" + m.serviceId, false),
     "Environment=" + quoteSystemd("LOCALBASE_SERVICE_TOKEN=" + token, false),
-    ...sortedKeys(otel).map((k) => "Environment=" + quoteSystemd(k + "=" + (otel[k] ?? ""), false)),
+    ...sortedKeys(variables).map((k) => "Environment=" + quoteSystemd(k + "=" + (variables[k] ?? ""), false)),
     "StandardOutput=journal",
     "StandardError=journal",
     "",

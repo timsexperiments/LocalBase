@@ -2,19 +2,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The ordered default chat models: one id becomes the active LLM alone, more are tried in order. */
 import { Effect, Result } from "effect"
-import type { SqlClient } from "effect/sql"
 import type { Catalog } from "../catalog/catalog.ts"
 import { isDecision, isEmbedding } from "../catalog/spec.ts"
 import type { Actor, ChangeLog } from "../shared/changeLog.ts"
 import { invalid, Refused, refused, Unavailable } from "../shared/refusal.ts"
 import type { Config } from "../store/config.ts"
+import type { SecretDatabase } from "../store/secrets.ts"
 import { updateConfig } from "./active.ts"
 
 export const INVALID_DEFAULT_LIST = 'Send {"models": [...]} with one to eight chat model IDs, first choice first.'
 
 export interface DefaultModelsContext {
   readonly rootDir: string
-  readonly sql: SqlClient.SqlClient
+  readonly db: SecretDatabase
   readonly catalog: Catalog
   /** Hands the saved configuration to the runtimes. */
   readonly publish: (saved: Config) => Effect.Effect<void>
@@ -44,7 +44,7 @@ export const setDefaultChatModels = Effect.fnUntraced(function* (
   actor: Actor
 ) {
   if (models.length === 0 || models.length > 8) return yield* invalid(INVALID_DEFAULT_LIST)
-  yield* updateConfig(ctx.rootDir, ctx.sql, select(ctx.catalog, models), ctx.publish).pipe(
+  yield* updateConfig(ctx.rootDir, ctx.db, select(ctx.catalog, models), ctx.publish).pipe(
     Effect.catch((e) => {
       if (e instanceof Refused) return Effect.fail<Refused | Unavailable>(e)
       return Effect.logError("Default chat models update failed.").pipe(

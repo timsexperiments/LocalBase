@@ -7,6 +7,7 @@ import { Result } from "effect"
 import type { Catalog } from "../catalog/catalog.ts"
 import { isDecision, isEmbedding } from "../catalog/spec.ts"
 import { trimWhitespace, parseHeaders, validateEndpoint } from "../obs/otlpconfig.ts"
+import { usable } from "../secrets/envelope.ts"
 import { cloneConfig, type Config, KINDS } from "../store/config.ts"
 import { DocumentError, issueString, kindField, summary, validateModels } from "./conf.ts"
 import { emptyOverrides, type Overrides } from "./overrides.ts"
@@ -246,7 +247,7 @@ export const mergeInput = (
   if (input.hfToken !== undefined) {
     cfg.hfToken = input.hfToken
   } else if (overrides.hfToken !== undefined) {
-    if (cfg.hfToken === "" || cfg.hfToken === overrides.hfToken) {
+    if (usable(cfg.hfToken) === "" || cfg.hfToken === overrides.hfToken) {
       cfg.hfToken = overrides.hfToken
     } else {
       warnings.push(

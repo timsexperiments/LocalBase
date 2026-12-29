@@ -70,6 +70,8 @@ See [the memory reserve](internals/memory-reserve.md) for the figures and the op
 
 `store/` is SQLite. The schema is in `store/schema.ts`, and a change appends to `MIGRATIONS`. A database another program or an unsupported version made is refused and left as it was.
 
+`secrets/` encrypts stored secrets with AES-256-GCM. Each stored value names its key and is bound to where it belongs (`envelope.ts`), so one can't be moved to another place, and a later version can change the key while old values still open. `vault.ts` alone decides which key is used and whether one may be made. A saved secret goes in `store/secrets.ts` if it is a column, or `secrets/files.ts` if it is in a JSON file.
+
 `root/` owns the data directory: its marker, lock, permissions and paths. `conf/` turns saved settings, environment variables and flags into the configuration in force, and reads and writes the [declarative file](declarative-config.md). `backup/` copies settings out and restores them.
 
 ## Identity and permissions
@@ -108,7 +110,7 @@ Prompts, replies, request bodies and credentials must not reach a log, a span or
 | --- | --- |
 | An API route | Add it to `gateway/table.ts` with its permission, bind it in `gateway/handlers.ts`, and describe it in `assets/openapi.json`. Then run `bun scripts/openapi-docs.ts` |
 | A command | Add it in `cmd/` and list it in `cmd/app.ts`. Put the work in its domain directory, so the API and the pages can share it |
-| A setting | Add it in `conf/`, and to `store/schema.ts` if it is saved |
+| A setting | Add it in `conf/`, and to `store/schema.ts` if it is saved. If it is a secret, see `secrets/` above |
 | An environment variable | Define it in `conf/environment.ts`, then run `bun scripts/environment-docs.ts`. Nothing else reads `process.env` |
 | A built-in model | See [add a model to the catalog](../CONTRIBUTING.md#add-a-model-to-the-catalog) |
 | A page | Add a module in `web/`, a template in `assets/web/templates`, and register it in `web/ui.ts` |
