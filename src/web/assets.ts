@@ -71,6 +71,7 @@ import s_finder from "../../assets/web/static/js/finder.js" with { type: "file" 
 import s_refused from "../../assets/web/static/js/refused.js" with { type: "file" }
 import s_chat_files from "../../assets/web/static/js/chat-files.js" with { type: "file" }
 import s_documents from "../../assets/web/static/js/documents.js" with { type: "file" }
+import s_document_worker from "../../assets/web/static/js/document-worker.js" with { type: "file" }
 import s_document_pdf from "../../assets/web/static/js/document-pdf.js" with { type: "file" }
 import s_document_pdf_worker from "../../assets/web/static/js/document-pdf-worker.js" with { type: "file" }
 import s_promise_with_resolvers from "../../assets/web/static/js/promise-with-resolvers.js" with { type: "file" }
@@ -172,6 +173,7 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/refused.js", s_refused],
   ["js/chat-files.js", s_chat_files],
   ["js/documents.js", s_documents],
+  ["js/document-worker.js", s_document_worker],
   ["js/document-pdf.js", s_document_pdf],
   ["js/document-pdf-worker.js", s_document_pdf_worker],
   ["js/promise-with-resolvers.js", s_promise_with_resolvers],
