@@ -6,7 +6,7 @@ import { statfsSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
 import { installation } from "../catalog/download.ts"
-import { hasCapability, isDecision, isEmbedding, totalArtifactBytes, type Spec } from "../catalog/spec.ts"
+import { doesMoreThan, hasCapability, isDecision, isEmbedding, totalArtifactBytes, type Spec } from "../catalog/spec.ts"
 import { ineligible } from "../conf/conf.ts"
 import { reserveBytes } from "../memory/controller.ts"
 import { type HostProvider, machineMemory } from "../memory/host.ts"
@@ -184,7 +184,13 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         (a.missingWeightBytes ?? Infinity) - (b.missingWeightBytes ?? Infinity) ||
         a.modelId.localeCompare(b.modelId)
     )
-    const pick = models.find((m) => m.reasons.length === 0)
+    const candidates = models.filter((m) => m.reasons.length === 0)
+    const smallest = candidates[0]
+    const same = smallest && e.catalog.byId(smallest.modelId)
+    const pick =
+      same === undefined || smallest?.filesPresent
+        ? smallest
+        : (candidates.find((m) => doesMoreThan(e.catalog.byId(m.modelId)!, same)) ?? smallest)
     if (pick?.backendId === null) unchecked.push("backend")
     return {
       task,

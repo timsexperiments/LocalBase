@@ -10,7 +10,7 @@ import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
-import type { Spec } from "../catalog/spec.ts"
+import { type Spec, totalArtifactBytes } from "../catalog/spec.ts"
 import { updateConfig, updateConfigLeased } from "../conf/active.ts"
 import { enableInstalled, canBeDefaultLlm, ineligible } from "../conf/conf.ts"
 import * as Install from "../install/install.ts"
@@ -33,6 +33,7 @@ import {
   type Facts,
   factsOf,
   ManagementFailure,
+  missingArtifacts,
   safeFile,
   type Storage,
   storageAt
@@ -264,13 +265,17 @@ export class ModelManagement {
   /**
    * Why installing spec could disturb a model in use: a runtime holds one of its files, or a selected or
    * active model that could be loaded at any moment shares them. A selected model with files missing cannot
-   * be loaded, so it blocks nothing.
+   * be loaded, so it blocks nothing, and neither does a shared file that verified: the install only reads it.
    */
   installConflict(cfg: Config, spec: Spec, held: ReadonlySet<string>): string {
-    const targets = new Set(this.artifactPaths(spec))
+    const dir = this.opts.root.modelsDir(spec.kind)
+    const targets = new Map(spec.artifacts.map((a) => [join(dir, a.filename), a]))
+    const written = (path: string) => {
+      const artifact = targets.get(path)
+      return artifact !== undefined && !Install.isVerified(path, artifact, dir)
+    }
     for (const other of this.opts.catalog.all()) {
-      const overlaps = other.modelId === spec.modelId || this.artifactPaths(other).some((p) => targets.has(p))
-      if (!overlaps) continue
+      if (other.modelId !== spec.modelId && !this.artifactPaths(other).some(written)) continue
       const configured =
         (cfg.selected[other.kind] ?? []).includes(other.modelId) || cfg.active[other.kind] === other.modelId
       if (held.has(other.modelId) || (configured && this.mayBeInstalled(other))) {
@@ -661,11 +666,11 @@ export class ModelManagement {
       if (available === undefined) {
         return yield* refused(409, "storage_unavailable", "Could not determine available storage.")
       }
-      // Reserve the full download even for present artifacts: verification may replace them.
+      // A file that fails verification is deleted before it is downloaded again, so it needs no more space.
       if (available < download) {
         return yield* refused(409, "insufficient_storage", "Insufficient storage for model installation.")
       }
-      return { fresh, download }
+      return { fresh }
     })
   }
 
@@ -675,6 +680,9 @@ export class ModelManagement {
     return Effect.gen(function* () {
       const allowPrivate = yield* self.opts.store.privateImportsAllowed()
       const progress = new Map<string, number>()
+      const kept = new Set(spec.artifacts.map((a) => a.filename))
+      for (const a of missingArtifacts(self.opts.root.dir, spec)) kept.delete(a.filename)
+      let totalBytes = running.totalBytes ?? 0
       const changed = yield* Queue.sliding<void>(1)
       yield* Queue.take(changed).pipe(
         Effect.andThen(Effect.suspend(() => self.progress.persist(false))),
@@ -685,14 +693,23 @@ export class ModelManagement {
         hfToken: cfg.hfToken,
         allowPrivate,
         report: (ev) => {
-          if (ev.kind === "download-progress") progress.set(ev.filename, ev.downloaded)
-          if (ev.kind === "verification-completed") {
+          if (ev.kind === "download-progress") {
+            progress.set(ev.filename, ev.downloaded)
+            // It was here, but failed verification.
+            if (kept.delete(ev.filename)) totalBytes += ev.total
+          }
+          if (ev.kind === "verification-completed" && !kept.has(ev.filename)) {
             for (const a of spec.artifacts)
               if (a.filename === ev.filename) progress.set(ev.filename, a.expectedSizeBytes)
           }
           let sum = 0
           for (const v of progress.values()) sum += v
-          self.progress.operations.set(spec.modelId, { ...running, detail: ev.kind, downloadedBytes: sum })
+          self.progress.operations.set(spec.modelId, {
+            ...running,
+            detail: ev.kind,
+            downloadedBytes: sum,
+            totalBytes
+          })
           Queue.offerUnsafe(changed, undefined)
         }
       })
@@ -701,10 +718,10 @@ export class ModelManagement {
 
   /** How an accepted install ended, as its operation reports it. */
   private outcome(spec: Spec, running: Operation, exit: Exit.Exit<void, unknown>, cancelled: boolean): Operation {
-    if (Exit.isSuccess(exit)) {
-      return { ...running, state: "complete", detail: "Installation complete", downloadedBytes: running.totalBytes }
-    }
     const last = this.progress.operations.get(spec.modelId) ?? running
+    if (Exit.isSuccess(exit)) {
+      return { ...last, state: "complete", detail: "Installation complete", downloadedBytes: last.totalBytes }
+    }
     if (this.progress.stopping) {
       return { ...last, state: "failed", detail: INTERRUPTED_DETAIL, error: { reason: REASON_INTERRUPTED } }
     }
@@ -757,8 +774,9 @@ export class ModelManagement {
       const dir = self.opts.root.modelsDir(spec.kind)
 
       const accept = Effect.gen(function* () {
-        const { download, fresh } = yield* self.precheck(spec, dir)
-        running = { ...running, totalBytes: download }
+        const { fresh } = yield* self.precheck(spec, dir)
+        const missing = missingArtifacts(self.opts.root.dir, spec)
+        running = { ...running, totalBytes: totalArtifactBytes({ ...spec, artifacts: missing }) }
         m.operations.set(spec.modelId, running)
         yield* m.persist(true)
         accepted = true

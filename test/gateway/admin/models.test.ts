@@ -7,6 +7,7 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { pendingNextLoad } from "../../../src/gateway/admin/models/placement.ts"
 import type { ManagementOptions } from "../../../src/library/management.ts"
+import * as Install from "../../../src/install/install.ts"
 import { HTTPStatusError } from "../../../src/install/reason.ts"
 import { acquireOperation } from "../../../src/lease/lease.ts"
 import type { Request } from "../../../src/placement/placement.ts"
@@ -252,6 +253,60 @@ const held = () => {
 }
 
 describe("an install", () => {
+  test("of a model that shares its weights leaves them alone, though a runtime has them loaded", async () => {
+    const VISION = "qwen3.5-4b-vision-q4_k_m"
+    const hashed: Array<string> = []
+    const g = await newGateway({ fake: true, noAuth: true })
+    const { management } = g.server["models"]
+    const dir = g.root.modelsDir("llm")
+    const [weights, projector] = g.cat.byId(VISION)!.artifacts
+    // The projector arrives as a finished partial, so nothing is fetched.
+    const installModel: Download = (spec, to, o) =>
+      Effect.suspend(() => {
+        fs.writeFileSync(join(to, projector!.filename) + ".partial", "")
+        fs.truncateSync(join(to, projector!.filename) + ".partial", projector!.expectedSizeBytes)
+        const hash = (path: string) => (hashed.push(path), Effect.succeed(projector!.sha256))
+        return Install.model(spec, to, { ...o, hash })
+      })
+    Object.assign(management.opts, { installModel })
+    installSparse(dir, g.cat.byId(OTHER)!)
+    await manage(g, [act("activate"), "200"])
+    const said = await g.post("/v1/chat/completions", { model: OTHER, messages: [{ role: "user", content: "hi" }] })
+    expect(said.status).toBe(200)
+    expect([...management.heldModels()]).toContain(OTHER)
+
+    // Weights that never verified could be replaced.
+    const refused = `Disable ${OTHER} and wait`
+    expect((await entry(g, VISION)).installUnavailableReason).toStartWith(refused)
+    await manage(g, [act("install", VISION), "409 conflict", refused])
+
+    await Effect.runPromise(Install.verifyWith(file(g, OTHER), weights!, dir, () => Effect.succeed(weights!.sha256)))
+    const before = fs.statSync(file(g, OTHER))
+    expect(await entry(g, VISION)).toMatchObject({
+      canInstall: true,
+      installed: false,
+      downloadBytes: projector!.expectedSizeBytes
+    })
+    const total = `"totalBytes":${projector!.expectedSizeBytes}`
+    await manage(g, [act("install", VISION), "202", total])
+    await Effect.runPromise(management.idle())
+    expect(await entry(g, VISION)).toMatchObject({
+      installed: true,
+      enabled: true,
+      downloadBytes: 0,
+      operation: { state: "complete", downloadedBytes: projector!.expectedSizeBytes }
+    })
+    expect(hashed.map((path) => path.includes("mmproj"))).toEqual([true])
+    const after = fs.statSync(file(g, OTHER))
+    expect([after.ino, after.ctimeMs]).toEqual([before.ino, before.ctimeMs])
+    expect([...management.heldModels()]).toContain(OTHER)
+
+    // A changed file is one the install would replace.
+    fs.utimesSync(file(g, OTHER), 1, 1)
+    fs.unlinkSync(join(dir, projector!.filename))
+    await manage(g, [act("disable", VISION), "200"], [act("install", VISION), "409 conflict", refused])
+  }, 30_000)
+
   test("reports progress, runs alone, and becomes the default when nothing else can be", async () => {
     const { download, release } = held()
     const { g, idle } = await downloading(download)

@@ -9,6 +9,7 @@ import { join } from "node:path"
 import { Effect, Result } from "effect"
 import * as Auth from "../auth/auth.ts"
 import { retiredName } from "../catalog/builtin.ts"
+import { bytesToCome } from "../catalog/download.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
 import type { Spec } from "../catalog/spec.ts"
 import { readGeometrySync } from "../gguf/gguf.ts"
@@ -97,6 +98,7 @@ export interface Row {
   /** Where an import came from; "" for a catalog model. */
   readonly From: string
   readonly FilesMissing: boolean
+  readonly ReadsPictures: boolean
 }
 
 /** Where an import came from, without the link or the path: not everyone who can see the page may. */
@@ -133,7 +135,8 @@ const importRow = (e: Entry, live: ReadonlyMap<string, boolean>): Row => {
     MemoryGB: 0,
     MemorySource: "",
     From: importedFrom(e),
-    FilesMissing: bytes.length === 0
+    FilesMissing: bytes.length === 0,
+    ReadsPictures: false
   }
 }
 
@@ -164,7 +167,8 @@ const rows = Effect.fnUntraced(function* (u: UI, r: Req) {
       MemoryGB: 0,
       MemorySource: "",
       From: "",
-      FilesMissing: false
+      FilesMissing: false,
+      ReadsPictures: CatalogSpec.readsPictures(s)
     }
     const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), machineOf(u)))
     if (Result.isFailure(f)) missing = true
@@ -265,6 +269,9 @@ export interface CatalogRow {
   Name: string
   Initial: string
   Task: string
+  /** All its files. */
+  SizeBytes: number
+  /** What is still to be downloaded: files it shares with a model that is here don't count. */
   DownloadBytes: number
   UsesBytes: number
   FreeFirstBytes: number
@@ -278,6 +285,9 @@ export interface CatalogRow {
   Installed: boolean
   Installing: boolean
   EditsPictures: boolean
+  ReadsPictures: boolean
+  /** Models with the same weights that do less. */
+  Outdoes: ReadonlyArray<string>
   CanManage: boolean
 }
 
@@ -291,7 +301,10 @@ const catalogRow = Effect.fnUntraced(function* (u: UI, s: Spec) {
     Installed: installedBytes(u, s) > 0,
     Installing: false,
     EditsPictures: CatalogSpec.hasCapability(s, "image-to-image"),
-    DownloadBytes: s.artifacts.reduce((n, a) => n + a.expectedSizeBytes, 0),
+    ReadsPictures: CatalogSpec.readsPictures(s),
+    Outdoes: (u.d.catalog?.all() ?? []).filter((o) => CatalogSpec.doesMoreThan(s, o)).map((o) => o.modelId),
+    SizeBytes: CatalogSpec.totalArtifactBytes(s),
+    DownloadBytes: bytesToCome(s, join(u.rootDir, "models", s.kind)),
     UsesBytes: 0,
     FreeFirstBytes: 0,
     Room: "",

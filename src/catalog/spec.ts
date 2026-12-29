@@ -274,6 +274,20 @@ export const primary = (s: SpecFields): Artifact | undefined =>
 
 export const totalArtifactBytes = (s: SpecFields): number => s.artifacts.reduce((n, a) => n + a.expectedSizeBytes, 0)
 
+/** Whether it is a chat model that is given pictures. An image model that edits them is another matter. */
+export const readsPictures = (s: SpecFields): boolean => s.kind === "llm" && s.inputModalities.includes("image")
+
+/** Whether a has the weights of b and takes input that b doesn't, such as pictures. */
+export const doesMoreThan = (a: SpecFields, b: SpecFields): boolean => {
+  const weights = primary(a)?.sha256
+  return (
+    weights !== undefined &&
+    weights === primary(b)?.sha256 &&
+    a.inputModalities.length > b.inputModalities.length &&
+    b.inputModalities.every((m) => a.inputModalities.includes(m))
+  )
+}
+
 export const isDecision = (s: SpecFields): boolean => s.llmRuntime?.capability === "decision-only"
 export const isEmbedding = (s: SpecFields): boolean => s.llmRuntime?.capability === "embedding-only"
 

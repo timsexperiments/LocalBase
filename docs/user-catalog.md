@@ -15,7 +15,7 @@ local-base models install qwen3.5-4b-q4_k_m
 
 `recommend` changes nothing. It names two models that a backend on this computer can run, or one when they are the same:
 
-- **Quick start:** the smallest tested download, or one you already have. On a computer with unified memory it must also fit in the memory free now.
+- **Quick start:** the smallest tested download, or one you already have. Of two models with the same weights, it is the one that does more, such as read pictures. On a computer with unified memory it must also fit in the memory free now.
 - **Best for this computer:** the largest tested model that fits in the computer's whole memory, after [the reserve](memory-reserve-guide.md), and in an NVIDIA GPU's memory if it can't run partly on the CPU. It says when you must close other apps first. There is none for `image`, where file size says little.
 
 With `--json`, these are `recommendedModelId` and `bestModelId`. `bestFreeFirstBytes` is how much more memory must be free, or `null` when that isn't known. The web interface offers both for chat. If nothing fits the memory free now, its quick start says to close other apps first.

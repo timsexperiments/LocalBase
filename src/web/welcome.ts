@@ -36,7 +36,7 @@ export const welcome = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
 export interface WelcomeChoice extends CatalogRow {
   TooBigDisk: boolean
   Pick: boolean
-  /** The smallest download that fits. */
+  /** The smallest download that fits, or the model with the same weights that does more. */
   Quick: boolean
   /** The largest that fits this computer's whole memory, whatever else is open. */
   Best: boolean
@@ -80,8 +80,8 @@ export const withLiveState = Effect.fnUntraced(function* (u: UI, r: Req, rows: A
 })
 
 /**
- * Marks two choices and puts them first: "quick start", the smallest that fits memory and disk, which is
- * also the one picked, and "best for this computer", the largest that fits its whole memory, as in
+ * Marks two choices and puts them first: "quick start", the smallest that fits memory and disk (or, if none
+ * is here yet, one with the same weights that does more and fits as well), which is also the one picked, and "best for this computer", the largest that fits its whole memory, as in
  * `models recommend` (library/taskPlan.ts).
  */
 export const chooseFrom = (rows: ReadonlyArray<CatalogRow>, disk: number): Array<WelcomeChoice> => {
@@ -104,13 +104,19 @@ export const chooseFrom = (rows: ReadonlyArray<CatalogRow>, disk: number): Array
       (cur !== undefined && row.Installed === cur.Installed && row.DownloadBytes < cur.DownloadBytes)
     if (!c.TooBigDisk && row.Fit !== "wont-fit" && better) pick = i
     const holds = row.Room === "now" || row.Room === "close-others"
-    if (!c.TooBigDisk && row.Fit !== "wont-fit" && holds && row.DownloadBytes > (out[best]?.DownloadBytes ?? 0))
-      best = i
+    if (!c.TooBigDisk && row.Fit !== "wont-fit" && holds && row.SizeBytes > (out[best]?.SizeBytes ?? 0)) best = i
     // Only consider models with a warning when nothing clearly fits.
     if (!c.TooBigDisk && c.MayNotFit !== "" && (fallback < 0 || c.DownloadBytes < out[fallback]!.DownloadBytes))
       fallback = i
     out.push(c)
   })
+  const least = out[pick]
+  if (least !== undefined && !least.Installed) {
+    const more = out.findIndex(
+      (c) => c.Outdoes.includes(least.ID) && !c.TooBigDisk && c.Fit !== "wont-fit" && c.Room === least.Room
+    )
+    if (more >= 0) pick = more
+  }
   if (pick >= 0) out[pick]!.Quick = true
   if (best >= 0) out[best]!.Best = true
   if (pick < 0) pick = fallback

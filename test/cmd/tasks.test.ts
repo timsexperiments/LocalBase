@@ -68,12 +68,13 @@ test.each([
   expect(plan.models[0].reasons).toContain(reason)
 })
 
+const SEES = "qwen3.5-4b-vision-q4_k_m"
 const BEST = "qwen3.6-35b-a3b-iq4_nl_xl"
 test.each([
-  [64, 48, CHAT, BEST, 0],
-  [64, 20, CHAT, BEST, 11],
+  [64, 48, SEES, BEST, 0],
+  [64, 20, SEES, BEST, 11],
   [64, 10, null, BEST, 21],
-  [16, 16, CHAT, CHAT, 0],
+  [16, 16, SEES, SEES, 0],
   [8, 8, null, null, null]
 ])("with %d GiB, %d free, chat starts with %p and is best with %p", async (gib, free, quick, best, more) => {
   const cli = box.noRoot(hostOf(gib, free))

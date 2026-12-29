@@ -7,7 +7,8 @@
 import { Data, Result } from "effect"
 import * as fs from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import type { Spec } from "../catalog/spec.ts"
+import { bytesToCome } from "../catalog/download.ts"
+import type { Artifact, Spec } from "../catalog/spec.ts"
 import { Refused, refused } from "../shared/refusal.ts"
 
 /** Any other failure of a management step (the store, the root lease, the file system). */
@@ -93,19 +94,25 @@ export const SHA256_RE = /^[a-fA-F0-9]{64}$/
 export interface Facts {
   readonly installed: boolean
   readonly installedBytes: number
-  /** The download's size; undefined when the catalog lacks authoritative sizes or hashes. */
+  /** What is still to be downloaded; undefined when the catalog lacks authoritative sizes or hashes. */
   readonly downloadBytes: number | undefined
 }
 
 export const artifactPaths = (rootDir: string, spec: Spec): Array<string> =>
   spec.artifacts.map((a) => join(rootDir, "models", spec.kind, a.filename))
 
+/** The files of a model that aren't here at their full size. */
+export const missingArtifacts = (rootDir: string, spec: Spec): ReadonlyArray<Artifact> =>
+  spec.artifacts.filter((a) => {
+    const info = safeFile(rootDir, join(rootDir, "models", spec.kind, a.filename))
+    return Result.isFailure(info) || info.success?.size !== a.expectedSizeBytes
+  })
+
 /** What is on disk of a model, unfinished downloads included, and whether its download size is authoritative. */
 export const factsOf = (rootDir: string, spec: Spec): Checked<Facts> => {
   let installed = true
   let installedBytes = 0
   let authoritative = spec.artifacts.length > 0
-  let total = 0
   for (const a of spec.artifacts) {
     const path = join(rootDir, "models", spec.kind, a.filename)
     const info = safeFile(rootDir, path)
@@ -116,7 +123,7 @@ export const factsOf = (rootDir: string, spec: Spec): Checked<Facts> => {
     if (partial.success !== undefined) installedBytes += partial.success.size
     installed = installed && info.success !== undefined && info.success.size === a.expectedSizeBytes
     if (a.expectedSizeBytes <= 0 || !SHA256_RE.test(a.sha256)) authoritative = false
-    else total += a.expectedSizeBytes
   }
-  return Result.succeed({ installed, installedBytes, downloadBytes: authoritative ? total : undefined })
+  const downloadBytes = authoritative ? bytesToCome(spec, join(rootDir, "models", spec.kind)) : undefined
+  return Result.succeed({ installed, installedBytes, downloadBytes })
 }
