@@ -62,6 +62,9 @@ import s_chat_menu from "../../assets/web/static/js/chat-menu.js" with { type: "
 import s_own from "../../assets/web/static/js/chat-own.js" with { type: "file" }
 import s_ownView from "../../assets/web/static/js/chat-own-view.js" with { type: "file" }
 import s_chat_web from "../../assets/web/static/js/chat-web.js" with { type: "file" }
+import s_chat_steps from "../../assets/web/static/js/chat-steps.js" with { type: "file" }
+import s_chat_markup from "../../assets/web/static/js/chat-markup.js" with { type: "file" }
+import s_chat_reply from "../../assets/web/static/js/chat-reply.js" with { type: "file" }
 import s_chat_web_view from "../../assets/web/static/js/chat-web-view.js" with { type: "file" }
 import s_chat_picker from "../../assets/web/static/js/chat-picker.js" with { type: "file" }
 import s_chat_saving from "../../assets/web/static/js/chat-saving.js" with { type: "file" }
@@ -166,6 +169,9 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/chat-own.js", s_own],
   ["js/chat-own-view.js", s_ownView],
   ["js/chat-web.js", s_chat_web],
+  ["js/chat-steps.js", s_chat_steps],
+  ["js/chat-markup.js", s_chat_markup],
+  ["js/chat-reply.js", s_chat_reply],
   ["js/chat-web-view.js", s_chat_web_view],
   ["js/chat-picker.js", s_chat_picker],
   ["js/chat-saving.js", s_chat_saving],

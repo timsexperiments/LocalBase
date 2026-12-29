@@ -2,7 +2,7 @@
 // question before one runs. Loaded when needed.
 import { contextWindow } from "./chat-context.js";
 import { chosenOf, fit, forgetGone, keyOf, leftOut } from "./chat-own.js";
-import { button, legible, make, question } from "./chat-web-view.js";
+import { blockOf, button, legible, make, question } from "./chat-steps.js";
 import { api } from "./tools.js";
 
 const note = (text) => make("p", "text-sm text-muted", text);
@@ -111,10 +111,6 @@ export async function openOwn({ chat, model, storage, changed }) {
 /** Shows what a tool would be sent. Resolves to "once", "always" or null; rejects when the reply is stopped. */
 export function askOwn(step, tool, server, signal) {
   return question(step, signal, (end) => {
-    const input = make("pre", "max-h-60 overflow-auto rounded-lg bg-surface-muted p-3 text-sm whitespace-pre-wrap wrap-anywhere", legible(step.input));
-    input.tabIndex = 0;
-    input.setAttribute("role", "group");
-    input.setAttribute("aria-label", "What it is sent");
     const no = button("btn btn-quiet", "Don’t allow"), always = button("btn btn-quiet", "Always allow this tool");
     no.addEventListener("click", () => end(null));
     always.addEventListener("click", () => end("always"));
@@ -124,7 +120,7 @@ export function askOwn(step, tool, server, signal) {
     const form = make("form", "card mb-2 grid gap-2 px-4 py-3",
       make("p", "font-semibold wrap-anywhere", ...named(tool, (t) => `Use “${t}” from ${server.name}?`)),
       ...(tool.state === "changed" ? [make("p", "notice", "Its description or inputs have changed since you last allowed it. Read them again.")] : []),
-      input, about, note(marks[tool.marked]),
+      blockOf("What it is sent", legible(step.input)), about, note(marks[tool.marked]),
       make("div", "flex flex-wrap gap-2", button("btn btn-primary", "Allow once", "submit"), ...(tool.always_asks ? [] : [always]), no));
     form.dataset.ownAsk = "";
     form.addEventListener("submit", (e) => {

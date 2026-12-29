@@ -59,6 +59,21 @@ const webState = form.dataset.web;
 const webReady = webState === "ready";
 let webView; // chat-web-view.js, once a chat has something from the web
 const loadWebView = async () => (webView ??= await import("./chat-web-view.js"));
+// chat-reply.js, with a first message, or once one may hold a call its model wrote as text.
+let extra, coming;
+const loadExtra = () => (coming ??= import("./chat-reply.js").then((module) => void (extra = module), (e) => {
+  coming = undefined;
+  throw e;
+}));
+const marks = /<[|｜]|<[^\s<>]*(?:tool|func|invoke)|<[^\s<>]*$|\[TOOL|functools|call:|^\s*[[{]/i;
+/** What a message says, without such calls: {text, reasoning, open}. */
+function partsOf(m, messages = active.messages) {
+  if (m.role === "user" || !(m.pending || marks.test(m.text) || marks.test(m.reasoning))) return m;
+  if (extra) return extra.partsOf(m, messages);
+  late ??= loadExtra().then(() => render(follow));
+  return { text: "" };
+}
+let late;
 const fresh = (id = uuid()) => ({ id, title: "New chat", model: defaultModelId(), updated: Date.now(), search: webReady ? store.defaultSearch() : undefined, all: [], messages: [] });
 
 // --- state ----------------------------------------------------------------------
@@ -330,12 +345,13 @@ const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 function rowLine(c, query) {
   const line = document.createElement("span");
   line.className = "chat-row-line";
-  const hit = query && c.messages.find((m) => m.text.toLowerCase().includes(query));
+  const says = (m) => oneLine(partsOf(m, c.messages).text);
+  const hit = query && c.messages.find((m) => says(m).toLowerCase().includes(query));
   if (!hit) {
-    line.textContent = oneLine(c.messages.at(-1)?.text ?? "");
+    line.textContent = c.messages.length ? says(c.messages.at(-1)) : "";
     return line;
   }
-  const text = oneLine(hit.text), at = text.toLowerCase().indexOf(query);
+  const text = says(hit), at = text.toLowerCase().indexOf(query);
   const start = Math.max(0, at - 24);
   const mark = document.createElement("mark");
   mark.textContent = text.slice(at, at + query.length);
@@ -348,7 +364,7 @@ function renderConversations() {
     const root = menu.closest(".sidebar, #chat-drawer");
     const query = $("[data-search]", root).value.trim().toLowerCase();
     const shown = conversations.filter((c) => c.messages.length || c === active).filter((c) =>
-      !query || c.title.toLowerCase().includes(query) || c.messages.some((m) => m.text.toLowerCase().includes(query)));
+      !query || c.title.toLowerCase().includes(query) || c.messages.some((m) => partsOf(m, c.messages).text.toLowerCase().includes(query)));
     const row = (c) => {
       const li = document.createElement("li");
       li.className = "chat-row";
@@ -544,25 +560,27 @@ function messageNode(m) {
   }
   article.className = "min-w-0";
   article.append(heading("Reply"));
-  if (m.reasoning) {
+  const { text, reasoning, open } = partsOf(m);
+  if (reasoning) {
     const details = document.createElement("details");
-    details.className = "reasoning";
+    details.dataset.key = details.className = "reasoning";
     const summary = document.createElement("summary");
     summary.textContent = "Reasoning";
     const body = document.createElement("div");
+    body.dataset.key = "thoughts";
     body.className = "whitespace-pre-wrap wrap-anywhere text-sm text-muted";
-    body.textContent = m.reasoning;
+    body.textContent = reasoning;
     details.append(summary, body);
     article.append(details);
   }
   const body = document.createElement("div");
-  body.className = "reply";
-  body.append(...build(parse(m.text), codeBlock));
+  body.dataset.key = body.className = "reply";
+  body.append(...build(parse(text), codeBlock));
   article.append(body);
   for (const a of m.artifacts ?? []) article.append(media.artifactNode(a));
   if (m.pending) {
     // Before the first word arrives, its place.
-    if (!m.text && !m.web) {
+    if (!text && !m.web && !open) {
       const place = document.createElement("div");
       place.className = "reply-place";
       place.setAttribute("aria-hidden", "true");
@@ -571,7 +589,7 @@ function messageNode(m) {
     }
     const working = document.createElement("p");
     working.className = "working text-sm text-muted empty:hidden";
-    working.dataset.working = "";
+    working.dataset.working = working.dataset.key = "working";
     working.textContent = m.pendingText ?? "Getting a reply…";
     article.append(working);
   } else {
@@ -583,9 +601,9 @@ function messageNode(m) {
       badge.textContent = m.text ? "Interrupted" : "Interrupted before a response";
       actions.append(badge);
     }
-    if (m.text) actions.append(copyIcon(() => m.text, "Copy reply"));
+    if (text) actions.append(copyIcon(() => text, "Copy reply"));
     // Another answer to the same message, on the newest reply only.
-    if (!liveHere() && m === active.messages.at(-1) && !(waiting.has(active.id) && isEmpty(m)))
+    if (canRetry(m))
       actions.append(iconButton("Try again", "Try again for this reply", () => retry(active)));
     if (m.text) actions.append(iconButton("Continue in a new chat", "Continue in a new chat", () => continueInNew(m)));
     if (!m.text && !m.interrupted && !m.reasoning) {
@@ -597,10 +615,26 @@ function messageNode(m) {
     actions.prepend(...versionNav(m, "reply"));
     article.append(actions);
   }
+  extra?.finish(article, m, page, canRetry(m));
   if (webView) webView.decorate(article, m, active.messages);
   else if (m.web) loadWebView().then(() => render(follow));
   return article;
 }
+
+const canRetry = (m) => !liveHere() && m === active.messages.at(-1) && !(waiting.has(active.id) && isEmpty(m));
+// What chat-reply.js needs of this page.
+const page = {
+  models, permissions, web: webState,
+  get chat() { return active; },
+  get chats() { return conversations; },
+  get catalog() { return catalog; },
+  searchAndRetry(mode) {
+    active.search = mode;
+    renderWeb();
+    save(active, "search");
+    retry(active);
+  },
+};
 
 /** "‹ 2 of 3 ›" where a message or reply has other versions, or nothing. */
 function versionNav(m, what) {
@@ -646,6 +680,7 @@ function compactingNode(since) {
   return p;
 }
 
+let drawn; // the chat whose messages the page shows
 function render(toEnd = true) {
   $("#chat-title").textContent = active.title;
   $("[data-rename]").disabled = $("[data-chat-menu]").disabled = !active.messages.length;
@@ -663,7 +698,12 @@ function render(toEnd = true) {
   }
   const since = liveHere()?.compactingSince;
   if (since) nodes.push(compactingNode(since));
-  list.replaceChildren(...nodes);
+  if (extra && drawn === active) {
+    const next = list.cloneNode();
+    next.append(...nodes);
+    extra.patch(list, next);
+  } else list.replaceChildren(...nodes);
+  drawn = active;
   empty.hidden = active.messages.length > 0;
   renderConversations();
   if (toEnd) scrollToEnd();
@@ -672,13 +712,8 @@ function render(toEnd = true) {
 function rerenderMessage(m) {
   const old = list.querySelector(`article[data-id="${CSS.escape(m.id)}"]`);
   const next = messageNode(m);
-  // Keep finished media players (and their playback) across re-renders.
-  if (old)
-    for (const section of next.querySelectorAll("[data-artifact$=\":complete\"]")) {
-      const kept = old.querySelector(`[data-artifact="${CSS.escape(section.dataset.artifact)}"]`);
-      if (kept) section.replaceWith(kept);
-    }
-  if (old) old.replaceWith(next);
+  if (old && extra) extra.patch(old, next);
+  else if (old) old.replaceWith(next);
   else list.append(next);
   empty.hidden = true;
   if (follow) scrollToEnd();
@@ -1074,7 +1109,7 @@ async function elsewhere(chat) {
 
 /** Gets the reply to a chat's last message. `instead` is the earlier version it stands beside. */
 async function reply(conversation, model, instead) {
-  const history = [...conversation.messages];
+  let history = [...conversation.messages];
   const answer = { id: uuid(), role: "assistant", text: "", pending: true };
   addMessage(conversation, answer);
   const controller = new AbortController();
@@ -1101,7 +1136,11 @@ async function reply(conversation, model, instead) {
   scrollToEnd();
   setBusy();
   announce("Reply started");
-  const tick = setInterval(paintPhase, 1000);
+  const tick = setInterval(() => {
+    paintPhase();
+    // A step says for how long it has been at work. While one asks something, its form stays untouched.
+    if ((answer.web || answer.artifacts) && !answer.web?.steps.some(({ state }) => state === "asking")) update();
+  }, 1000);
   let frame = 0;
   const update = () => {
     if (!frame) frame = requestAnimationFrame(() => {
@@ -1139,6 +1178,8 @@ async function reply(conversation, model, instead) {
     },
   });
   try {
+    await loadExtra();
+    history = extra.withoutCalls(history);
     sizes = await contextSizes();
     await compactHistory(sizes.contextWindow(storage, model), false);
     let streamed = false;
@@ -1185,7 +1226,7 @@ async function reply(conversation, model, instead) {
       artifact: async (a) => {
         media ??= await import("./chat-media.js");
         answer.artifacts = [...(answer.artifacts ?? []).filter((x) => x.id !== a.id), a];
-        if (a.state !== "working") announce(a.state === "error" ? `${a.label.replaceAll("_", " ")} failed: ${a.detail}` : `${a.label.replaceAll("_", " ")} finished`);
+        if (a.state !== "working") announce(media.mediaLine(a));
         update();
       },
       register: (url) => mediaUrls.push(url),
@@ -1235,7 +1276,7 @@ async function reply(conversation, model, instead) {
     delete answer.pendingText;
     settle(conversation, work);
     if (outcome === "Reply finished" && conversation === active) offerSaving().catch(() => {});
-    if (outcome && (outcome !== "Reply failed" || conversation !== active)) announce(conversation === active ? outcome : `${outcome} in ${conversation.title}`);
+    if (outcome && (outcome !== "Reply failed" || conversation !== active)) announce(conversation === active ? outcome + (extra?.said(answer, page) ?? "") : `${outcome} in ${conversation.title}`);
     // Pick up model changes made elsewhere after each send.
     loadCatalog();
   }
@@ -1361,6 +1402,7 @@ async function reattach(run, conversation, answer) {
     });
   };
   try {
+    await loadExtra();
     const response = await runs.response({ id: run.id, after: "", signal: controller.signal, onEnd: (last) => (ended = last) });
     const calls = await streamText(response, (t) => {
       answer.text += t;

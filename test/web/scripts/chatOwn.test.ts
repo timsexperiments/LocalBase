@@ -7,7 +7,7 @@ import { chatOf, delta, events, MemoryStorage, script, useGlobals } from "./supp
 const turn = await script("chat-run")
 const web = await script("chat-web")
 const own = await script("chat-own")
-const view = await script("chat-web-view")
+const view = await script("chat-steps")
 const store = await script("chat-store")
 const context = await script("chat-context")
 const globals = useGlobals()
