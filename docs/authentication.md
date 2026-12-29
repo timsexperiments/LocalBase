@@ -199,6 +199,34 @@ a current administrator. Test the intended administrator identity before
 closing the current session. The local CLI remains available to an administrator who can access
 the LocalBase data directory.
 
+### Roles from an older version
+
+A new version can add permissions, and roles don't get them by themselves. Since
+nobody can grant what they don't hold, nobody may be able to add them in Admin.
+For a role that held everything there was, Admin and `access policy show` list
+the newer permissions it lacks. Someone who uses the computer that runs
+LocalBase can add them:
+
+```bash
+local-base access policy show
+local-base access policy grant admin
+```
+
+`grant` adds every permission newer than the role, or only those you name with
+`--permissions`. Each grant is in the audit log.
+
+LocalBase remembers, for each role, which permissions there were when it was
+made and which it has held since. If it lacks any of those, someone limited it,
+and nothing is offered for it. For a role saved before LocalBase kept this,
+it can't tell a limit from age. It offers the later permissions
+(`inference:decision`, `web:search`, `sessions:*` and `system:*`) only if the
+role holds all the earlier ones. If you left them out on purpose, do nothing.
+
+Going back to a version from before this, and changing a role there, keeps the
+limits that LocalBase had noted. But a later permission that you remove there
+from a role that held everything looks like one it never had, so it is offered
+again.
+
 ## Provision browser users
 
 After applying a policy, provision people by their provider-verified email and

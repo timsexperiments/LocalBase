@@ -332,9 +332,32 @@ test("when the model turns out to hold less, what was read is cut and the reply 
 })
 
 test("without tools, or once it isn't allowed any more, a chat is told why it doesn't search", () => {
-  expect(web.whyNot(true, MODEL)).toBeUndefined()
-  expect(web.whyNot(true, { ...MODEL, tools: false })).toContain("Small can’t use tools")
-  expect(web.whyNot(null, MODEL)).toContain("isn’t available to you")
+  const plain = { ...MODEL, tools: false, ready: true }
+  const able = { ...MODEL, name: "Handy", ready: true }
+  expect(web.whyNot(true, MODEL, [])).toBeUndefined()
+  expect(web.whyNot(true, plain, [plain, { ...able, name: "Absent", ready: false }, able])).toBe(
+    "Small can’t use tools, so it answers without searching the web. Choose one that “Uses tools”, such as Handy."
+  )
+  const none =
+    "Small can’t use tools, so it answers without searching the web. None of the models in Chat can use tools. "
+  expect(web.whyNot(true, plain, [plain], false)).toBe(none + "Whoever runs this LocalBase can add one that does.")
+  expect(web.whyNot(true, plain, [plain], true)).toBe(none + "Add one that does under Models.")
+  expect(web.whyNot(false, MODEL, [able])).toContain("isn’t available to you")
+})
+
+test("whoever can't search is told why, with a link or the command when they can do something about it", () => {
+  const hrefs = ["manage", "denied", "denied-role", "unset", "unset-role"].map((state) => {
+    const { text, href, label } = web.unavailable(state)
+    expect([state, text]).toEqual([state, expect.stringMatching(/^Web search isn’t .*\./)])
+    expect(!href).toBe(!label)
+    return href
+  })
+  expect(hrefs).toEqual(["/app/settings#web-search", undefined, undefined, undefined, undefined])
+  const command = "local-base access policy grant <role> --permissions "
+  expect(web.unavailable("denied-role").text).toEndWith(command + "web:search")
+  expect(web.unavailable("unset-role").text).toEndWith(command + "system:manage")
+  for (const state of ["denied", "unset"])
+    expect(web.unavailable(state).text).toContain("Whoever runs this LocalBase can")
 })
 
 test("a chat keeps its searches and sources, and nothing that isn't one", () => {

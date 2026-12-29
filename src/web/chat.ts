@@ -10,6 +10,7 @@ import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
 import { type ChatCandidate, chatCandidates } from "../library/chatCandidates.ts"
 import { capabilitiesFor, has } from "../runtime/capabilities.ts"
+import { managesRoles } from "./adminState.ts"
 import type { DefaultChoice } from "../runtime/llm.ts"
 import type { UI } from "./core.ts"
 import type { Req, Res } from "./http.ts"
@@ -108,14 +109,18 @@ export const chatDefault = Effect.fnUntraced(function* (u: UI, _r: Req, w: Res) 
   w.write(JSON.stringify(defaultChoiceJSON(c)) + "\n")
 })
 
-/** Whether this person can search the web here: "ready", "denied", "unset", or "manage" for one who can set it up. */
+/**
+ * Whether this person can search the web here: "ready", "denied" or "unset". For one who can do something
+ * about it: "manage" can set it up, and "denied-role" and "unset-role" are told what adds the permission to their role.
+ */
 const webState = Effect.fnUntraced(function* (u: UI, r: Req) {
   const p = u.caller(r)
   const address = yield* (u.d.store?.setting(WEB_SEARCH_KEY) ?? Effect.succeed(undefined)).pipe(
     Effect.orElseSucceed(() => undefined)
   )
-  if (address) return Auth.can(p, "web:search") ? "ready" : "denied"
-  return Auth.can(p, "system:manage") ? "manage" : "unset"
+  const role = (yield* managesRoles(u.d.store, p)) ? "-role" : ""
+  if (address) return Auth.can(p, "web:search") ? "ready" : "denied" + role
+  return Auth.can(p, "system:manage") ? "manage" : "unset" + role
 })
 
 export const chat = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {

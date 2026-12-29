@@ -39,6 +39,7 @@ import { type AdminContext, asRefusal, currentCaller, done, refusedBy } from "./
 import { AccessError, clonePolicy, normalizePolicy, type Policy, policyJSON, revision, PolicySchema } from "./policy.ts"
 import { preparePolicy, ProviderNotConfiguredError, testPolicy } from "./policyPlans.ts"
 import { clearPolicy, loadPolicy } from "./policyStore.ts"
+import { agedRoles } from "./roleAge.ts"
 import { sendInvitation } from "./userPlans.ts"
 import { listUsers, signedIn, userValue } from "./users.ts"
 import { text, maybe, flag } from "../shared/schema.ts"
@@ -71,9 +72,10 @@ const policyValue = (p: Policy): unknown => JSON.parse(policyJSON(p))
 /** The access settings, policy, people and who has signed in. */
 export const readAccess = Effect.fnUntraced(function* (ctx: AdminContext) {
   const { store, rootDir } = ctx
-  const { cfg, policy, users, email, who } = yield* Effect.all({
+  const { cfg, policy, aged, users, email, who } = yield* Effect.all({
     cfg: loadAccess(rootDir),
     policy: loadPolicy(store.sql),
+    aged: agedRoles(store.sql),
     users: listUsers(store),
     email: loadEmail(rootDir),
     who: signedIn(store)
@@ -86,13 +88,17 @@ export const readAccess = Effect.fnUntraced(function* (ctx: AdminContext) {
     issuer: s.issuer,
     lastSeen: s.lastSeen
   }))
+  const newer = new Map(aged.map((r) => [r.name, r.newer]))
   const out = {
     config: cfg === undefined ? null : accessSummary(cfg),
     emailDelivery: email === undefined ? null : emailSummary(email),
     ...(open !== "" ? { openSignIn: open } : {}),
     policy: policy === undefined ? null : policyValue(policy),
     policyRevision: revision(policy) ?? null,
-    roles: policy === undefined ? [] : policy.roles,
+    roles: (policy?.roles ?? []).map((r) => {
+      const lacks = newer.get(r.name) ?? []
+      return lacks.length > 0 ? { ...r, newerPermissions: lacks } : r
+    }),
     ...(who.length > 0 ? { signedIn: signedInNow } : {}),
     ...(unbound > 0 ? { unboundBindings: unbound } : {}),
     users: users.map(userValue)

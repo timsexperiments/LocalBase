@@ -252,6 +252,7 @@ describe("every change is audited", () => {
         await cli.store((st) => st.sql`DELETE FROM binding_issuers`)
         return [`access bindings adopt --issuer ${issuer}`, `access-changed adopt-binding-issuer issuer ${issuer}`]
       },
+      ["access policy grant member --permissions web:search", "access-changed grant-permissions role"],
       ["access email disable", "access-changed disable-email-delivery email-delivery smtp"],
       ["access oidc remove idp", "access-changed remove-registration registration idp"]
     ])

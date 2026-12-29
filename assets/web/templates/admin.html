@@ -157,7 +157,7 @@
     <li>
       <button type="button" class="list-row" data-open-sheet="role-{{$i}}" aria-haspopup="dialog">
         <span class="min-w-0 flex-1"><span class="block">{{$role.Name}}</span>
-          <span class="block text-sm font-normal text-muted">{{with $role.Description}}{{.}} · {{end}}{{len $role.Permissions}} permission{{if ne (len $role.Permissions) 1}}s{{end}}</span></span>
+          <span class="block text-sm font-normal text-muted">{{with $role.Description}}{{.}} · {{end}}{{len $role.Permissions}} permission{{if ne (len $role.Permissions) 1}}s{{end}}{{with $role.Newer}} · lacks {{len .}} newer{{end}}</span></span>
         {{if eq $role.Name $.DefaultRole}}<span class="pill">Default</span>{{end}}{{template "icon-chevron"}}
       </button>
       <dialog id="role-{{$i}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="role-{{$i}}-title">
@@ -165,6 +165,13 @@
         <form method="post" class="grid gap-3 px-4 pb-2" hx-post="/app/admin/access" hx-target="#admin-section" hx-swap="outerHTML" hx-disabled-elt="find button">
           <input type="hidden" name="section" value="people"><input type="hidden" name="name" value="{{$role.Name}}">
           <div class="grid gap-1"><label class="field-label" for="role-desc-{{$i}}">Description</label><input autocomplete="off" id="role-desc-{{$i}}" class="input" name="description" maxlength="256" value="{{$role.Description}}"></div>
+          {{with $role.Missing}}
+          <div class="notice grid gap-2">
+            <p>LocalBase has newer permissions that this role doesn’t: {{.}}. If they were left out on purpose, there is nothing to do.</p>
+            {{with $role.Command}}<p>You can only give what you may do yourself. To add them all, run this on the computer that runs LocalBase: <code class="mt-1 block select-all wrap-anywhere">{{.}}</code></p>
+            {{else}}<p>To add them, tick them below and save.</p>{{end}}
+          </div>
+          {{end}}
           {{template "perm-picker" (dict "Groups" $role.Picker "Name" "permissions" "Presets" $.Presets)}}
           <button type="submit" name="action" value="save-role" class="btn btn-primary w-full">Save role</button>
           {{template "confirm" (dict "Label" "Remove" "Action" "remove-role" "Confirm" "Confirm remove" "Text" "Remove this role? Assigned or policy-bound roles cannot be removed.")}}

@@ -17,6 +17,8 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Export a chat as Markdown**, and back up or restore every chat in Settings.
 - **Chat offers to keep chats on this device** once, after a first reply. It stays off unless you choose it.
 - **Chat can search the web,** through a SearXNG of your own. It is off until an administrator enters its address in Settings, or with `local-base configure --web-search`, and off in each chat until you turn it on. The model searches by itself, or shows you the words first. Answers have numbered links and a list of sources. LocalBase makes the requests, without cookies or its name, and logs no searches. Page text is treated as untrusted. See [web search](docs/web-search.md).
+- **Chat always shows the globe.** Once a model is installed, it says why the model can't search and what to do: set it up, ask whoever runs LocalBase, or choose a model that can.
+- **Roles from an older version can get newer permissions.** Admin and `local-base access policy show` list what a role lacks because it is older, and `local-base access policy grant <role>` adds it, on the computer that runs LocalBase. Setting up web search says when no role may use it, and how to change that. Going back to an earlier version still works.
 - **A `web:search` permission** says who may search. Over the API: `/_localbase/web-search`, `/_localbase/web-search/query` and `/_localbase/web-search/page`.
 - **Find a chat, page or model** with Cmd+K, or Ctrl+K on Windows and Linux. "?" lists the shortcuts: Esc stops a reply, and the up arrow in an empty box edits your last message.
 - **Pin a chat** to the top of the list, and **continue in a new chat** from any reply.

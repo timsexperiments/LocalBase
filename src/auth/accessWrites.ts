@@ -28,6 +28,7 @@ import { inviteIssuer, issuersOf } from "./issuers.ts"
 import { AccessError, type Policy, revision, starterPolicy } from "./policy.ts"
 import { ProviderNotConfiguredError } from "./policyPlans.ts"
 import { applyPolicy, loadPolicy } from "./policyStore.ts"
+import { agedRoles } from "./roleAge.ts"
 import { invitationSignIn } from "./userPlans.ts"
 import { inviteUser, removeUser, replaceUserRoles, setUserStatus, type User } from "./users.ts"
 
@@ -142,6 +143,30 @@ export const startPolicy = (store: Store, current: BrowserAccess | undefined, em
     const policy = starterPolicy(email, issuer)
     yield* applyPolicy(store, policy)
     return policy
+  })
+
+/**
+ * Adds permissions to a role: these, or without any the ones newer than it. Only the host may: it takes no
+ * caller, and gives what nobody signed in may hold. Returns the role's id and what it didn't have yet.
+ */
+export const grantToRole = (store: Store, name: string, asked: ReadonlyArray<string> | undefined) =>
+  Effect.gen(function* () {
+    const policy = yield* loadPolicy(store.sql)
+    const aged = (yield* agedRoles(store.sql)).find((r) => r.name === name)
+    const role = policy?.roles.find((r) => r.name === name)
+    if (policy === undefined)
+      return yield* new AccessError({
+        code: "policy-not-configured",
+        message: "Configure a browser access policy first."
+      })
+    if (role === undefined || aged === undefined)
+      return yield* new AccessError({ code: "role-not-found", message: `Unknown browser access role: ${name}.` })
+    const added = (asked ?? aged.newer).filter((p) => !role.permissions.includes(p))
+    if (added.length > 0) {
+      role.permissions = [...role.permissions, ...added]
+      yield* applyPolicy(store, policy)
+    }
+    return { id: aged.id, added }
   })
 
 export interface Invitation {
