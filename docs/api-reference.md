@@ -1513,6 +1513,7 @@ Change browser access, a policy or a user.
 - `action: enable-user`: `email` (required)
 - `action: disable-user`: `email` (required)
 - `action: remove-user`: `email` (required)
+- `action: sign-out-user`: `email` (required)
 - `action: apply-policy`: `expectedPolicyRevision` (required), `policy` (required)
 - `action: clear-policy`: `expectedPolicyRevision` (required)
 - `action: test-policy`: `identity` (required)
@@ -1730,7 +1731,7 @@ Any authenticated caller sees its own usage. Asking for `scope=all`, or naming a
 
 Clear the totals, or change retention or recording.
 
-`access:manage` also works, since it can grant itself `system:manage` anyway. This machine's CLI can use the instance token from the root's lock file, on a request from loopback. Clearing removes the counts in memory too.
+`access:manage` also works. This machine's CLI can use the instance token from the root's lock file, on a request from loopback. Clearing removes the counts in memory too.
 
 **Needs:** `system:manage` or `access:manage`.
 

@@ -295,6 +295,18 @@ export const reportLines = (report: Report): Lines => {
       "users would go back to the status they had when this backup was made."
     ),
     ...section(
+      "Removed and invited again on this root since this backup. They stay as they are on this root, and their old accounts stay out:",
+      capped(
+        rep.peopleInvitedAgain,
+        MAX_GRANT_LINES,
+        (p) => [
+          `  ${p.email} (${p.status}): ${p.roles.length === 0 ? "no roles" : p.roles.join(", ")}` +
+            (p.missing.length === 0 ? "" : `. Loses ${p.missing.join(", ")}, which this backup doesn't have`)
+        ],
+        (hidden) => `  and ${hidden.length} more: run this with --json to see them all.`
+      )
+    ),
+    ...section(
       "These commands run as you when their model loads:",
       rep.programs.map((p) => `  ${p.backend}: ${p.command.join(" ")}${p.exists ? "" : " (not on this computer)"}`)
     ),

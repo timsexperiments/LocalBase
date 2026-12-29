@@ -238,34 +238,10 @@ export const readBody = (r: AuthRequest, max: number): Effect.Effect<Uint8Array 
   }).pipe(Effect.orElseSucceed(() => undefined))
 }
 
-/** One code point's case mapping, or the code point itself where JS's mapping gives more than one. */
-const single = (ch: string, lower: boolean): string => {
-  const m = lower ? ch.toLowerCase() : ch.toUpperCase()
-  return [...m].length === 1 ? m : ch
-}
-
 /**
- * Lowercases each code point by its simple mapping. toLowerCase uses the full mapping (U+0130 becomes two code
- * points) and lowers a final capital sigma to U+03C2, which would change who an address matches.
+ * An address or domain in lower case: A to Z only. Lowercasing other letters can turn one person's address into
+ * another's, as it does with U+212A, which becomes "k".
  */
-export const toLower = (s: string): string => {
-  if (/^[\x00-\x7f]*$/.test(s)) return s.toLowerCase()
-  let out = ""
-  // U+0130's simple lowercase is "i".
-  for (const ch of s) out += ch === "İ" ? "i" : single(ch, true)
-  return out
-}
+export const toLower = (s: string): string => s.replace(/[A-Z]+/g, (letters) => letters.toLowerCase())
 
-/**
- * Equal under simple case folding, code point by code point. Folding keeps U+0130 apart from "i", so it gets
- * no special case here.
- */
-export const equalFold = (a: string, b: string): boolean => {
-  const x = [...a]
-  const y = [...b]
-  if (x.length !== y.length) return false
-  return x.every((c, i) => {
-    const d = y[i] ?? ""
-    return c === d || single(c, true) === single(d, true) || single(c, false) === single(d, false)
-  })
-}
+export const sameAddress = (a: string, b: string): boolean => toLower(a) === toLower(b)

@@ -38,13 +38,15 @@ import {
 import { type EmailConfig, emailSummary, loadEmail, validateEmail } from "../auth/email.ts"
 import { EmailInUseError, requireEmail, sendTestEmail } from "../auth/emailPlans.ts"
 import { adoptBindingIssuer, openSignIn } from "../auth/issuers.ts"
+import { keysLeftBy } from "../auth/apiKeys.ts"
+import { publicKey } from "../auth/keys.ts"
 import { AccessError, normalizePolicy, type Policy, policyJSON, readPolicy } from "../auth/policy.ts"
 import { preparePolicy, ProviderNotConfiguredError, testPolicy } from "../auth/policyPlans.ts"
 import { clearPolicy, loadPolicy } from "../auth/policyStore.ts"
 import { agedRoles, grantCommand } from "../auth/roleAge.ts"
 import { validOrigin } from "../auth/urls.ts"
 import { sendInvitation } from "../auth/userPlans.ts"
-import { listUsers, type User, userValue } from "../auth/users.ts"
+import { listUsers, signOutPerson, type User, userValue } from "../auth/users.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import { withOperation } from "../lease/lease.ts"
 import { struct, rawJSON } from "../shared/json.ts"
@@ -724,9 +726,40 @@ const changeUser = (
     ).pipe(Effect.mapError(accessWords()))
     if (changed) yield* e.audit.change("access", action, "user", user.id)
     c.info`${verb} ${user.email}.`
+    const left = action === "remove-user" ? { keysLeft: yield* tellKeysLeft(c, e, user) } : {}
     yield* warn
-    return { user: userJSON(user) }
+    return { user: userJSON(user), ...left }
   })
+
+/** Says which API keys a removed person leaves working, and how to end them. */
+const tellKeysLeft = (c: Ctx, e: Env, user: User) =>
+  Effect.gen(function* () {
+    const { keys, unknown } = yield* keysLeftBy(storeOf(e).sql, user)
+    c.info`They are signed out. API keys keep working until you revoke them.`
+    if (keys.length > 0) {
+      c.info`Working keys they made or rotated, or that were made with one of those:`
+      for (const k of keys) c.info`  ${k.name}: local-base keys revoke ${k.id}`
+    }
+    if (unknown > 0) {
+      c.info`Working keys with no record of who made them: ${unknown}. See them with: local-base keys list`
+    }
+    return { count: keys.length, keys: keys.map((k) => publicKey(k)), unknownMaker: unknown }
+  })
+
+const signOutCommand = (): Cmd => ({
+  name: "sign-out",
+  summary: "End every session of one person, with a provider or an email link",
+  options: [{ name: "email", value: "<person@example.com>", help: "The address they sign in with" }],
+  run: withEnv((c, e) =>
+    Effect.gen(function* () {
+      const email = yield* emailOption(c, "email")
+      const { ended, user } = yield* signOutPerson(storeOf(e), email)
+      if (ended > 0) yield* e.audit.change("access", "sign-out-user", "user", user?.id ?? "")
+      c.info`Ended ${ended} sessions of ${email}.`
+      return { sessionsEnded: ended }
+    })
+  )
+})
 
 const userEmailFlag = { name: "email", value: "<person@example.com>", help: "Managed user email address" }
 
@@ -784,7 +817,8 @@ const accessUserCommands = (): Array<Cmd> => [
       rolesCommand(),
       userCommand("enable", "Enable a browser user", "Enabled", "enable-user"),
       userCommand("disable", "Disable a browser user and revoke all browser permissions", "Disabled", "disable-user"),
-      userCommand("remove", "Remove a browser user and linked identities", "Removed", "remove-user")
+      userCommand("remove", "Remove a browser user and sign them out", "Removed", "remove-user"),
+      signOutCommand()
     ]
   },
   loginLinkCommand(),
