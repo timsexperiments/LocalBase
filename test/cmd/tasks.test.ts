@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { beforeEach, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Effect } from "effect"
@@ -10,15 +10,12 @@ import { withOperation } from "../../src/lease/lease.ts"
 import { provisionModel } from "../../src/library/provision.ts"
 import { planTask } from "../../src/library/taskPlan.ts"
 import { readEnv } from "../../src/cmd/readenv.ts"
-import { setEnv, sleep } from "../effects.ts"
+import { sleep } from "../effects.ts"
+import { nvidiaGpu } from "../memory/gpus.ts"
 import { hostOf, roomyHost, run, sandbox } from "./harness.ts"
 import { catalogFile, tinyChat } from "./models.ts"
 
 const box = sandbox()
-
-// A GPU no computer has, so plans don't depend on the one these tests run on.
-const GPU_INDEX = 7
-beforeEach(() => setEnv({ CUDA_VISIBLE_DEVICES: String(GPU_INDEX) }))
 
 const CHAT = "qwen3.5-4b-q4_k_m"
 
@@ -124,12 +121,11 @@ test("without unified memory, the best model also says when other apps must clos
 test("a model planned to need more than the NVIDIA GPU has isn't the best, unless it can run partly on the CPU", async () => {
   const dir = box.noRoot().dir
   const planFor = async (task: string, gib: number) => {
-    const gpu = { ...{ index: GPU_INDEX, name: "GPU", uuid: "GPU-1", pci: "" }, freeBytes: gib * 2 ** 30 }
+    const gpu = nvidiaGpu(0, { freeBytes: gib * 2 ** 30, totalBytes: gib * 2 ** 30 })
     const planned = Effect.gen(function* () {
       const e = yield* readEnv(dir, true)
-      const gpus = [{ ...gpu, totalBytes: gib * 2 ** 30 }]
       const request = { task, api: "", modelId: "", vramGb: undefined, maxWeightsMb: undefined }
-      return yield* planTask({ ...e, host: hostOf(64, 64, false), gpus }, request)
+      return yield* planTask({ ...e, host: { ...hostOf(64, 64, false), gpus: Effect.succeed([gpu]) } }, request)
     })
     return run(Effect.scoped(planned))
   }

@@ -462,9 +462,8 @@ describe("the policy store", () => {
     const writer = new Database(st.path)
     writer.run("BEGIN IMMEDIATE")
     try {
-      const started = Date.now()
+      // The writer only lets go below, so a lookup that waited for it would fail as busy.
       expect((await permissionsOf(st, identity(ISSUER, "s", "person@example.com"))).length).toBeGreaterThan(0)
-      expect(Date.now() - started).toBeLessThan(2000)
     } finally {
       writer.run("ROLLBACK")
       writer.close()

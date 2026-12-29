@@ -117,10 +117,11 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
       const f = await kind.make({ queueTimeoutMs: 150 })
       const first = acquireLater(f.runtime, f.first)
       await starting(f, f.first)
-      const began = Date.now()
+      const ended: Array<string> = []
+      const loaded = first.released.finally(() => ended.push("the load"))
       expect(await use(f.runtime, f.first)).toBeInstanceOf(QueueTimeoutError)
-      expect(Date.now() - began).toBeLessThan(1000)
-      expect(await first.released).toBeUndefined()
+      expect(ended).toEqual([])
+      expect(await loaded).toBeUndefined()
     })
   }, 30_000)
 

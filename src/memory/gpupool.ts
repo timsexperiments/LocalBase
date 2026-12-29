@@ -3,8 +3,9 @@
 /** The admission pool of the GPU that discrete NVIDIA placements are planned for. */
 import { Effect } from "effect"
 import { type AdmissionError, admissionError } from "./admission.ts"
+import { hostGpus, hostHasNvidia, type HostProvider } from "./host.ts"
 import { spawner } from "./process.ts"
-import { type GPUMemory, gpuMemoryNowWith, nvidiaPresentWith, plannedGpu } from "./specs.ts"
+import { type GPUMemory, plannedGpu } from "./specs.ts"
 
 const POOL_PREFIX = "gpu:"
 export const gpuPoolId = (index: number): string => `${POOL_PREFIX}${index}`
@@ -48,12 +49,12 @@ export class GPUPool {
     this.nvidiaPresent = options.nvidiaPresent
   }
 
-  /** A pool sampling nvidia-smi, with this reserve. */
-  static make(reserve: number, bypass: boolean) {
+  /** A pool sampling the host's GPUs, with this reserve. */
+  static make(host: HostProvider, reserve: number, bypass: boolean) {
     return Effect.gen(function* () {
       const sp = yield* spawner
-      const present = yield* nvidiaPresentWith(sp)
-      return new GPUPool({ reserve, bypass, sample: () => gpuMemoryNowWith(sp), nvidiaPresent: () => present })
+      const present = yield* hostHasNvidia(host, sp)
+      return new GPUPool({ reserve, bypass, sample: () => hostGpus(host, sp), nvidiaPresent: () => present })
     })
   }
 

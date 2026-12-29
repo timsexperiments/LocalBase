@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { describe, expect, test } from "bun:test"
+import { expectWorkInStep } from "../../growth.ts"
 import { chatOf, delta, events, MemoryStorage, script } from "./support.ts"
 
 const core = await script("chat-core")
@@ -162,17 +163,20 @@ describe("two copies of a chat", () => {
   })
 })
 
-test("a chat of 40,000 messages is read and joined at once", () => {
-  const messages = Array.from({ length: 40_000 }, (_, i) =>
-    message(`m${i}`, i % 2 ? "assistant" : "user", "x", { parent: i ? `m${i - 1}` : null })
-  )
-  const text = JSON.stringify(store.storedChat(chatOf(messages)))
-  // It takes well under 0.1 s, and more than 10 s if each message looks through all the others.
-  const began = performance.now()
-  const chat = store.parseChat(JSON.parse(text))
-  store.mergeInto(chat, store.parseChat(JSON.parse(text)), true)
-  expect(performance.now() - began).toBeLessThan(2000)
-  expect(chat.messages).toHaveLength(40_000)
+test("a chat of 40,000 messages is read and joined without each looking through all the others", async () => {
+  const stored = (length: number) => {
+    const messages = Array.from({ length }, (_, i) =>
+      message(`m${i}`, i % 2 ? "assistant" : "user", "x", { parent: i ? `m${i - 1}` : null })
+    )
+    return JSON.stringify(store.storedChat(chatOf(messages)))
+  }
+  const join = (text: string) => {
+    const chat = store.parseChat(JSON.parse(text))
+    store.mergeInto(chat, store.parseChat(JSON.parse(text)), true)
+    return chat
+  }
+  expect(join(stored(40_000)).messages).toHaveLength(40_000)
+  await expectWorkInStep(40_000, stored, join)
 })
 
 test("messages that lead to each other end the line instead of hanging the page", () => {

@@ -333,98 +333,99 @@ const random = (seed: number) => () => {
   return seed / 2_147_483_648
 }
 
-test("whatever two tabs do in a chat, every message is kept and the version controls lead to it", async () => {
-  for (let seed = 1; seed <= 400; seed++) {
-    const next = random(seed)
-    const pick = (list: ReadonlyArray<any>) => list[Math.floor(next() * list.length)]
-    databases.drop(true)
-    databases = new FakeDatabases()
-    globals({ indexedDB: databases, sessionStorage: new MemoryStorage() })
-    await saving.startSaving([chat("c")])
-    const tabs: Array<{ store: any; chat: any; answer?: any; instead?: any }> = []
-    for (const _ of [1, 2]) {
-      const own = await (seed === 1 ? script("chat-store", true) : Promise.resolve(stores[tabs.length]))
-      stores[tabs.length] = own
-      tabs.push({ store: own, chat: (await own.loadChats()).chats[0] })
-    }
-    let count = 0
-    const failed = new Set<string>()
-    const sent = new Set<string>(["c-1"])
-    const add = (c: any, role: "user" | "assistant", text: string) => {
-      const m = says(`${role[0]}${++count}`, role, text)
-      core.addMessage(c, m)
-      sent.add(m.id)
-      return m
-    }
-    const answerIn = (tab: any, instead?: any) => {
-      tab.answer = add(tab.chat, "assistant", "")
-      tab.answer.pending = true
-      tab.instead = instead
-    }
-    const end = (tab: any, came: boolean) => {
-      const { answer, chat: c } = tab
-      delete answer.pending
-      tab.answer = undefined
-      answer.at = Date.now()
-      if (came) answer.text = "an answer"
-      else {
-        failed.add(answer.id)
-        core.dropMessage(c, answer, tab.instead)
+const tabStores = [await script("chat-store", true), await script("chat-store", true)]
+const SEEDS = 50
+
+test.each(Array.from({ length: 8 }, (_, i) => 1 + i * SEEDS))(
+  "whatever two tabs do in a chat, every message is kept and the version controls lead to it: from seed %d",
+  async (first) => {
+    for (let seed = first; seed < first + SEEDS; seed++) {
+      const next = random(seed)
+      const pick = (list: ReadonlyArray<any>) => list[Math.floor(next() * list.length)]
+      databases.drop(true)
+      databases = new FakeDatabases()
+      globals({ indexedDB: databases, sessionStorage: new MemoryStorage() })
+      await saving.startSaving([chat("c")])
+      const tabs: Array<{ store: any; chat: any; answer?: any; instead?: any }> = []
+      for (const own of tabStores) tabs.push({ store: own, chat: (await own.loadChats()).chats[0] })
+      let count = 0
+      const failed = new Set<string>()
+      const sent = new Set<string>(["c-1"])
+      const add = (c: any, role: "user" | "assistant", text: string) => {
+        const m = says(`${role[0]}${++count}`, role, text)
+        core.addMessage(c, m)
+        sent.add(m.id)
+        return m
       }
-    }
-    for (let step = 0; step < 24; step++) {
-      const tab = pick(tabs)
-      const { chat: c } = tab
-      if (tab.answer) end(tab, next() < 0.5)
-      else {
-        const line = c.messages
-        const what = next()
-        if (what < 0.35) {
-          add(c, "user", "more")
-          answerIn(tab)
-        } else if (what < 0.55) {
-          core.branchAt(c, pick(line.filter((m: any) => m.role === "user")))
-          add(c, "user", "edited")
-          answerIn(tab)
-        } else if (what < 0.8) {
-          const old = line.at(-1).role === "assistant" ? line.at(-1) : undefined
-          if (old) core.branchAt(c, old)
-          answerIn(tab, old)
-        } else core.showVersion(c, pick(core.versionsOf(c, pick(line))))
+      const answerIn = (tab: any, instead?: any) => {
+        tab.answer = add(tab.chat, "assistant", "")
+        tab.answer.pending = true
+        tab.instead = instead
       }
-      // Sometimes a tab hears of the other, and sometimes not.
-      if (next() < 0.7) await tab.store.saveChat(c)
-      if (next() < 0.5) {
-        const other = pick(tabs)
-        const { chats, bad } = await other.store.readKept("c")
-        expect([seed, bad]).toEqual([seed, []])
-        store.mergeInto(other.chat, chats[0])
-      }
-    }
-    for (const tab of tabs) if (tab.answer) end(tab, true)
-    for (const tab of [...tabs, ...tabs]) await tab.store.saveChat(tab.chat)
-    const kept = (await reload()).chats[0]
-    for (const c of [kept, ...tabs.map((tab) => tab.chat)]) {
-      const ids = new Set(c.all.map((m: any) => m.id))
-      expect([seed, [...sent].filter((id) => !ids.has(id) && !failed.has(id))]).toEqual([seed, []])
-      const seen = new Set<string>()
-      const look = (line: ReadonlyArray<any>) => {
-        for (const m of line) {
-          if (seen.has(m.id)) continue
-          seen.add(m.id)
-          for (const version of core.versionsOf(c, m))
-            if (!seen.has(version.id)) {
-              core.showVersion(c, version)
-              look([...c.messages])
-            }
+      const end = (tab: any, came: boolean) => {
+        const { answer, chat: c } = tab
+        delete answer.pending
+        tab.answer = undefined
+        answer.at = Date.now()
+        if (came) answer.text = "an answer"
+        else {
+          failed.add(answer.id)
+          core.dropMessage(c, answer, tab.instead)
         }
       }
-      look([...c.messages])
-      expect([seed, [...ids].filter((id: any) => !seen.has(id))]).toEqual([seed, []])
+      for (let step = 0; step < 24; step++) {
+        const tab = pick(tabs)
+        const { chat: c } = tab
+        if (tab.answer) end(tab, next() < 0.5)
+        else {
+          const line = c.messages
+          const what = next()
+          if (what < 0.35) {
+            add(c, "user", "more")
+            answerIn(tab)
+          } else if (what < 0.55) {
+            core.branchAt(c, pick(line.filter((m: any) => m.role === "user")))
+            add(c, "user", "edited")
+            answerIn(tab)
+          } else if (what < 0.8) {
+            const old = line.at(-1).role === "assistant" ? line.at(-1) : undefined
+            if (old) core.branchAt(c, old)
+            answerIn(tab, old)
+          } else core.showVersion(c, pick(core.versionsOf(c, pick(line))))
+        }
+        // Sometimes a tab hears of the other, and sometimes not.
+        if (next() < 0.7) await tab.store.saveChat(c)
+        if (next() < 0.5) {
+          const other = pick(tabs)
+          const { chats, bad } = await other.store.readKept("c")
+          expect([seed, bad]).toEqual([seed, []])
+          store.mergeInto(other.chat, chats[0])
+        }
+      }
+      for (const tab of tabs) if (tab.answer) end(tab, true)
+      for (const tab of [...tabs, ...tabs]) await tab.store.saveChat(tab.chat)
+      const kept = (await reload()).chats[0]
+      for (const c of [kept, ...tabs.map((tab) => tab.chat)]) {
+        const ids = new Set(c.all.map((m: any) => m.id))
+        expect([seed, [...sent].filter((id) => !ids.has(id) && !failed.has(id))]).toEqual([seed, []])
+        const seen = new Set<string>()
+        const look = (line: ReadonlyArray<any>) => {
+          for (const m of line) {
+            if (seen.has(m.id)) continue
+            seen.add(m.id)
+            for (const version of core.versionsOf(c, m))
+              if (!seen.has(version.id)) {
+                core.showVersion(c, version)
+                look([...c.messages])
+              }
+          }
+        }
+        look([...c.messages])
+        expect([seed, [...ids].filter((id: any) => !seen.has(id))]).toEqual([seed, []])
+      }
     }
   }
-})
-const stores: Array<any> = []
+)
 
 describe("the device's chats", () => {
   test("aren't given a database by looking for them", async () => {

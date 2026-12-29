@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Forms as clients send them, and as someone who means harm does. */
 import { expect, test } from "bun:test"
+import { expectWorkInStep } from "../../growth.ts"
 import { MAX_REQUEST_BYTES } from "../../../src/gateway/httpx/json.ts"
 import { parseMediaType } from "../../../src/gateway/httpx/mediatype.ts"
 import { MAX_FORM_PARTS, readMultipart } from "../../../src/gateway/httpx/multipart.ts"
@@ -68,14 +69,14 @@ test("a file's type comes from its name, not from what the client says", () => {
   ).toEqual(["image/png", "image/jpeg", "", ""])
 })
 
-test("a form has only so many parts, and one of millions is refused quickly", () => {
+test("a form has only so many parts, and one of millions is refused in step with its length", async () => {
   const formOf = (parts: number) => part('name="x"', "").repeat(parts) + END
   expect(read(formOf(MAX_FORM_PARTS))?.get("x")?.length).toBe(MAX_FORM_PARTS)
   expect(read(formOf(MAX_FORM_PARTS + 1))).toBeUndefined()
   const smallest = "--b\r\n\r\n\r\n"
-  const began = performance.now()
-  expect(read(smallest.repeat(Math.floor(MAX_REQUEST_BYTES / smallest.length)))).toBeUndefined()
-  expect(performance.now() - began).toBeLessThan(1000)
+  const crowded = (bytes: number) => smallest.repeat(Math.floor(bytes / smallest.length))
+  expect(read(crowded(MAX_REQUEST_BYTES))).toBeUndefined()
+  await expectWorkInStep(MAX_REQUEST_BYTES, crowded, read)
 })
 
 test("a mangled form is read or refused, never thrown", () => {

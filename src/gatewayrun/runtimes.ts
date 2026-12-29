@@ -14,8 +14,8 @@ import { Controller } from "../memory/controller.ts"
 import { GIB } from "../memory/estimate.ts"
 import { GPUPool } from "../memory/gpupool.ts"
 import { spawner } from "../memory/process.ts"
-import { type GPUMemory, gpuMemoryNowWith } from "../memory/specs.ts"
-import { type HostProvider, makeHostProvider, probeGpuWorkingSet } from "../memory/host.ts"
+import type { GPUMemory } from "../memory/specs.ts"
+import { hostGpus, type HostProvider, makeHostProvider, probeGpuWorkingSet } from "../memory/host.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
 import type { Root } from "../root/root.ts"
 import { ownPrograms, resolveBinary } from "../runtime/binaries.ts"
@@ -128,10 +128,13 @@ export const makeRuntimes = Effect.fnUntraced(function* (input: RuntimeInput) {
   const gpus = Effect.suspend(() =>
     known.length > 0
       ? Effect.succeed(known)
-      : Effect.tap(gpuMemoryNowWith(spawn), (found) => Effect.sync(() => (known = found)))
+      : Effect.tap(hostGpus(host, spawn), (found) => Effect.sync(() => (known = found)))
   )
-  const placement = yield* hostPlacement({ store, deviceId: library.deviceId, memory })
-  const gpuPool = yield* GPUPool.make(RESERVE_BYTES, bypassMemoryCheck)
+  const placement = yield* hostPlacement({
+    ...{ store, deviceId: library.deviceId, memory },
+    ...{ runtimesDir: root.runtimesDir, llamaServer: settings.llamaServer }
+  })
+  const gpuPool = yield* GPUPool.make(host, RESERVE_BYTES, bypassMemoryCheck)
 
   let manager: LLM | undefined
   // A switch to another configured model makes it the active one.

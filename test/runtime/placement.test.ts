@@ -24,9 +24,10 @@ import { hostPlacement } from "../../src/runtime/hostPlacement.ts"
 import type { LLM } from "../../src/runtime/llm.ts"
 import { planArgs } from "../../src/runtime/plan.ts"
 import { setEnv } from "../effects.ts"
-import { nvidiaGpu } from "../memory/gpus.ts"
+import { ensureFakeBackend } from "../fixture.ts"
+import { nvidiaGpu, vulkanGpus } from "../memory/gpus.ts"
 import { writeMoEGGUF } from "../placement/placementtest.ts"
-import { controller, failureOf, MODEL_A, MODEL_B, newTestLLM, run, StepHost, use } from "./llmtest.ts"
+import { controller, failureOf, MODEL_A, MODEL_B, newTestLLM, NO_ENGINE, run, StepHost, use } from "./llmtest.ts"
 
 /** The test runtime with MODEL_A a mixture of experts, on a GPU whose free memory is just short of all of it. */
 const onSmallGPU = async (mode: Request["mode"] = AUTO) => {
@@ -89,14 +90,14 @@ const withoutGPU = async (availableGiB: number, capacityGiB = 16, bypass = false
   const host: HostProvider = {
     topology: () => ({ unified: false, systemCapacity: capacityGiB * GIB, gpuWorkingSetBytes: 0 }),
     snapshot: Effect.succeed({ available: availableGiB * GIB, pressure: "normal" }),
-    footprint: () => Effect.succeed(undefined)
+    footprint: () => Effect.succeed(undefined),
+    gpus: Effect.succeed([])
   }
   const memory = controller(host, false, bypass)
   const { m, models, store } = await newTestLLM(memory)
   const { filename, expectedSizeBytes } = primary(m.d.catalog.byId(MODEL_B)!)!
   writeMoEGGUF(join(models, filename), expectedSizeBytes)
-  const gpus = () => Effect.succeed([])
-  m.setPlacementSource(await run(hostPlacement({ store, deviceId: "test", platform: CPU_ONLY, memory, gpus })))
+  m.setPlacementSource(await run(hostPlacement({ store, deviceId: "test", platform: CPU_ONLY, memory, ...NO_ENGINE })))
   return m
 }
 
@@ -130,6 +131,35 @@ test("--bypass-memory-check loads a model larger than the memory without a GPU",
   const m = await withoutGPU(9, 10, true)
   expect((await run(preview(m))).placement).toMatchObject({ gpuLayers: 0 })
   expect(await use(m, MODEL_B)).toBeUndefined()
+}, 30_000)
+
+test("an NVIDIA GPU the engine can't use leaves the CPU, and says what is missing", async () => {
+  const gpu = nvidiaGpu(0)
+  const gpus = Effect.succeed([gpu])
+  const host = Object.assign(new StepHost(50), { gpus })
+  host.topology = () => ({ unified: false, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 0 })
+  const on = async (listed: string) => {
+    const memory = controller(host)
+    setEnv({ GGML_FAKE_GPUS: listed })
+    const { m, models, store } = await newTestLLM(memory, { gpus })
+    const { filename, expectedSizeBytes } = primary(m.d.catalog.byId(MODEL_B)!)!
+    writeMoEGGUF(join(models, filename), expectedSizeBytes)
+    const engine = { runtimesDir: "", llamaServer: ensureFakeBackend() }
+    m.setPlacementSource(await run(hostPlacement({ store, deviceId: "test", platform: DISCRETE, memory, ...engine })))
+    return m
+  }
+  const without = await on("")
+  // MODEL_A has no placement of its own, as an embedding model hasn't.
+  for (const model of [MODEL_A, MODEL_B]) expect(await use(without, model)).toBeUndefined()
+  const { placement } = without.running().plan!
+  expect(placement).toMatchObject({ platform: CPU_ONLY, gpuLayers: 0, args: ["-ngl", "0"] })
+  expect(placement!.note).toContain(`can't use ${gpu.name}. To run models on it, install NVIDIA's Vulkan driver`)
+  const refused = await failureOf(without.previewPlacement(MODEL_B, { mode: GPU }))
+  expect(refused!.message).toContain("install NVIDIA's Vulkan driver")
+
+  const listed = await on(vulkanGpus(gpu))
+  expect(await use(listed, MODEL_B)).toBeUndefined()
+  expect(listed.running().plan!.placement).toMatchObject({ platform: DISCRETE, gpuLayers: placement!.totalLayers })
 }, 30_000)
 
 test("without a GPU the runtime plans a smaller context", async () => {

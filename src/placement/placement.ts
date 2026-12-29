@@ -56,6 +56,8 @@ export interface Device {
   readonly freeVram?: number
   /** Usable system memory for the host side. */
   readonly hostAvailable?: number
+  /** The NVIDIA GPU here that the backend can't use, so the model runs on the CPU. */
+  readonly unusableGpu?: string | undefined
   /** nvidia-smi's index of that GPU. */
   readonly gpuIndex?: number
   /** The backend has --n-cpu-moe. */
@@ -73,7 +75,7 @@ export interface Request {
   readonly gpuLayers?: number
 }
 
-/** The resolved split. `args` and `hostExperts` are not serialized. */
+/** The resolved split. `args`, `hostExperts` and `unusableGpu` are not serialized. */
 export interface Plan {
   mode: string
   platform: string
@@ -94,6 +96,8 @@ export interface Plan {
   note: string
   /** The expert tensors kept in host memory, for the startup placement check. */
   hostExperts: Array<string>
+  /** See Device. */
+  unusableGpu?: string | undefined
 }
 
 /** The wire form of a plan. */
@@ -125,6 +129,9 @@ export class PlacementError extends Data.TaggedError("PlacementError")<{
 }> {}
 
 const unsupported = (message: string) => new PlacementError({ code: "placement_unsupported", message })
+
+/** Why the CPU is used beside an NVIDIA GPU, and what to do. */
+const cannotUse = (gpu: string) => `The engine can't use ${gpu}. To run models on it, install NVIDIA's Vulkan driver.`
 
 // --- tensor sizes ----------------------------------------------------------------
 
@@ -327,7 +334,9 @@ const customSplit = (
     if (layers < 0 || layers > total) return unsupported(`GPU layers must be from 0 to ${total} for this model.`)
     if (layers > 0 && d.platform === CPU_ONLY) {
       return unsupported(
-        "This backend runs on the CPU only, so GPU layers must be 0. Choose a GPU backend to offload layers."
+        d.unusableGpu !== undefined
+          ? cannotUse(d.unusableGpu)
+          : "This backend runs on the CPU only, so GPU layers must be 0. Choose a GPU backend to offload layers."
       )
     }
     if (layers < total && d.gpuLayers !== true && d.platform !== CPU_ONLY) {
@@ -384,7 +393,8 @@ export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | Pla
     freeVramBytes: 0,
     args: [],
     note: "",
-    hostExperts: []
+    hostExperts: [],
+    unusableGpu: d.unusableGpu
   }
   if (d.platform === DISCRETE) {
     p.pool = gpuPoolId(d.gpuIndex ?? 0)
@@ -401,7 +411,9 @@ export const resolve = (m: Model, kv: number, d: Device, r: Request): Plan | Pla
   let { layers } = split
   if (mode === GPU && d.platform === CPU_ONLY) {
     return unsupported(
-      "This backend runs on the CPU only. Choose a GPU backend for GPU-only placement, or use auto or CPU-only."
+      d.unusableGpu !== undefined
+        ? cannotUse(d.unusableGpu)
+        : "This backend runs on the CPU only. Choose a GPU backend for GPU-only placement, or use auto or CPU-only."
     )
   }
 
@@ -475,16 +487,17 @@ const doesNotFit = (sp: Split, d: Device): PlacementError => {
     })
   }
   const kept = keptBytes > 0 ? ` after keeping ${gib(keptBytes)} for your computer` : ""
+  const driver = d.unusableGpu === undefined ? "" : ` ${cannotUse(d.unusableGpu)}`
   const advice =
     d.platform === CPU_ONLY
-      ? "Close other applications, or lower the context size."
+      ? `Close other applications, or lower the context size.${driver}`
       : "Keep more of the model on the GPU, close other applications, or lower the context size."
   // A CPU load that would not fit on this computer even idle: no wait can clear it.
   if (sp.gpuLayers === 0 && capacity > 0 && sp.host > capacity - keptBytes) {
     const also = d.platform !== CPU_ONLY ? "use the GPU (placement auto), " : ""
     return new PlacementError({
       code: "model_too_large",
-      message: `This model needs ${gib(sp.host)} of system memory. This computer has ${gib(capacity)} and keeps ${gib(keptBytes)} for itself, which leaves ${gib(Math.max(0, capacity - keptBytes))}, so it cannot load here even with nothing else running. Use a smaller model, ${also}a smaller context size, or keep less for the computer: set memory.systemReserve (percent and minimumGb) with local-base configure --config.`
+      message: `This model needs ${gib(sp.host)} of system memory. This computer has ${gib(capacity)} and keeps ${gib(keptBytes)} for itself, which leaves ${gib(Math.max(0, capacity - keptBytes))}, so it cannot load here even with nothing else running. Use a smaller model, ${also}a smaller context size, or keep less for the computer: set memory.systemReserve (percent and minimumGb) with local-base configure --config.${driver}`
     })
   }
   return new PlacementError({
@@ -496,7 +509,10 @@ const doesNotFit = (sp: Split, d: Device): PlacementError => {
 /** The factual line for a discrete placement: capacity and CPU use only. */
 export const describe = (p: Plan, mode: string): string => {
   const gb = gib(p.hostBytes)
-  if (p.gpuLayers === 0) return `Runs on the CPU; uses ${gb} of system memory.`
+  if (p.gpuLayers === 0) {
+    const why = p.unusableGpu === undefined || mode === CPU ? "" : ` ${cannotUse(p.unusableGpu)}`
+    return `Runs on the CPU; uses ${gb} of system memory.${why}`
+  }
   if (p.cpuMoeLayers === 0 && p.gpuLayers === p.totalLayers) {
     return mode === AUTO ? "Fits on the GPU; nothing is kept in system memory." : "Runs fully on the GPU."
   }

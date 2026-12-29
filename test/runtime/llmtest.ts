@@ -36,7 +36,11 @@ export class StepHost implements HostProvider {
     this.gate.pipe(Effect.map(() => ({ available: this.avail, pressure: "normal" })))
   )
   footprint = () => Effect.succeed(undefined)
+  gpus = Effect.succeed([])
 }
+
+/** For a placement source on a host without a GPU, which asks no engine for one. */
+export const NO_ENGINE = { runtimesDir: "", llamaServer: "" }
 
 /** A controller over host whose processes are never measured. */
 export const controller = (host: HostProvider, nvidia = false, bypass = false): Controller =>

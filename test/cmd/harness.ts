@@ -67,7 +67,7 @@ const words = (command: string, values: ReadonlyArray<string>) => [
   ...values
 ]
 
-/** A computer of this many GiB, with this much of it free. */
+/** A computer of this many GiB, with this much of it free and no NVIDIA GPU. */
 export const hostOf = (
   gib: number,
   free = gib,
@@ -75,13 +75,15 @@ export const hostOf = (
   pressure: Snapshot["pressure"] = "normal"
 ): HostProvider => ({
   topology: () => ({ unified, systemCapacity: gib * GIB, gpuWorkingSetBytes: unified ? gib * GIB : 0 }),
-  snapshot: Effect.succeed({ available: free * GIB, pressure })
+  snapshot: Effect.succeed({ available: free * GIB, pressure }),
+  gpus: Effect.succeed([])
 })
 
-/** 64 GiB, 48 of it free, shaped like this computer otherwise. */
+/** 64 GiB, 48 of it free and no NVIDIA GPU, shaped like this computer otherwise. */
 export const roomyHost = (unified = process.platform === "darwin"): HostProvider => ({
   topology: () => ({ unified, systemCapacity: 64 * GIB, gpuWorkingSetBytes: 0 }),
-  snapshot: Effect.succeed({ available: 48 * GIB, pressure: "normal" })
+  snapshot: Effect.succeed({ available: 48 * GIB, pressure: "normal" }),
+  gpus: Effect.succeed([])
 })
 
 /** Runs f on a store opened on the database at path, and closes it. */

@@ -35,7 +35,7 @@ The installer needs `curl`, `tar`, `gzip` and `awk`. The service needs systemd. 
 
 The oldest systems they run on have glibc 2.34 and GCC 12's libstdc++, such as Ubuntu 22.04 and Debian 12. With a Vulkan driver, chat and transcription can use the GPU too.
 
-`mesa-vulkan-drivers` is the Vulkan driver for AMD and Intel GPUs. NVIDIA's driver brings its own. `local-base doctor` says when `libgomp` is missing, and `local-base models backend <id>` says why a model has nothing to run it.
+`mesa-vulkan-drivers` is the Vulkan driver for AMD and Intel GPUs. NVIDIA's driver brings its own, which some distributions package apart. Without it, chat and embedding models run on the CPU, and LocalBase says so in the log and in `local-base models placement <id>`. `local-base doctor` says when `libgomp` is missing, and `local-base models backend <id>` says why a model has nothing to run it.
 
 This is for x86-64. On ARM64, LocalBase [only has a runtime for transcription](platforms.md).
 

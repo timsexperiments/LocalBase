@@ -46,6 +46,8 @@ On a computer with an NVIDIA GPU, a model is planned for one GPU (`plannedGpu` i
 
 `--list-devices` gives no PCI address, so two GPUs of the same model are told apart by their order, which the Vulkan loader takes from the PCI address. LocalBase then checks the address the backend reports as it loads, and stops it with `placement_mismatch` if it is another GPU.
 
+When `--list-devices` doesn't show the planned GPU, NVIDIA's Vulkan driver is missing. `src/runtime/hostPlacement.ts` then plans models for llama-server on the CPU, as on a computer without a GPU, and asks again after a minute. The other backends refuse to load.
+
 None of this has run on a real NVIDIA GPU.
 
 ## Release a runtime

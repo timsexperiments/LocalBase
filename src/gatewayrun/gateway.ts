@@ -13,7 +13,8 @@ import type * as GatewayConfig from "../conf/GatewayConfig.ts"
 import { storedPlacement } from "../library/placementChange.ts"
 import { Server } from "../gateway/server.ts"
 import { spawner } from "../memory/process.ts"
-import { gpuMemoryNowWith, plannedGpu } from "../memory/specs.ts"
+import { hostGpus } from "../memory/host.ts"
+import { plannedGpu } from "../memory/specs.ts"
 import type { LogOutage } from "../obs/sink.ts"
 import { errorText } from "../shared/errors.ts"
 import { acknowledgeStatic, type Config as StoreConfig } from "../store/config.ts"
@@ -112,7 +113,9 @@ export const makeGateway = Effect.fnUntraced(function* (input: GatewayInput) {
     catalog,
     llm,
     memory,
-    gpu: memory.topology().unified ? undefined : Effect.map(gpuMemoryNowWith(processes), (gpus) => plannedGpu(gpus)),
+    gpu: memory.topology().unified
+      ? undefined
+      : Effect.map(hostGpus(memory.host, processes), (gpus) => plannedGpu(gpus)),
     noAuth,
     rootDir: root.dir,
     principal: (ar) =>

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What is left of a web page as text: what a reader sees, and nothing that was hidden from them. */
 import { describe, expect, test } from "bun:test"
+import { expectWorkInStep } from "../growth.ts"
 import { htmlText, plainLine, tidy, visible } from "../../src/websearch/text.ts"
 
 const LONG = "The ferry leaves at four, and the last one back is at nine. ".repeat(5).trim()
@@ -65,22 +66,20 @@ describe("a page", () => {
   })
 
   test.each([
-    ["open tags", "<div>".repeat(400_000)],
-    ["comments that don't end", "<!--".repeat(500_000)],
-    ["scripts that don't end", "<script>".repeat(250_000)],
-    ["quotes that don't end", '<a b="'.repeat(330_000)],
-    ["cells", "<td></td>".repeat(220_000) + "x"],
-    ["white space", " \n".repeat(1_000_000) + "x"],
-    ["less-than signs", "<".repeat(2_000_000)],
-    ["entities", "&#x".repeat(700_000)],
-    ["styles", `<p${" style=".repeat(600)}>`.repeat(490)],
-    ["one tag full of styles", "<p" + " style=".repeat(300_000) + ">"],
-    ["one tag full of names", "<p" + " a".repeat(1_000_000) + " style>"]
-  ])("of 2 MB of %s takes no more than a moment", (_, html) => {
-    const began = performance.now()
-    htmlText(html)
-    expect(performance.now() - began).toBeLessThan(1000)
-  })
+    ["open tags", "", "<div>", ""],
+    ["comments that don't end", "", "<!--", ""],
+    ["scripts that don't end", "", "<script>", ""],
+    ["quotes that don't end", "", '<a b="', ""],
+    ["cells", "", "<td></td>", "x"],
+    ["white space", "", " \n", "x"],
+    ["less-than signs", "", "<", ""],
+    ["entities", "", "&#x", ""],
+    ["styles", "", `<p${" style=".repeat(600)}>`, ""],
+    ["one tag full of styles", "<p", " style=", ">"],
+    ["one tag full of names", "<p", " a", " style>"]
+  ])("of 2 MB of %s takes time in step with its length", (_, start, unit, end) =>
+    expectWorkInStep(2_000_000, (size) => start + unit.repeat(size / unit.length) + end, htmlText)
+  )
 })
 
 test("a line is cut to its limit, never through a character", () => {

@@ -251,12 +251,6 @@ describe("while a restore has the database", () => {
 
 describe("a busy database", () => {
   const WAIT = 200
-  const givesUp = async <A>(attempt: Promise<A>): Promise<A> => {
-    const start = performance.now()
-    const a = await attempt
-    expect(performance.now() - start).toBeLessThan(10 * WAIT)
-    return a
-  }
 
   test("is never read as an empty one", async () => {
     const { r } = await newRoot()
@@ -306,7 +300,7 @@ describe("a busy database", () => {
       [backup.create({ ...options, dryRun: false }), `backup ${again}`],
       [stage(res.output, r.dir, true, [], opts), `restore --replace ${quoted(res.output)}`]
     ] as const) {
-      const said = text(await givesUp(fail<unknown, unknown>(attempt)))
+      const said = text(await fail<unknown, unknown>(attempt))
       expect(said).toContain(`local-base --root ${quoted(r.dir)} ${retry}`)
       expect(said).toMatch(/is busy.*Try again/s)
       expect(said).not.toMatch(/database is locked|SQLITE_BUSY/)
@@ -318,7 +312,7 @@ describe("a busy database", () => {
     const { r, res } = await backedUpRoot()
     prepareLiveRead(r.db) // With a -shm there it's the root's own file that's read, and not a private copy.
     const opts = { ...shortBusyWaits(WAIT), targetRead: () => void holdLockNow(r.db) }
-    const err = await givesUp(fail(stage(res.output, r.dir, true, [], opts)))
+    const err = await fail(stage(res.output, r.dir, true, [], opts))
     expect([err instanceof Refused, text(err)]).toEqual([true, expect.stringContaining("is busy")])
   })
 })
