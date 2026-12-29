@@ -1,5 +1,5 @@
 // Reads the files chosen in Chat into attachments. chat.js loads this with the first file.
-import { attachmentError, attachmentLimits, attachmentStorageError, encodedBytes, imageTypes, supports, textExtensions } from "./attachments.js";
+import { attachmentError, attachmentLimits, attachmentStorageError, encodedBytes, imageTypes, recordingExtensions, supports, textExtensions } from "./attachments.js";
 import { api } from "./tools.js";
 import { bytesOf, isDocument, readDocument } from "./documents.js";
 
@@ -12,6 +12,17 @@ function imageMime(bytes) {
 
 const sees = (inputs) => inputs?.includes("image");
 
+/** The name of the smallest model in the catalog that suits, or undefined: then advice goes without a name. */
+async function smallestModel(suits) {
+  try {
+    const { data } = await (await api("/_localbase/models")).json();
+    return data.filter(({ catalog }) => suits(catalog))
+      .toSorted((a, b) => a.catalog.memory.storageEstimateGb - b.catalog.memory.storageEstimateGb)[0]?.catalog.displayName;
+  } catch {
+    return undefined;
+  }
+}
+
 /** For a PDF's scanned pages: the chat's model when it sees, or what to do about one that doesn't. */
 async function reading(model, models) {
   if (supports(model, "image")) return {
@@ -21,22 +32,27 @@ async function reading(model, models) {
   const ready = models.filter((m) => m.ready && sees(m.inputs));
   const chosen = `${model.name} can’t see pictures.`;
   if (ready.length) return { advice: `${chosen} To have them read, choose ${ready[0].name} for this chat and attach the file again.` };
-  let smallest;
-  try {
-    const { data } = await (await api("/_localbase/models")).json();
-    smallest = data.filter(({ catalog: c }) => c.kind === "llm" && !c.features.includes("decision") && sees(c.inputModalities))
-      .toSorted((a, b) => a.catalog.memory.storageEstimateGb - b.catalog.memory.storageEstimateGb)[0]?.catalog.displayName;
-  } catch {
-    // The advice goes without a name.
-  }
+  const smallest = await smallestModel((c) => c.kind === "llm" && !c.features.includes("decision") && sees(c.inputModalities));
   return { advice: `${chosen} To have them read, get one that can under Models${smallest ? `, such as ${smallest}` : ""}.` };
 }
 
+/** The transcription model's id, or the reason there is none: undefined when this person may not use one, "" when none is installed. */
+async function transcriber(id) {
+  if (id) return id;
+  if (id === undefined) throw new Error("Recordings are written out by a transcription model, and your role here can’t use one. Whoever runs LocalBase can allow it.");
+  const smallest = await smallestModel((c) => c.kind === "stt");
+  throw new Error(`Recordings are written out by a transcription model, and none is ready here. Get one under Models${smallest ? `, such as ${smallest}` : ""}, or ask whoever runs LocalBase. Then reload this page and attach the file again.`);
+}
+
+/** Files whose sound may be read: what the browser takes for sound or video, or a name that says so. */
+const isRecording = (file, extension) => /^(audio|video)\//.test(file.type) || recordingExtensions.includes(extension);
+
 /**
  * Reads chosen files into attachments, or throws the reason they can't be used. `retained` is what the
- * chat's earlier messages hold. Notes say what isn't in an attachment, and are to be shown.
+ * chat's earlier messages hold. `hears` is the id of the transcription model, and `chat` what read-recording.js
+ * fits a transcript in. Notes say what isn't in an attachment, and are to be shown.
  */
-export async function readAttachments(files, model, existing, { retained = [], models = [], signal, onProgress } = {}) {
+export async function readAttachments(files, model, existing, { retained = [], models = [], hears, chat, signal, onProgress } = {}) {
   if (files.length + existing.length > attachmentLimits.count) throw new Error("Attach up to 4 files per message.");
   const added = [], notes = [];
   for (const file of files) {
@@ -56,9 +72,22 @@ export async function readAttachments(files, model, existing, { retained = [], m
       // Said in the name, which stays with the file, that a model read it.
       const name = read.scanned ? `${file.name} (read from a scan)` : file.name;
       added.push({ ...identity, name, size: encodedBytes(read.text), text: read.text });
+    } else if (!image && !textExtensions.includes(extension) && isRecording(file, extension)) {
+      const id = await transcriber(hears);
+      const { readRecording } = await import("./read-recording.js");
+      const read = await readRecording(file, {
+        model: id,
+        maxBytes: attachmentLimits.textBytes,
+        chat: { ...chat, model },
+        beside: [...existing, ...added].flatMap((a) => a.text ?? []),
+        signal,
+        onProgress: (at, length, hint) => onProgress?.(file.name, at, length, "", { doing: "Writing out", hint }),
+      });
+      notes.push(...read.notes);
+      added.push({ ...identity, name: `${file.name} (transcript)`, size: encodedBytes(read.text), text: read.text });
     } else {
       if (!image && !textExtensions.includes(extension))
-        throw new Error("Choose a PDF, a Word, Excel or PowerPoint file, or a UTF-8 text or code file.");
+        throw new Error("Choose a PDF, a Word, Excel or PowerPoint file, a recording, or a UTF-8 text or code file.");
       const limit = image ? attachmentLimits.imageBytes : attachmentLimits.textBytes;
       if (file.size === 0 || file.size > limit) throw new Error(`${file.name}: choose a nonempty file under ${image ? "5 MiB" : "128 KiB"}.`);
       const bytes = new Uint8Array(await bytesOf(file));
@@ -99,10 +128,10 @@ export function progressLine(place, cancel) {
   button.className = "md-copy ml-2";
   button.textContent = "Cancel";
   button.addEventListener("click", cancel);
-  return (file, n, count, unit) => {
+  return (file, n, count, unit, { doing = "Reading", hint } = {}) => {
     if (!button.isConnected) place.replaceChildren(name, " ", at, " ", button);
-    const reading = `Reading ${file}…`;
+    const reading = [`${doing} ${file}…`, hint].filter(Boolean).join(" ");
     if (name.textContent !== reading) name.textContent = reading;
-    at.textContent = n ? `${unit} ${n} of ${count}` : "";
+    at.textContent = n ? `${unit} ${n} of ${count}`.trim() : "";
   };
 }

@@ -82,10 +82,19 @@ export function promptBudget(context, maxTokens) {
   return Math.floor(Math.min(context * compactionRatio, context - reserve));
 }
 
+const fixedOverhead = (chat, instructions, context) => toolOverhead + estimateTextTokens(instructions) + (chat.own ? ownRoom(context) : 0);
+
+/** How much of a message one file may take: what fits beside the instructions and tools, less some for the questions after it. */
+export const roomForFile = ({ chat, model, instructions, storage }) => {
+  const context = contextWindow(storage, model);
+  const budget = promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens);
+  return Math.floor((budget - fixedOverhead(chat, instructions, context)) * 0.8);
+};
+
 /** What to fold of a chat before its next message. Room is always kept for the tools and the system message. */
 export const planFor = ({ chat, model, instructions, context, ...given }) => planCompaction({
   ...given,
-  overhead: toolOverhead + estimateTextTokens(instructions) + (chat.own ? ownRoom(context) : 0),
+  overhead: fixedOverhead(chat, instructions, context),
   budget: promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens),
 });
 

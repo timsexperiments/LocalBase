@@ -92,6 +92,8 @@ The server renders the pages. `web/` holds a module for each page, and the templ
 
 `document-pdf-worker.js` runs all of pdf.js. `scripts/vendor-pdfjs.ts` copies pdf.js in, with a few small changes that count what it makes out of a file before it makes it, and that tell how much of a page is pictures while its text is read. For a scanned page it draws a picture, which `read-picture.js` has a chat model that sees write out. That happens once, when the file is attached: a chat then holds text and no pictures, which a small context has room for. pdf.js's decoders for scans are in a folder of their own in `vendor`, as JavaScript, because the worker's policy doesn't allow WebAssembly.
 
+`read-recording.js` turns a recording into text, for Chat. The browser decodes the file, and the parts go to `/v1/audio/transcriptions`, cut at quiet places. Whisper's times can be wrong next to a long pause, because the voice detector takes pauses out before it listens. So a segment that lasts far longer than its words is heard again with the recording cut in that pause, and so is a part in which it repeats a sentence. What doesn't fit in the chat's context is left out, and said.
+
 `document-office-worker.js` reads Word, Excel and PowerPoint files, without a library. `office-zip.js` reads the archive and unpacks its parts with the browser's `DecompressionStream`, `office-xml.js` reads XML as it is unpacked, and `office-word.js`, `office-excel.js` and `office-powerpoint.js` make text of it, with `office-marks.js` for raised text, symbols and equations. The parts are never whole in memory, so a sheet of 100 MB needs little. Workers have no `DOMParser`, and on the page it would stop the page while it read.
 
 ## Telemetry

@@ -1,6 +1,6 @@
-# Documents in Chat and Search
+# Documents and recordings in Chat and Search
 
-You can attach PDFs and Word, Excel and PowerPoint files in Chat, and search them in Studio's Search. They are read in your browser, and only their text goes to your LocalBase, with one exception: the [scanned pages](#scanned-pages) of a PDF in Chat.
+You can attach PDFs and Word, Excel and PowerPoint files in Chat, and search them in Studio's Search. They are read in your browser, and only their text goes to your LocalBase, with one exception: the [scanned pages](#scanned-pages) of a PDF in Chat. Chat also takes [recordings](#recordings).
 
 | Kind | Files | What marks a place |
 | --- | --- | --- |
@@ -36,6 +36,28 @@ Your browser draws each scanned page and sends the picture to the chat's model o
 - **Up to 10 scanned pages** are read from one file, and the rest are named. For more, make a smaller PDF of the pages you need. A page takes from a few seconds to a minute, depending on your computer, and is stopped after five minutes. Cancel ends it at any time.
 - **If the model fails on a page**, the pages it has read are kept. The rest are named, with the reason. To try again, remove the file and attach it once more.
 - **Search doesn't read scans.** It says which pages have no text, and which also hold a large picture.
+
+## Recordings
+
+Attach a recording in Chat and ask about it: what was decided, who is to do what, or what was said about the price, and when. The transcription model you have installed writes it out once, when you attach it, and the chat's model gets the text. This works with every chat model.
+
+Your browser takes the sound out of the file and sends it to your LocalBase in parts of up to a minute. Only the text is kept with the chat. The attachment is marked as a transcript, for you and for the model that answers.
+
+- **Times:** each line begins with the time it was said at, such as [12:40], about every 15 seconds and after every pause. Ask for the time to find the place in the recording. LocalBase doesn't play the recording.
+- **Only words are written out.** Tone, music and other sounds are not, nor who is speaking: the model can only tell that from what is said.
+- **Check what matters in the recording itself.** A transcription model can get words, names and numbers wrong. A larger one makes fewer mistakes, but more often gets stuck on a sentence. LocalBase then listens to that part again in shorter pieces, which nearly always helps.
+- **Without speech** there is nothing to attach, and LocalBase says so. A minute or more without speech is marked in the text and named. Very quiet speech can be missed.
+- **If the model fails on the way**, what it has written is kept, and LocalBase says from where the rest is missing. Cancel ends it at any time.
+
+| | Chrome and Edge | Safari |
+| --- | --- | --- |
+| `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac`, `.ogg`, `.opus`, `.webm` | Yes | Yes |
+| The sound of a video: `.mp4` | Yes | Yes |
+| `.mov` | Yes | Not always |
+
+A recording can be up to 90 minutes and 500 MiB. How much of it fits depends on the chat's model: a context of 32,768 tokens has room for a bit over an hour of steady talk, and one of 8,192 for about 13 minutes. LocalBase says so before it starts. What fits is attached, and the rest is named.
+
+On an M4 Max, Whisper Large V3 Turbo (compact) writes out an hour in about three minutes, and Whisper Base in under one. A browser unpacks the whole file first. In Chrome that takes 3 GB of memory for an hour in mono, and 5 GB in stereo, for a few seconds. A phone or a small computer may not have that, so use shorter pieces there.
 
 ## Limits
 

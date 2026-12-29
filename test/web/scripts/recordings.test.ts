@@ -1,0 +1,256 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** Recordings in Chat, with a browser and a transcription model that are made up. Real sound is read in test/browser. */
+import { beforeEach, describe, expect, test } from "bun:test"
+import { MemoryStorage, script, useGlobals } from "./support.ts"
+
+const { clock, linesOf, pauseIn, quietest, stuckIn } = await script("read-recording")
+const { readAttachments } = await script("chat-files")
+const globals = useGlobals()
+
+const RATE = 16_000
+type Segment = { start: number; end: number; text: string }
+const said = (start: number, end: number, text: string): Segment => ({ start, end, text })
+
+/** Each second's samples hold its number, so that the model can tell which piece it was sent. */
+const channel = (seconds: number, side = 0) =>
+  Float32Array.from({ length: Math.round(seconds * RATE) }, (_, i) => (Math.floor(i / RATE) + 1 + side) / 8192)
+
+let seconds: number
+let stated: number
+let channels: Array<Float32Array> | undefined
+let pieces: Array<[from: number, seconds: number]>
+/** What the model says of the sound between two times. */
+let hears: (from: number, to: number) => ReadonlyArray<Segment> | Error
+
+beforeEach(() => {
+  ;[seconds, stated, channels, pieces, hears] = [100, 100, undefined, [], () => []]
+  globals({
+    Audio: class {
+      duration = stated
+      onloadedmetadata = () => {}
+      removeAttribute() {}
+      set src(_: string) {
+        queueMicrotask(() => this.onloadedmetadata())
+      }
+    },
+    OfflineAudioContext: class {
+      async decodeAudioData() {
+        if (seconds < 0) throw new Error("raw")
+        const data = channels ?? [channel(seconds)]
+        return { length: data[0]!.length, numberOfChannels: data.length, getChannelData: (i: number) => data[i] }
+      }
+    },
+    fetch: async (path: string, init: RequestInit) => {
+      if (path.endsWith("/models")) {
+        const model = (kind: string, displayName: string, storageEstimateGb: number) => ({
+          catalog: { kind, displayName, memory: { storageEstimateGb }, features: [], inputModalities: [] }
+        })
+        return Response.json({ data: [model("stt", "Large", 2), model("stt", "Small", 1), model("llm", "Tiny", 0.1)] })
+      }
+      init.signal?.throwIfAborted()
+      const form = init.body as FormData
+      expect([form.get("model"), form.get("language"), form.get("response_format")]).toEqual([
+        "ears",
+        "auto",
+        "verbose_json"
+      ])
+      const samples = new DataView(await (form.get("file") as File).arrayBuffer())
+      const from = Math.round(samples.getInt16(44, true) / 4) - 1
+      const length = (samples.byteLength - 44) / 2 / RATE
+      pieces.push([from, Math.round(length)])
+      const heard = hears(from, from + length)
+      if (heard instanceof Error) return Response.json({ error: { message: heard.message } }, { status: 503 })
+      return Response.json({ segments: heard.map((s) => ({ ...s, start: s.start - from, end: s.end - from })) })
+    }
+  })
+})
+
+/** A model that hears a sentence every ten seconds. */
+const steady = (from: number, to: number) => {
+  const heard: Array<Segment> = []
+  for (let at = Math.ceil(from / 10) * 10; at < to; at += 10) heard.push(said(at, at + 8, `Said at ${at}, and more.`))
+  return heard
+}
+
+const model = { id: "m", name: "Qwen", inputs: ["text"], context: 32_768 }
+const chat = { chat: {}, storage: new MemoryStorage(), instructions: "" }
+const file = (name = "talk.m4a", type = "") => new File(["sound"], name, { type })
+const attach = (options: object = {}, given = file(), who: object = model) =>
+  readAttachments([given], who, [], { hears: "ears", chat, ...options })
+
+test("a recording is written out in parts, with the times of the recording", async () => {
+  hears = steady
+  const seen: Array<string> = []
+  const onProgress = (...at: Array<any>) => seen.push(`${at.slice(0, 4).join("|")} ${at[4].doing}`)
+  const { added, notes } = await attach({ onProgress })
+  expect(pieces).toEqual([
+    [0, 45],
+    [45, 55]
+  ])
+  const [{ name, kind, size, text }] = added
+  expect([name, kind, size]).toEqual(["talk.m4a (transcript)", "text", new TextEncoder().encode(text).byteLength])
+  expect(text).toStartWith("[A transcript of a recording that is 1:40 long, written by a speech recognition model.")
+  expect(text).toContain("It can get words, names and numbers wrong. It holds only words, not who says them")
+  expect(text).toContain("\n\n[0:00] Said at 0, and more.\n[0:10] Said at 10, and more.")
+  expect(text).toContain("\n[1:30] Said at 90, and more.")
+  expect(notes).toEqual([
+    "talk.m4a was written out by a speech recognition model. It can get words, names and numbers wrong, and holds only words: not who says them, nor tone, music or other sounds. Check what matters in the recording itself."
+  ])
+  expect(seen).toEqual([
+    "talk.m4a||| Writing out",
+    "talk.m4a|0:00|1:40| Writing out",
+    "talk.m4a|0:45|1:40| Writing out"
+  ])
+})
+
+test("both sides of a stereo recording are heard", async () => {
+  // Either side alone would seem to be from another time.
+  channels = [channel(100, -2), channel(100, 2)]
+  hears = steady
+  await attach()
+  expect(pieces[1]).toEqual([45, 55])
+})
+
+test("a sentence that got the time from before a pause is heard again without the pause", async () => {
+  seconds = 58
+  // Whisper hears both sides of the pause as one, unless only one side is in the piece.
+  hears = (from, to) => {
+    const before = from < 5 ? [said(1, 3, "Before.")] : []
+    const after = to > 52 ? [said(50, 52, "After it.")] : []
+    return before.length && after.length ? [said(1, 52, "Before. After it.")] : [...before, ...after]
+  }
+  const { added } = await attach()
+  expect(added[0].text).toEndWith("\n\n[0:01] Before.\n[0:50] After it.")
+})
+
+test("a part in which the model got stuck on a sentence is heard again in shorter ones", async () => {
+  seconds = 50
+  const stuck = [1, 2, 3].map((n) => said(n * 2, n * 2 + 2, "How much is it?"))
+  hears = (from, to) => (to - from > 40 ? stuck : steady(from, to))
+  const { added } = await attach()
+  expect(added[0].text).not.toContain("How much is it?")
+  expect(added[0].text).toContain("[0:40] Said at 40")
+  // Something that is really said again and again stays.
+  hears = () => stuck
+  expect((await attach()).added[0].text).toContain("How much is it? How much is it?")
+})
+
+test("a part that fails keeps what was written, and says from where it is missing", async () => {
+  hears = (from, to) => (from ? new Error("The model is busy.") : steady(from, to))
+  const { added, notes } = await attach()
+  expect(added[0].text).toContain("Only the first 0:45 is here.")
+  expect(notes[1]).toBe(
+    "Only the first 0:45 of talk.m4a was written out, of 1:40. The model is busy. To try again, remove the file and attach it once more."
+  )
+  hears = () => new Error("The model is busy.")
+  await expect(attach()).rejects.toThrow("The model is busy.")
+})
+
+describe("a recording with more words than there is room for", () => {
+  test("is told of at once, and attached as far as it fits", async () => {
+    ;[seconds, stated] = [1500, 1500]
+    hears = (from, to) => steady(from, to).map((s) => ({ ...s, text: "Many words in a row. ".repeat(7) }))
+    const hints: Array<string> = []
+    const { added, notes } = await attach({ onProgress: (...at: Array<any>) => hints.push(at[4].hint) }, file(), {
+      ...model,
+      context: 8192
+    })
+    expect(hints[1]).toBe("There is room for about the first 13 minutes.")
+    const end = /^Only the first (\d+:\d\d) of talk.m4a was attached, of 25:00\. More doesn’t fit in a chat with Qwen\./
+    const [, until] = end.exec(notes[1])!
+    expect(added[0].text).toContain(`Only the first ${until} is here.`)
+    // It ends early, rather than after listening to all of it.
+    expect(pieces.at(-1)![0]).toBeLessThan(1400)
+    expect(added[0].size).toBeGreaterThan(10_000)
+    expect(added[0].size).toBeLessThan(13_500)
+  })
+
+  test("is refused before it is read when the chat's other files left no room", async () => {
+    await expect(attach({ chat: { ...chat, instructions: "word ".repeat(20_000) } })).rejects.toThrow(
+      "This chat has no room left for talk.m4a."
+    )
+    expect(pieces).toEqual([])
+  })
+})
+
+test.each<[string, () => void, string]>([
+  [
+    "is too long, by its header",
+    () => (stated = 5401),
+    "talk.m4a is 1:30:01 long. A recording can be up to 90 minutes."
+  ],
+  ["is too long, though it doesn't say so", () => ([stated, seconds] = [Infinity, 5401]), "is 1:30:01 long"],
+  ["can't be decoded", () => (seconds = -1), "This browser can’t read the sound in talk.m4a."],
+  ["has no speech", () => {}, "No speech was heard in talk.m4a, so there is nothing to attach."]
+])("one that %s is refused with the reason", async (_, arrange, why) => {
+  // The decoder's length is all that counts here, so nothing this long is made.
+  const length = () => Math.round(seconds * RATE)
+  arrange()
+  if (seconds > 5000) {
+    globals({
+      OfflineAudioContext: class {
+        decodeAudioData = async () => ({ length: length(), numberOfChannels: 1, getChannelData: () => [] })
+      }
+    })
+  }
+  await expect(attach()).rejects.toThrow(why)
+})
+
+test("Cancel stops it", async () => {
+  const controller = new AbortController()
+  hears = (from, to) => {
+    controller.abort(new Error("cancelled"))
+    return steady(from, to)
+  }
+  await expect(attach({ signal: controller.signal })).rejects.toThrow("cancelled")
+  expect(pieces.length).toBe(1)
+})
+
+test("without a transcription model, what to do is said", async () => {
+  await expect(attach({ hears: "" })).rejects.toThrow(
+    "Get one under Models, such as Small, or ask whoever runs LocalBase."
+  )
+  await expect(attach({ hears: undefined })).rejects.toThrow("your role here can’t use one")
+})
+
+test("a recording is known by its name or its type, and a TypeScript file isn't one", async () => {
+  hears = steady
+  for (const given of [file("a.MP3"), file("memo", "audio/x-m4a"), file("clip.mov", "video/quicktime")])
+    expect((await attach({}, given)).added[0].name).toEndWith(" (transcript)")
+  const { added } = await attach({}, new File(["let a = 1"], "a.ts", { type: "video/mp2t" }))
+  expect(added[0].text).toBe("let a = 1")
+})
+
+test("lines begin after a pause and about every 15 seconds, and long silences are told of", () => {
+  const sentences = [0, 5, 10, 15].map((at) => said(at, at + 5, `At ${at}.`))
+  const { text, silent } = linesOf(
+    [...sentences, said(23, 25, "Late."), said(100, 101, "On."), said(101, 102, "On")],
+    3700
+  )
+  expect(text.split("\n")).toEqual([
+    "[0:00] At 0. At 5. At 10.",
+    "[0:15] At 15.",
+    "[0:23] Late.",
+    "[0:25] (no speech heard until 1:40)",
+    "[1:40] On. On",
+    "[1:42] (no speech heard until 1:01:40)"
+  ])
+  expect(silent).toEqual([
+    [25, 100],
+    [102, 3700]
+  ])
+})
+
+test("where to cut: a long pause inside a segment, a repeated sentence, and the quietest place", () => {
+  expect(pauseIn([said(0, 12, "Words that are said rather slowly")])).toBeUndefined()
+  const { from, to } = pauseIn([said(0, 80, "Before. After it.")])
+  expect([from > 2, to < 78, from < to]).toEqual([true, true, true])
+  expect(pauseIn([said(0, 12, "港は静かでした。港は静かでした。港は静かでした。")])).toBeUndefined()
+  const again = [said(0, 1, "So."), said(1, 2, "So."), said(2, 3, "So.")]
+  expect([stuckIn(again.slice(1), 0, 60), stuckIn(again, 0, 15)]).toEqual([undefined, undefined])
+  expect(stuckIn(again, 10, 60)).toEqual({ from: 30, to: 40 })
+  const loud = Float32Array.from({ length: RATE * 4 }, (_, i) => (i > RATE * 2.5 && i < RATE * 3 ? 0.01 : 0.5))
+  expect(quietest(loud)).toBeCloseTo(2.75, 0)
+  expect([clock(59.9), clock(3600)]).toEqual(["0:59", "1:00:00"])
+})
