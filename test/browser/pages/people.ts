@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Two people who sign in on one browser profile, and what is kept between them. */
+import { Database } from "bun:sqlite"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { axeSource } from "../chrome.ts"
 import type { Cli, Gateway } from "../gateway.ts"
 import type { Lab } from "../lab.ts"
 import { type SignIn, startSignIn } from "../signInProvider.ts"
@@ -17,6 +19,8 @@ import {
   sendMessage,
   travel
 } from "./journey.ts"
+import type { Ledger } from "./ledger.ts"
+import { PageChecks } from "./matrix.ts"
 import { openBrowser, type Tab } from "./tab.ts"
 
 const PERMISSIONS = ["inference:chat", "models:read"]
@@ -111,7 +115,18 @@ export class People {
   }
 }
 
-const journeys: ReadonlyArray<{ readonly name: string; readonly run: (people: People, cli: Cli) => Promise<void> }> = [
+interface Visit {
+  readonly checks: PageChecks
+  readonly root: string
+}
+
+const GLOBE = "[data-web-search]"
+const SHEET = `document.querySelector("dialog[open]")`
+
+const journeys: ReadonlyArray<{
+  readonly name: string
+  readonly run: (people: People, cli: Cli, visit: Visit) => Promise<void>
+}> = [
   {
     name: "saved chats stay with the person who saved them",
     run: async (people) => {
@@ -238,6 +253,80 @@ const journeys: ReadonlyArray<{ readonly name: string; readonly run: (people: Pe
       need(!(await people.listsChat("harvest-from-alice")), "the chat is still listed")
       await people.signOut()
     }
+  },
+  {
+    name: "the globe tells each person why they can't search, and one command on the computer fixes an old role",
+    run: async (people, cli, { checks, root }) => {
+      const { tab } = people
+      const globe = async (name: string) => {
+        await tab.open("/app/chat?new=1")
+        await tab.evaluate(click(GLOBE))
+        await tab.until("the sheet", `!!${SHEET}`)
+        await checks.noteViolations(name, 390)
+        await tab.capture(`${name.replaceAll(" ", "-")}-390`)
+        return (await tab.evaluate(`${SHEET}.textContent`)) as string
+      }
+      const needSaid = async (name: string, ...parts: ReadonlyArray<string>) => {
+        const said = await globe(name)
+        for (const part of parts) need(said.includes(part), `${name}: the sheet says ${said}`)
+      }
+      await tab.setScreen(390)
+      await people.signIn("alice")
+      await needSaid(
+        "search unset for a member",
+        "isn’t set up on this LocalBase. Whoever runs this LocalBase can set it up."
+      )
+      need(!(await tab.evaluate(`!!${SHEET}.querySelector("a")`)), "a member is sent to a page they can't open")
+      await people.signOut()
+
+      // Carol's role, as a version from before the later permissions left it.
+      const file = join(root, "..", "old-policy.json")
+      const { policy } = JSON.parse(await cli("--json", "access", "policy", "show")).data
+      const owner = policy.roles.find((r: { name: string }) => r.name === "owner")
+      owner.permissions = [
+        ...["chat", "embeddings", "image", "video", "speech", "transcription"].map((p) => `inference:${p}`),
+        ...["models", "keys", "access"].flatMap((p) => [`${p}:read`, `${p}:manage`])
+      ]
+      writeFileSync(file, JSON.stringify(policy))
+      await cli("access", "policy", "apply", "--file", file)
+      const db = new Database(join(root, "local-base.db"))
+      db.run("PRAGMA busy_timeout = 5000")
+      db.run("DELETE FROM settings WHERE key = 'access.roles-known'")
+      db.close()
+      await people.signIn("carol")
+      await needSaid("search unset for an old owner", "Your role doesn’t let you set it up.", "See roles in Admin")
+
+      const said = await cli("configure", "--no-create-key", "--web-search", "http://127.0.0.1:9")
+      need(said.includes("local-base access policy grant owner --permissions web:search"), `setup says ${said}`)
+      await needSaid("search denied for an old owner", "its role doesn’t have it.", "See roles in Admin")
+      await tab.evaluate(`${SHEET}.querySelector("a").click()`)
+      await tab.until("Admin", `location.pathname === "/app/admin" && document.readyState === "complete"`)
+      await tab.settle()
+      const at: number = await tab.evaluate(
+        `[...document.querySelectorAll("[data-open-sheet^=role-]")].findIndex((b) => b.textContent.includes("lacks 6 newer"))`
+      )
+      need(at >= 0, "Admin doesn't say that the role lacks newer permissions")
+      await tab.evaluate(click(`[data-open-sheet=role-${at}]`))
+      await tab.until("the role", `!!${SHEET}`)
+      const sheet: string = await tab.evaluate(`${SHEET}.textContent`)
+      const command = "local-base access policy grant owner"
+      need(sheet.includes(command), `the role's sheet has no command: ${sheet}`)
+      need(await tab.evaluate(`document.documentElement.scrollWidth <= innerWidth`), "the role's sheet is too wide")
+      await checks.noteViolations("role with newer permissions", 390)
+      await tab.capture("role-with-newer-permissions-390")
+      await tab.open("/app/settings")
+      need(await tab.evaluate(`!!document.querySelector("#web-search a[href*=admin]")`), "Settings hides web search")
+
+      await cli(...command.split(" ").slice(1))
+      await needSaid("search ready for the owner", "Search the web in this chat")
+      await people.signOut()
+      await people.signIn("alice")
+      await needSaid(
+        "search denied for a member",
+        "isn’t allowed for this account. Whoever runs this LocalBase can allow it."
+      )
+      await people.signOut()
+    }
   }
 ]
 
@@ -260,11 +349,12 @@ export const withPeople = async <A>(lab: Lab, use: (people: People, gateway: Gat
   }
 }
 
-export const checkPeople = (lab: Lab): Promise<ReadonlyArray<Outcome>> =>
+export const checkPeople = (lab: Lab, ledger: Ledger): Promise<ReadonlyArray<Outcome>> =>
   withPeople(lab, async (people, gateway) => {
     const outcomes: Array<Outcome> = []
+    const checks = new PageChecks(people.tab, ledger, await axeSource(join(lab.dir, "axe-people")))
     for (const { name, run } of journeys) {
-      outcomes.push(await travel(name, people.tab, () => run(people, gateway.cli)))
+      outcomes.push(await travel(name, people.tab, () => run(people, gateway.cli, { checks, root: gateway.root })))
     }
     return outcomes
   })

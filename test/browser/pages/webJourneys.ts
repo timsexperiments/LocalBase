@@ -85,7 +85,7 @@ const inEachTheme = async (tab: Tab, name: string) => {
 export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
   {
     name: "web search is tested, turned on and turned off in Settings, and Chat follows",
-    run: async ({ tab, web }) => {
+    run: async ({ tab, web, checks }) => {
       const act = (address: string, action: string) =>
         tab.evaluate(`${fill("#web-search-address", address)}; ${click(`#web-search button[value=${action}]`)}`)
       const says = (text: string) =>
@@ -94,8 +94,33 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.evaluate(click("#web-search button[value=clear]"))
       await says("Web search is off.")
       await openNewChat(tab)
-      need(!(await tab.evaluate(`!!document.querySelector("${GLOBE}")`)), "Chat offers web search while it is off")
-      await tab.open("/app/settings")
+      await tab.evaluate(`localStorage.setItem(${SEARCH_KEY}, "auto")`)
+      await openNewChat(tab)
+      const label = await tab.evaluate(`document.querySelector("${GLOBE}").getAttribute("aria-label")`)
+      need(label === "Web search: off", `while search is off, a new chat says ${label}`)
+      const requests = await seen(tab, async () => {
+        await sendMessage(tab, "fake:reply No web here.")
+        await ended(tab, "No web here.")
+      })
+      need(
+        requests.length > 0 && !requests.join().includes("search_web"),
+        "the model was offered search while it is off"
+      )
+      await forget(tab)
+      await tab.evaluate(click(GLOBE))
+      await tab.until("the sheet", `!!${SHEET}`)
+      const why: string = await tab.evaluate(`${SHEET}.textContent`)
+      need(
+        why.includes("isn’t set up on this LocalBase.") && !(await tab.evaluate(`!!${SHEET}.querySelector("input")`)),
+        why
+      )
+      await checks.noteViolations("web search not set up", 390)
+      await inEachTheme(tab, "web-not-set-up")
+      await tab.evaluate(`${SHEET}.querySelector("a").click()`)
+      await tab.until(
+        "Settings",
+        `location.pathname === "/app/settings" && !!document.querySelector("#web-search-address")`
+      )
       // Pressed the moment the answer's form is there, before anything else can run: it must be htmx's already.
       await tab.evaluate(`new MutationObserver((_, observer) => {
         if (!document.querySelector("#web-search [role=alert]")) return
@@ -147,6 +172,49 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       need((await tab.evaluate(`localStorage.getItem(${SEARCH_KEY})`)) === "ask", "the way it searches isn't kept")
       need(web.searches.length === before, "something was searched for")
       await forget(tab)
+    }
+  },
+  {
+    name: "with a model that can't use tools, the sheet and the reply name one that can",
+    run: async ({ tab, web, checks }) => {
+      // The installed models all use tools: the page is told that the chosen one doesn't.
+      const { identifier } = await tab.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `document.addEventListener("readystatechange", () => {
+          const data = document.querySelector("#chat-models");
+          if (document.readyState !== "interactive" || !data) return;
+          const models = JSON.parse(data.textContent);
+          models[0].tools = false;
+          models[1].ready = models[1].tools = true;
+          data.textContent = JSON.stringify(models);
+        })`
+      })
+      try {
+        await openNewChat(tab)
+        await tab.evaluate(`localStorage.setItem(${SEARCH_KEY}, "auto")`)
+        await openNewChat(tab)
+        const able: string = await tab.evaluate(
+          `JSON.parse(document.querySelector("#chat-models").textContent)[1].name`
+        )
+        const from = web.searches.length
+        const requests = await seen(tab, async () => {
+          await sendMessage(tab, "fake:reply From memory.")
+          await ended(tab, "From memory.")
+        })
+        need(!requests.join().includes("search_web"), "a model without tools was offered search")
+        need(web.searches.length === from, "something was searched for")
+        const warned: string = await tab.evaluate(`document.querySelector("[data-error-box]").textContent`)
+        need(warned.includes(`such as ${able}`), `the reply says ${warned}`)
+        await tab.evaluate(click(GLOBE))
+        await tab.until("the sheet", `!!${SHEET}`)
+        const says: string = await tab.evaluate(`${SHEET}.querySelector(".notice").textContent`)
+        need(says.includes(`such as ${able}`), `the sheet says ${says}`)
+        await checks.noteViolations("web search without tools", 390)
+        await inEachTheme(tab, "web-no-tools")
+        await tab.press("Escape")
+      } finally {
+        await tab.send("Page.removeScriptToEvaluateOnNewDocument", { identifier })
+        await forget(tab)
+      }
     }
   },
   {

@@ -332,9 +332,27 @@ test("when the model turns out to hold less, what was read is cut and the reply 
 })
 
 test("without tools, or once it isn't allowed any more, a chat is told why it doesn't search", () => {
-  expect(web.whyNot(true, MODEL)).toBeUndefined()
-  expect(web.whyNot(true, { ...MODEL, tools: false })).toContain("Small can’t use tools")
-  expect(web.whyNot(null, MODEL)).toContain("isn’t available to you")
+  const plain = { ...MODEL, tools: false, ready: true }
+  const able = { ...MODEL, name: "Handy", ready: true }
+  expect(web.whyNot(true, MODEL, [])).toBeUndefined()
+  expect(web.whyNot(true, plain, [plain, { ...able, name: "Absent", ready: false }, able])).toBe(
+    "Small can’t use tools, so it answers without searching the web. Choose one that “Uses tools”, such as Handy."
+  )
+  expect(web.whyNot(true, plain, [plain])).toContain("No installed model can.")
+  expect(web.whyNot(false, MODEL, [able])).toContain("isn’t available to you")
+})
+
+test("whoever can't search is told why in a sentence, with a link when they can do something about it", () => {
+  const hrefs = ["manage", "denied", "denied-role", "unset", "unset-role"].map((state) => {
+    const { text, href, label } = web.unavailable(state)
+    expect([state, text]).toEqual([state, expect.stringMatching(/^Web search isn’t .*\.$/)])
+    expect(!href).toBe(!label)
+    return href
+  })
+  const admin = "/app/admin?section=people"
+  expect(hrefs).toEqual(["/app/settings#web-search", undefined, admin, undefined, admin])
+  for (const state of ["denied", "unset"])
+    expect(web.unavailable(state).text).toContain("Whoever runs this LocalBase can")
 })
 
 test("a chat keeps its searches and sources, and nothing that isn't one", () => {

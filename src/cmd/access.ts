@@ -514,7 +514,7 @@ const policyGrantCommand = (): Cmd => ({
         Effect.mapError(accessWords())
       )
       if (added.length > 0) {
-        yield* e.audit.change("access", "grant-permissions", "role", id, ["permissions", added.join(",")])
+        yield* e.audit.change("access", "grant-permissions", "role", id, ["scopes", added.join(",")])
         c.info`Added to the role ${role}: ${added.join(", ")}. Changes apply immediately.`
       } else if (asked === undefined) {
         c.info`Nothing added: no permission is newer than the role ${role}. To add one it was made without, name it with --permissions.`

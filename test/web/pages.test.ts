@@ -3,6 +3,7 @@
 /** What each page says, and to whom: one row a state of a page. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { WEB_SEARCH_KEY } from "../../src/store/settings.ts"
 import { run } from "../library/helpers.ts"
 import { type AppOptions, CHAT_MODEL, OTHER_CHAT_MODEL, computer, expectText, openApp } from "./harness.ts"
 
@@ -272,6 +273,28 @@ describe("chat", () => {
       [`data-dictate data-model=""`]
     ]
   ])
+
+  test("always has the globe for who can chat, and knows why a person can't search", async () => {
+    const deps = await computer()
+    const app = openApp({ ...deps, as: [] })
+    const chats = ["models:read", "inference:chat"]
+    const manager = [...chats, "access:read", "access:manage"]
+    const state = async (permissions: ReadonlyArray<string>) => {
+      app.allow(permissions)
+      const { body } = await app.get("/app/chat")
+      return [/data-web="([^"]*)"/.exec(body)?.[1], body.includes("data-web-search")]
+    }
+    expect(await state(["models:read"])).toEqual(["unset", false])
+    expect(await state(chats)).toEqual(["unset", true])
+    expect(await state([...chats, "web:search"])).toEqual(["unset", true])
+    expect(await state(manager)).toEqual(["unset-role", true])
+    expect(await state([...manager, "system:manage"])).toEqual(["manage", true])
+    await run(deps.store.setSetting(WEB_SEARCH_KEY, "http://searx.test"))
+    expect(await state(chats)).toEqual(["denied", true])
+    expect(await state([...chats, "system:manage"])).toEqual(["denied", true])
+    expect(await state(manager)).toEqual(["denied-role", true])
+    expect(await state([...chats, "web:search"])).toEqual(["ready", true])
+  })
 })
 
 describe("models", () => {
@@ -663,7 +686,28 @@ describe("admin", () => {
         `data-open-sheet="role-0"`,
         `data-perm-preset="inference:chat models:read">Chat<`,
         "Manage access</span><code"
+      ],
+      ["newer permissions"]
+    ],
+    [
+      "says which newer permissions a role lacks, with the command for who can't add them here",
+      { as: manager, api: admin({ ...ACCESS, roles: [{ ...ROLES[0], newerPermissions: ["web:search"] }] }) },
+      "/app/admin?section=people",
+      [
+        "lacks 1 newer",
+        "newer permissions that this role doesn’t: Search the web in Chat.",
+        "local-base access policy grant admin</code>"
       ]
+    ],
+    [
+      "tells who holds the newer permissions to tick them",
+      {
+        as: [...manager, "web:search"],
+        api: admin({ ...ACCESS, roles: [{ ...ROLES[0], newerPermissions: ["web:search"] }] })
+      },
+      "/app/admin?section=people",
+      ["To add them, tick them below and save."],
+      ["local-base access policy grant"]
     ],
     [
       "shows sign-in and email as rows until one is edited",
