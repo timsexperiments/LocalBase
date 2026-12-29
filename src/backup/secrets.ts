@@ -103,7 +103,8 @@ const readAccess = (s: SecretSet, rootDir: string, exclude: boolean, vault: Vaul
           id: str(get(item, "id")),
           label: str(get(item, "name")),
           issuer: str(get(item, "issuer")),
-          clientId: str(get(item, "clientId"))
+          clientId: str(get(item, "clientId")),
+          origins: [str(get(doc, "origin"))].filter((o) => o !== "")
         })
         found(s, oidc, exclude, isSealed(secret))
       }

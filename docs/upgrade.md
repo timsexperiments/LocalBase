@@ -8,7 +8,7 @@ local-base upgrade rollback     # go back to the version before, unless the data
 
 On Windows, use `.\local-base.exe` in place of `local-base`. Only a command you run installs an update.
 
-**Make a [backup](backup.md) first.** Some versions change the database, and the [changelog](../CHANGELOG.md) says which. After one of those, a backup made before it is the only way back.
+**Make a [backup](backup.md) first,** with a password, so that it holds your secrets too. Some versions change the database, and the [changelog](../CHANGELOG.md) says which. After one of those, a backup made before it is the only way back.
 
 ## What an upgrade does
 

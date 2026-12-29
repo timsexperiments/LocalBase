@@ -313,8 +313,8 @@ export class Log {
     )
   }
 
-  /** A backup being written: whether it holds secrets, and its size. */
-  backupCreated(secretsIncluded: boolean, bytes: number) {
+  /** A backup being written: whether it holds secrets, whether a password encrypts it, and its size. */
+  backupCreated(secretsIncluded: boolean, encrypted: boolean, bytes: number) {
     return this.record(
       "Backup created.",
       ["event", "audit.backup-created"],
@@ -322,6 +322,7 @@ export class Log {
       ["actor_id", ""],
       ["component", "backup"],
       ["secretsIncluded", secretsIncluded],
+      ["encrypted", encrypted],
       ["bytes", bytes]
     )
   }

@@ -57,12 +57,14 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Security
 
-- **Stored secrets are encrypted,** so a copy of the database no longer gives them away: the Hugging Face token, OTLP headers, tool servers' secrets, sign-in client secrets, the SMTP password and download headers. It is automatic, and the key is a private file outside the data directory. It doesn't protect against software running as your account. A container needs [a folder for the key](docs/secrets.md#in-a-container). Backups still hold secrets as plain text.
+- **Stored secrets are encrypted,** so a copy of the database no longer gives them away: the Hugging Face token, OTLP headers, tool servers' secrets, sign-in client secrets, the SMTP password and download headers. It is automatic, and the key is a private file outside the data directory. It doesn't protect against software running as your account. A container needs [a folder for the key](docs/secrets.md#in-a-container).
+- **Backups can have a password.** `local-base backup` asks for one, and then encrypts the whole file with your secrets in it, so that it restores on another computer. A forgotten password can't be recovered. For scripts there is `--password-file`. See [backup](docs/backup.md).
 - **`local-base secrets status` and `secrets forget`** say which stored secrets can't be read, and clear them if the key is lost.
 - **The image and speech backends require a key on macOS and Linux.** Before, a web page open on the same computer could use them.
 
 ### Changed
 
+- **A backup without a password leaves your secrets out.** It held them as plain text before. If you run backups on a schedule, add `--password-file <file>`, or they no longer hold your secrets. `--unencrypted-secrets` gives what you had. Backups you already have still restore.
 - **Back up before you upgrade: the database changes with this version,** which keeps people's tool servers in it and encrypts its secrets. `local-base upgrade rollback` can't undo that, although the upgrade says it goes back. An older LocalBase refuses the changed database, so going back means [restoring a backup](docs/upgrade.md#after-a-database-change) made before.
 - **Transcription API:** a recording with no speech gives empty text. `verbose_json` no longer has `language_probabilities`, has `detected_language` only with `language=auto`, and has `words` in its segments only when you ask for word times. `prompt` is ignored with word times, or with your own `whisper-server` if it can't detect speech.
 - **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
@@ -104,6 +106,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **"Vary" on a picture is now "Another",** which is what it does: the same words with a new seed.
 - **Recent on Studio starts with what was made or is being made,** ahead of runs that failed or were stopped.
 - **One person's recordings and pictures no longer push out someone else's** in Studio. The 48 results kept are now counted for each person. When memory for all of them is full, whoever holds the most loses their oldest.
+- **The commands that put back a secret work as printed.** After a restore, and in `local-base secrets status`, they left out the data directory, so one for another directory changed the default one. Those for a sign-in provider and for email left out options they need.
 
 ## [0.0.1] - Unreleased
 

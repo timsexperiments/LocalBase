@@ -304,7 +304,7 @@ describe("what goes back", () => {
       })
     )
     expect(got).toContain(`Put back ${EVIL_SHOWN} by hand: this file doesn't say how in a way this version can check.`)
-    expect(got).toContain("Put back Hugging Face token: local-base configure --hf-token <token>")
+    expect(got).toContain("Put back Hugging Face token: local-base --root /tmp/root configure --hf-token <token>")
   })
 })
 
