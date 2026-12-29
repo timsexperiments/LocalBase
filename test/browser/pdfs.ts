@@ -325,7 +325,12 @@ export const scanPdf = () => {
 /** Pictures of pages with some text of their own, by what is to become of them. The first page has no picture. */
 export const picturesPdf = () => {
   const FULL = "q 595 0 0 842 0 0 cm"
-  const outOfSight = (text: string) => `BT 3 Tr /F 8 Tf 20 700 Td (${text}) Tj ET`
+  // Text that runs off the page isn't read.
+  const outOfSight = (text: string) =>
+    `BT 3 Tr /F 8 Tf 10 TL 20 700 Td ${text
+      .match(/.{1,70}/g)!
+      .map((line) => `(${line}) Tj T*`)
+      .join(" ")} ET`
   const stamp = show([literal("Received 4 May")])
   const letter = "Typed on the scan of an older letter, which says something else. "
   const pages = {

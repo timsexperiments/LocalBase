@@ -150,7 +150,8 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
 
       await choose("partly.pdf", textPdf(["Words", null, null, "More words", null]))
       await tab.until("the PDF", attached("partly.pdf"))
-      const note = "Pages 2–3 and 5 of partly.pdf are scans, which weren’t read. Qwen3.5 4B can’t see pictures."
+      const note =
+        "Pages 2–3 and 5 of partly.pdf are scans, and the words in the pictures weren’t read. Qwen3.5 4B can’t see pictures."
       await tab.until("which pages had none", `${ERRORS}.includes(${JSON.stringify(note)})`)
       await tab.capture("chat-pdf-partly")
 
