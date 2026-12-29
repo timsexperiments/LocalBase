@@ -24,11 +24,12 @@ async function reading(model, models) {
   let smallest;
   try {
     const { data } = await (await api("/_localbase/models")).json();
-    smallest = data.filter((m) => m.type === "chat" && sees(m.catalog.modalities.input)).toSorted((a, b) => a.catalog.storageBytes - b.catalog.storageBytes)[0];
+    smallest = data.filter(({ catalog: c }) => c.kind === "llm" && !c.features.includes("decision") && sees(c.inputModalities))
+      .toSorted((a, b) => a.catalog.memory.storageEstimateGb - b.catalog.memory.storageEstimateGb)[0]?.catalog.displayName;
   } catch {
     // The advice goes without a name.
   }
-  return { advice: `${chosen} To have them read, get one that can under Models${smallest ? `, such as ${smallest.name}` : ""}.` };
+  return { advice: `${chosen} To have them read, get one that can under Models${smallest ? `, such as ${smallest}` : ""}.` };
 }
 
 /**

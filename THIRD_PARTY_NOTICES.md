@@ -9,6 +9,8 @@ LocalBase is licensed under AGPL-3.0-or-later. Release archives carry this file 
 | htmx | 2.0.10 | 0BSD | <https://github.com/bigskysoftware/htmx> |
 | pdf.js, its parser changed by `scripts/vendor-pdfjs.ts` | 6.5.438 | Apache-2.0 | <https://github.com/mozilla/pdf.js> |
 | core-js, inside pdf.js | 3.51.0 | MIT | <https://github.com/zloirock/core-js> |
+| PDFium's JBIG2 and fax decoder, from pdf.js | 6.5.438 | BSD-3-Clause and Apache-2.0 | <https://pdfium.googlesource.com/pdfium/> |
+| OpenJPEG, from pdf.js | 6.5.438 | BSD-2-Clause | <https://github.com/uclouvain/openjpeg> |
 | Adobe character maps, from pdf.js | 6.5.438 | BSD-3-Clause | <https://github.com/adobe-type-tools/cmap-resources> |
 | Tailwind CSS (compiled output) | 4.3.3 | MIT | <https://github.com/tailwindlabs/tailwindcss> |
 | Figtree font | Variable, Latin subset | OFL-1.1 | <https://github.com/erikdkennedy/figtree> and `assets/web/static/fonts/` |

@@ -8,6 +8,9 @@
  * character maps, which PDFs in Chinese, Japanese and Korean may need, become one file: gzip of a line
  * of JSON, {name: [offset, length]}, followed by the maps.
  *
+ * What unpacks scans (JBIG2 and fax, JPEG 2000) is a folder of its own, because pdf.js knows its files by
+ * their names. They are the ones without WebAssembly, which the page's policy doesn't allow.
+ *
  * The parser is changed where it makes data out of the file, so that a small file can't have it make
  * gigabytes unasked: CHANGES has each place. What they call is in
  * assets/web/static/js/document-pdf-worker.js.
@@ -16,7 +19,7 @@
  * rename the files in src/web/assets.ts and assets/web/static/js/document-pdf*.js.
  */
 import { createHash } from "node:crypto"
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -81,14 +84,26 @@ try {
   )
   const pack = Buffer.concat([Buffer.from(JSON.stringify(index) + "\n"), ...maps.map(({ bytes }) => bytes)])
 
+  const scanLicenses = Buffer.concat(
+    ["JBIG2", "PDFJS_JBIG2", "OPENJPEG", "PDFJS_OPENJPEG"].flatMap((name) => [
+      Buffer.from(`${name}\n\n`),
+      file(`wasm/LICENSE_${name}`),
+      Buffer.from("\n\n")
+    ])
+  )
+  mkdirSync(join(VENDOR, `pdfjs-${VERSION}`), { recursive: true })
+
   const files: ReadonlyArray<readonly [name: string, bytes: Uint8Array, stored: Uint8Array]> = [
     ...(
       [
         [`pdfjs-${VERSION}.min.mjs`, "legacy/build/pdf.min.mjs"],
         ["pdfjs-LICENSE", "LICENSE"],
-        ["pdfjs-cmaps-LICENSE", "cmaps/LICENSE"]
+        ["pdfjs-cmaps-LICENSE", "cmaps/LICENSE"],
+        [`pdfjs-${VERSION}/jbig2_nowasm_fallback.js`, "wasm/jbig2_nowasm_fallback.js"],
+        [`pdfjs-${VERSION}/openjpeg_nowasm_fallback.js`, "wasm/openjpeg_nowasm_fallback.js"]
       ] as const
     ).map(([name, from]) => [name, file(from), file(from)] as const),
+    [`pdfjs-${VERSION}/LICENSE`, scanLicenses, scanLicenses],
     [`pdfjs-worker-${VERSION}.min.mjs`, changed, changed],
     [`pdfjs-cmaps-${VERSION}.gz`, pack, gzipSync(pack, { level: 9 })]
   ]
