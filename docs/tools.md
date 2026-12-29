@@ -33,12 +33,12 @@ local-base access policy grant admin --permissions tools:manage
 
 See [roles from an older version](authentication.md#roles-from-an-older-version). API keys made earlier don't have it either.
 
-| Field             | What to enter                                                                                            |
-| ----------------- | -------------------------------------------------------------------------------------------------------- |
-| Name              | Yours to choose. Chat shows it, and the model sees it                                                    |
-| Address           | Where the server takes requests, often ending in `/mcp`. On the internet it must start with `https://`   |
-| On my own network | For a server on this computer or near it. Only someone with `system:manage` can add or use one           |
-| Secret            | A token or key, if the server needs one. It goes in `Authorization: Bearer …`, or in the header you name |
+| Field | What to enter |
+| --- | --- |
+| Name | Yours to choose. Chat shows it, and the model sees it |
+| Address | Where the server takes requests, often ending in `/mcp`. On the internet it must start with `https://` |
+| On my own network | For a server on this computer or near it. Only someone with `system:manage` can add or use one |
+| Secret | A token or key, if the server needs one. It goes in `Authorization: Bearer …`, or in the header you name |
 
 LocalBase asks the server for its tools when you add it, and keeps the list. While a chat uses the server, it asks again when the list is over 10 minutes old. **Check for new tools** asks now. A tool that appears later is off until you turn it on.
 
@@ -65,9 +65,9 @@ Chat's model list and each model's page say "Uses tools", "Can't use tools" or "
 - After a model is first loaded, and nobody has used LocalBase for 20 seconds, it is asked to call a tool that does nothing. That usually takes a second or two. The model's page then says "Tested on this computer".
 - One call shows that it can. Three plain answers without a call say that it can't. An error, or an answer that was cut off, says neither.
 - A message from anyone ends the try at once. It never loads a model, and it isn't in the usage figures or the request log.
-- After 12 tries without a result, LocalBase stops and goes by the file. Another file, chat template or engine is tried afresh the next time the model loads.
-- A tool call in a real chat also shows that a model can, and outweighs the tries.
-- It is only tried while the engine can surely put aside every conversation it holds. Otherwise your next message would have to wait while a long chat is read again. For some models, such as Gemma, that means only during the first few messages after a load. A model that had too little memory for its usual size isn't tried at all.
+- After 12 tries without a result, LocalBase stops and goes by the file. Another file, chat template or engine is tried afresh the next time the model loads. A file you replace by hand under the same name isn't noticed as another.
+- A tool call in real use also shows that a model can, and outweighs the tries. Chat offers no tools to a model that failed them, but requests over the API still go through, unless the model's file or the catalog rules tools out.
+- It is only tried while LocalBase estimates that the engine has room to put aside the conversations it holds. Otherwise your next message could have to wait while a long chat is read again. For some models, such as Gemma, that means only during the first few messages after a load. A model that had too little memory for its usual size isn't tried at all.
 
 It shows that a model can call a tool when plainly asked, not that it chooses well when to.
 
@@ -98,12 +98,12 @@ Removing a server deletes its secret. All of someone's servers go when an admini
 
 ## If it doesn't work
 
-| What it says or shows                          | What to do                                                                                                                                   |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| It can't be reached                            | Check that the server runs, and its address. From another computer or a container, `127.0.0.1` means that one                                |
-| It asks you to sign in, or refuses the secret  | Check the token. If the server only has a sign-in page, LocalBase can't use it yet                                                           |
-| That address is on your own network            | Tick **On my own network**                                                                                                                   |
-| It doesn't speak the protocol                  | The address may be the site's own page. Look for one ending in `/mcp`. A server that only offers the older "HTTP+SSE" transport doesn't work |
-| It says that the tool may have run             | The call was sent, and no answer came. Look in the app itself before you try again                                                           |
-| The model answers without the tool             | Name the tool in your message, turn off the ones you don't need, or try a larger model                                                       |
-| No wrench in Chat, or no **Tools** in the menu | You have no tool servers yet, or not the [permission](#add-a-server)                                                                         |
+| What it says or shows | What to do |
+| --- | --- |
+| It can't be reached | Check that the server runs, and its address. From another computer or a container, `127.0.0.1` means that one |
+| It asks you to sign in, or refuses the secret | Check the token. If the server only has a sign-in page, LocalBase can't use it yet |
+| That address is on your own network | Tick **On my own network** |
+| It doesn't speak the protocol | The address may be the site's own page. Look for one ending in `/mcp`. A server that only offers the older "HTTP+SSE" transport doesn't work |
+| It says that the tool may have run | The call was sent, and no answer came. Look in the app itself before you try again |
+| The model answers without the tool | Name the tool in your message, turn off the ones you don't need, or try a larger model |
+| No wrench in Chat, or no **Tools** in the menu | You have no tool servers yet, or not the [permission](#add-a-server) |

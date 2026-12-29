@@ -111,6 +111,8 @@ export const JOURNEYS: ReadonlyArray<Journey> = [
           return send(to, init)
         }
       }`)
+      // It is off until the reply has ended, which is a moment after its last word shows.
+      await tab.until("the microphone button", `!document.querySelector("[data-dictate]").disabled`)
       await tab.evaluate(`document.querySelector("[data-dictate]").click()`)
       await tab.until("the recording", `!document.querySelector("[data-dictate-stop]").hidden`)
       await Bun.sleep(1000) // a recording needs a length

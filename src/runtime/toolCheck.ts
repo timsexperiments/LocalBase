@@ -89,9 +89,11 @@ export interface Held {
 const POINT_EVERY = 8192
 
 /**
- * The most memory llama-server needs to put aside every conversation it has seen, and these tries. A model with a
- * sliding window or a recurrent state also keeps points to go back to, each as large as that state: at the start,
+ * Estimates the memory llama-server needs to put aside the conversations it has seen, and these tries. A model with
+ * a sliding window or a recurrent state also keeps points to go back to, each as large as that state: at the start,
  * three at the end of each prompt, and one now and then between them.
+ *
+ * It is no upper bound: the engine doesn't count tokens it reuses, so chats with the same opening count it once.
  */
 export const heldBytes = (g: Geometry, kvType: string, { tokens, requests, tries }: Held): number => {
   const all = (n: number) => kvCacheBytes(g, n, 1, kvType, kvType)
@@ -129,7 +131,7 @@ const ask = ({ baseUrl, headers }: Endpoint, nth: number): Effect.Effect<Answer>
  * try that a request cut short is made again once there is time.
  *
  * The engine puts the conversation it holds aside for a try, but drops one that is too large for its prompt cache,
- * and the next message would wait while all of it is read again. fits says whether there is surely room.
+ * and the next message would wait while all of it is read again. fits says whether there is room, by an estimate.
  */
 export const checkTools = (
   store: Store,

@@ -409,11 +409,21 @@ describe("a lookup that fails is not an answer about what was looked up", () => 
     const codeFor = async (model: string) => retryable(await own.post(CHAT, chat({ model, tools })))[1]
     expect(await codeFor("plain")).toBe(UNSUPPORTED)
     for (const model of ["able", "unsaid"]) expect([model, await codeFor(model)]).not.toEqual([model, UNSUPPORTED])
-    const { data } = JSON.parse((await own.as(undefined, "GET", "/v1/models")).body) as {
+    const before = JSON.parse((await own.as(undefined, "GET", "/v1/models")).body) as {
       data: Array<Record<string, unknown>>
     }
-    const able = data.find((m) => m["id"] === "able")
+    const able = before.data.find((m) => m["id"] === "able")
     expect(able?.["capabilities"]).toEqual([{ id: "tool-calling", source: "detected" }])
+    // Nor for one that only failed a try.
+    const weights = (await run(library.importedById("able")))!.model.variants[0]!.artifacts.find(
+      (x) => x.role === "weights"
+    )!
+    const subject = { modelId: "able", artifactSha256: weights.sha256, engine: "e", template: "t" }
+    await run(library.store.beginToolTry(subject))
+    for (let i = 0; i < 3; i++) await run(library.store.recordToolMiss(subject))
+    const listed = JSON.parse((await own.as(undefined, "GET", "/v1/models")).body) as typeof before
+    expect(listed.data.find((m) => m["id"] === "able")?.["capabilities"]).toEqual([])
+    expect(await codeFor("able")).not.toBe(UNSUPPORTED)
   })
 })
 
@@ -468,8 +478,11 @@ describe("whether a model uses tools", () => {
     expect((await totals(own)).requests).toBe(1)
     expect(own.logs.events("inference.completed")).toHaveLength(1)
     expect(own.logs.events("http.request").filter((e) => e.message.includes(CHAT))).toHaveLength(1)
-    const refused = await own.post(CHAT, chat({ tools }))
-    expect([refused.status, refused.error.code]).toEqual([400, UNSUPPORTED])
+    // A request with tools still goes through, and one that works corrects the result.
+    expect((await own.post(CHAT, chat({ tools }))).status).toBe(200)
+    expect(await known(own)).toBe(false)
+    expect((await own.post(CHAT, calls('{"q":"tides"}'))).status).toBe(200)
+    expect(await known(own)).toBe(true)
   })
 })
 

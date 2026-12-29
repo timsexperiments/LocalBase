@@ -8,7 +8,7 @@
  * State changes are synchronous code, so each is atomic without a lock. Work that outlives a request
  * runs in fibers that close waits for.
  */
-import { Context, Deferred, Effect, Exit, Metric, Option, Result } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Metric, Option, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
@@ -130,6 +130,8 @@ export interface Resident<D extends LoadDetails> extends Backend {
   readonly load: Load<D>
   /** Requests it has been given to. */
   served: number
+  /** What runs beside it, until a moment after it stops. */
+  readyWork?: Fiber.Fiber<unknown, unknown> | undefined
 }
 
 /** Log attributes that place a memory refusal in a switch. */
@@ -637,7 +639,9 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     }
     state.current = resident
     work.watches.fork(watch(resident))
-    if (kind.whenReady !== undefined) work.readyWork.fork(kind.whenReady(resident, spareTimeOf(resident)))
+    if (kind.whenReady !== undefined) {
+      resident.readyWork = work.readyWork.fork(kind.whenReady(resident, spareTimeOf(resident)))
+    }
   })
 
   const vacate = (resident: Resident<D>): boolean => {
@@ -687,8 +691,10 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     if (current !== undefined) current.emergency = true
     refuseAll(reason)
     state.loading?.life.cancel(reason)
-    if (current !== undefined) yield* stopResident(current, STOP_MEMORY)
-    yield* work.readyWork.await
+    if (current === undefined) return
+    yield* stopResident(current, STOP_MEMORY)
+    // Not another model's, which can go on for as long as that model stays.
+    if (current.readyWork !== undefined) yield* Fiber.await(current.readyWork)
   })
 
   /**

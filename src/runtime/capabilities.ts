@@ -72,14 +72,21 @@ export interface Resolved {
   readonly runtimeBuild: string
   /** Whether it uses tools was found by trying it here, or by using it. */
   readonly toolsTried: boolean
+  /**
+   * Whether to take a request with tools; undefined when nothing can tell. A failed try doesn't refuse one: a call
+   * that then works is what corrects it.
+   */
+  readonly takesTools: boolean | undefined
   /** A stored runtime report that couldn't be read: what is here came without it. */
   readonly readProblem?: ReadError | undefined
 }
 
-export const has = (r: Resolved, id: string): boolean => r.capabilities.some((c) => c.id === id)
+type Known = Pick<Resolved, "capabilities" | "ruledOut">
+
+export const has = (r: Known, id: string): boolean => r.capabilities.some((c) => c.id === id)
 
 /** Whether a model can do something, or undefined when no source can tell. */
-export const can = (r: Resolved, id: string): boolean | undefined =>
+export const can = (r: Known, id: string): boolean | undefined =>
   has(r, id) ? true : r.ruledOut.includes(id) ? false : undefined
 
 const TOOL_MARKERS = /\btools\b|\btool_calls\b/
@@ -443,6 +450,7 @@ export const resolveCapabilitiesWith = (
     inputModalities = s.inputModalities
     inputSource = "declared"
   }
+  const without = check?.usesTools === false ? resolveCapabilitiesWith(s, det, rt, marks) : undefined
   return {
     capabilities,
     ruledOut,
@@ -451,7 +459,8 @@ export const resolveCapabilitiesWith = (
     inputSource,
     evidence: det?.evidence ?? [],
     runtimeBuild: rt?.buildInfo ?? "",
-    toolsTried: check?.usesTools !== undefined
+    toolsTried: check?.usesTools !== undefined,
+    takesTools: without === undefined ? can({ capabilities, ruledOut }, "tool-calling") : without.takesTools
   }
 }
 
@@ -531,7 +540,8 @@ const NOTHING_KNOWN: Resolved = {
   inputSource: "declared",
   evidence: [],
   runtimeBuild: "",
-  toolsTried: false
+  toolsTried: false,
+  takesTools: undefined
 }
 
 // ---- runtime probe ------------------------------------------------------------------------------
