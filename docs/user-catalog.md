@@ -40,6 +40,7 @@ A tool-calling label means a model can call tools, not that it does so well. Try
 | Job | Model | What it is | Planning minimum |
 | --- | --- | --- | --- |
 | Chat, compact | `qwen3.5-4b-q4_k_m` | Qwen3.5-4B, text only | 5 GiB |
+| Chat, compact, with images | `qwen3.5-4b-vision-q4_k_m` | Qwen3.5-4B with its picture part | 5 GiB |
 | Chat, larger | `qwen3.8-27b-q4_k_m` | Qwen3.8-27B, text only | 19 GiB, estimated |
 | Chat, larger, with images | `qwen3.6-35b-a3b-iq4_nl_xl` | Qwen3.6-35B-A3B, mixture of experts | 21 GiB, estimated |
 | Embeddings | `qwen3-embedding-0.6b-q8_0` | 1024 dimensions | 2 GiB, estimated |
