@@ -91,7 +91,7 @@ const uninstallRoot = (c: Ctx) =>
     }
     const dir = backupsLeftBehind(r.dir)
     if (dir !== "") {
-      c.info`Backups in ${dir} were left behind. They hold secrets. To delete them: rm -rf '${dir}'`
+      c.info`Backups in ${dir} were left behind. They are private, and one without a password may hold secrets. To delete them: rm -rf '${dir}'`
       out["backupsLeftBehind"] = dir
     }
     if (key !== "") {

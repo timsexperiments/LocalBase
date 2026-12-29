@@ -75,7 +75,7 @@ export const NOT_INCLUDED_TOP: Readonly<Record<string, string>> = {
   cache: "Fetched again",
   "catalog-feed.json": "Restore leaves the catalog feed off. Turn it on again if you use it",
   ".localbase-root.json": "Restore makes its own, since a marker names one root",
-  [RECORD_NAME]: "Says which key this root's secrets are encrypted with. The backup holds them decrypted",
+  [RECORD_NAME]: "Says which key this root's secrets are encrypted with. That key stays on this computer",
   "local-base.db-wal": "Part of the database, which is copied whole",
   "local-base.db-shm": "Part of the database, which is copied whole",
   "local-base.db-journal": "SQLite's record of a write in progress. The copy holds only finished writes",

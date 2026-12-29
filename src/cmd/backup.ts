@@ -148,12 +148,12 @@ const runBackup = (c: Ctx) =>
     for (const caution of res.cautions) c.error`${caution}`
     if (res.dryRun) c.info`Dry run: nothing was written. It would go to ${res.output}.`
     else c.info`Wrote ${res.output} (${bytesText(res.bytes)}), private to you.`
-    for (const line of manifestLines(res.manifest)) c.info`${line}`
+    for (const line of manifestLines(res.manifest, r.dir)) c.info`${line}`
     if (!res.dryRun) {
       c.info`To restore it: local-base --root <directory> restore ${res.output}`
       yield* audit.make(r).backupCreated(res.manifest.secretNames.length > 0, res.encrypted, res.bytes)
     }
-    return backupJSON(res)
+    return backupJSON(res, r.dir)
   })
 
 const RESTORE_INTERRUPTED = "Interrupted. Nothing was changed, and its working files are gone."
@@ -168,12 +168,19 @@ const runRestore = (c: Ctx) =>
     }
     if (c.args.length !== 1) return yield* inputf("restore needs the backup file: local-base restore <file>")
     const file = c.args[0] ?? ""
-    const passwords = yield* passwordSource(c)
-    return yield* Effect.acquireUseRelease(
-      stage(file, target, c.bool("replace"), c.strings("bring-back-key"), {}, passwords).pipe(
+    return yield* Effect.acquireRelease(
+      passwordSource(c).pipe(
+        Effect.flatMap((passwords) =>
+          stage(file, target, c.bool("replace"), c.strings("bring-back-key"), {}, passwords)
+        ),
+        Effect.scoped,
         saysWhenInterrupted(c, RESTORE_INTERRUPTED)
       ),
-      (s) =>
+      (s) => Effect.sync(() => s.discard()),
+      // A person is asked for a password in there, and must be able to stop.
+      { interruptible: true }
+    ).pipe(
+      Effect.flatMap((s) =>
         Effect.gen(function* () {
           const rep = s.report
           yield* cautionAboutPorts(rep, c.optBool("port-probe") !== false)
@@ -211,7 +218,8 @@ const runRestore = (c: Ctx) =>
               }
             })
           )
-        }),
-      (s) => Effect.sync(() => s.discard())
+        })
+      ),
+      Effect.scoped
     )
   })

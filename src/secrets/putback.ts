@@ -20,6 +20,7 @@ export const RemovedSecretSchema = Schema.Struct({
   label: sparseText,
   issuer: sparseText,
   clientId: sparseText,
+  /** Where a download credential is sent, or the address people sign in at. */
   origins: sparseTexts,
   /** Names only. */
   headers: sparseTexts
@@ -106,7 +107,11 @@ export const putBackCommand = (
     case KIND_OTLP_HEADERS:
       return { command: "local-base configure --otel-headers <key=value,...>", ok: true }
     case KIND_SMTP:
-      return { command: "local-base access email configure", ok: true }
+      return {
+        command:
+          "local-base access email configure --host <smtp.example.com> --port <587> --security <tls|starttls> --username <username> --password-env <ENVIRONMENT_VARIABLE> --from <localbase@example.com>",
+        ok: true
+      }
     case KIND_OIDC:
       if (
         !ok(
@@ -115,13 +120,14 @@ export const putBackCommand = (
             validIssuer(r.issuer) &&
             plainText(r.clientId, 256) &&
             r.clientId !== "" &&
-            !/[ \t]/.test(r.clientId)
+            !/[ \t]/.test(r.clientId) &&
+            r.origins.every(validOrigin)
         )
       ) {
         return no
       }
       return {
-        command: `local-base access oidc add ${option("id", r.id)} ${option("name", r.label)} ${option("issuer", r.issuer)} ${option("client-id", r.clientId)} --client-secret-env <ENVIRONMENT_VARIABLE>`,
+        command: `local-base access oidc add ${option("id", r.id)} ${option("name", r.label)} ${option("issuer", r.issuer)} ${option("client-id", r.clientId)} --client-secret-env <ENVIRONMENT_VARIABLE> ${r.origins[0] === undefined ? "--origin <https://localbase.example.com>" : option("origin", r.origins[0])}`,
         ok: true
       }
     case KIND_TOOL:
@@ -144,6 +150,10 @@ export const putBackCommand = (
   }
   return no
 }
+
+/** The same command for the root at dir, since without --root it would change the default one. */
+export const forRoot = (command: string, dir: string): string =>
+  command.replace(/^local-base /, () => `local-base --root ${shellArg(dir)} `)
 
 /**
  * A secret a file says was left out, and the command this version built for it, if it could

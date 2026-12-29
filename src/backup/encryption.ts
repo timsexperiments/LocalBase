@@ -43,7 +43,9 @@ export const COST: Cost = { N: 1 << 17, r: 8, p: 1 }
 
 // A file can ask for no more than this, so that opening one can't use up a computer.
 const MAX_MEMORY_BYTES = 2 ** 30
-const MAX_P = 16
+/** With this r the memory is what N says. Any other is no file of LocalBase's. */
+const R = 8
+const MAX_P = 4
 
 const HeaderSchema = Schema.Struct({
   format: text,
@@ -143,6 +145,8 @@ const damagedPart = () =>
 export const isEncrypted = (file: Source): boolean =>
   Buffer.from(file.read(MAGIC.length, 0)).toString("latin1") === MAGIC
 
+const isGzip = (file: Source): boolean => Buffer.from(file.read(2, 0)).toString("hex") === "1f8b"
+
 export interface Locked {
   readonly file: Source
   readonly header: Buffer
@@ -176,7 +180,7 @@ export const readLocked = (file: Source): Effect.Effect<Locked, Refused> =>
     const check = Buffer.from(h.success.check, "base64")
     const sane = N > 1 && Number.isInteger(Math.log2(N)) && r > 0 && p > 0
     if (name !== "scrypt" || !sane || check.length !== CHECK_BYTES) return yield* damagedHeader()
-    if (128 * N * r > MAX_MEMORY_BYTES || p > MAX_P) {
+    if (r !== R || 128 * N * r > MAX_MEMORY_BYTES || p > MAX_P) {
       return yield* refuse(
         "Opening this backup would take more memory or time than LocalBase allows, so it isn't one LocalBase made."
       )
@@ -268,6 +272,11 @@ export const openArchive = <E>(
     const encrypted = yield* Effect.try({ try: () => isEncrypted(file), catch: (e) => failure(messageOf(e), e) })
     if (!encrypted) {
       if (passwords.expected) {
+        if (!isGzip(file)) {
+          return yield* refuse(
+            "This is not a LocalBase backup, or its beginning is damaged or missing. Check that it is the file you meant."
+          )
+        }
         return yield* refuse(
           "This backup isn't encrypted, although you gave a password. If you expected an encrypted one, someone may have put another in its place. If you know this one, restore it without the password."
         )

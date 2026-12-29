@@ -144,7 +144,7 @@ describe("an encrypted backup", () => {
   test("costs what is written in it, so a later version can raise it", async () => {
     expect(128 * COST.N * COST.r).toBeGreaterThanOrEqual(128 << 20)
     const { r } = await newRoot()
-    for (const cost of [COST, { N: 1 << 11, r: 4, p: 2 }]) {
+    for (const cost of [COST, { N: 1 << 11, r: 8, p: 2 }]) {
       const s = await ok(open((await encrypted(r, PASSWORD, cost)).output))
       s.discard()
     }
@@ -230,7 +230,8 @@ describe("restoring refuses", () => {
       text(await fail(open(fileOf(withHeader(good, change)))))
     expect(await refusal((h) => void (h.format = "localbase.encrypted-backup/v9"))).toContain("Upgrade LocalBase")
     expect(await refusal((h) => void (h.kdf["N"] = 2 ** 30))).toContain("more memory or time")
-    expect(await refusal((h) => void (h.kdf["p"] = 1000))).toContain("more memory or time")
+    expect(await refusal((h) => void (h.kdf["p"] = 5))).toContain("more memory or time")
+    expect(await refusal((h) => void Object.assign(h.kdf, { N: 2, r: 2 ** 22 }))).toContain("more memory or time")
     for (const [key, value] of Object.entries({ N: 1000, r: 0, p: -1, name: "none" }))
       expect(await refusal((h) => void (h.kdf[key] = value))).toContain("The backup is damaged")
     // Changed on purpose, with a checksum that fits: another key, so it can't be told from a wrong password.

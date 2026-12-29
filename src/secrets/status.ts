@@ -15,6 +15,7 @@ import {
   KIND_DOWNLOAD,
   KIND_OIDC,
   KIND_SMTP,
+  forRoot,
   putBackCommand,
   type RemovedSecret,
   removedSecret,
@@ -60,7 +61,7 @@ const strings = (v: unknown): Array<string> =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []
 const str = (v: unknown): string => (typeof v === "string" ? v : "")
 
-const fileSecret = (s: SecretField & { readonly file: SecretFile }): RemovedSecret => {
+const fileSecret = (s: SecretField & { readonly file: SecretFile; readonly doc: unknown }): RemovedSecret => {
   const id = str(s.owner?.["id"])
   switch (s.file) {
     case "ui-access.json":
@@ -69,7 +70,8 @@ const fileSecret = (s: SecretField & { readonly file: SecretFile }): RemovedSecr
         id,
         label: str(s.owner?.["name"]),
         issuer: str(s.owner?.["issuer"]),
-        clientId: str(s.owner?.["clientId"])
+        clientId: str(s.owner?.["clientId"]),
+        origins: isObject(s.doc) ? strings([s.doc["origin"]]) : []
       })
     case "email-delivery.json":
       return removedSecret({ kind: KIND_SMTP })
@@ -107,7 +109,7 @@ export const secretsStatus = Effect.fnUntraced(function* (rootDir: string, db: S
     encrypted++
     const why = yield* vault.problem(value, context)
     if (why !== undefined && !unreadable.has(name))
-      unreadable.set(name, { name, restore: putBackCommand(secret, false).command, why: why.message })
+      unreadable.set(name, { name, restore: forRoot(putBackCommand(secret, false).command, rootDir), why: why.message })
   }
   const key = all.length === 0 ? undefined : yield* vault.check
   const status: SecretsStatus = {

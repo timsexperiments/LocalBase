@@ -7,6 +7,7 @@ import { bytesText } from "../memory/gib.ts"
 import { shellQuote } from "../root/root.ts"
 import { marshal, omitEmpty, rawJSON, struct } from "../shared/json.ts"
 import { isObject } from "../shared/guards.ts"
+import { forRoot } from "../secrets/putback.ts"
 import { printable, printableASCII } from "../termsafe/termsafe.ts"
 import type { Result } from "./backup.ts"
 import type { Grant } from "./grants.ts"
@@ -39,14 +40,15 @@ const CATALOG_SHOWN = 25
 const CATALOG_DOWNLOADS_SHOWN = 50
 const CATALOG_FILES_SHOWN = 5
 
-export const manifestLines = (m: Manifest): Lines => {
+/** What a backup of the root at dir holds, and leaves out. */
+export const manifestLines = (m: Manifest, dir: string): Lines => {
   const unbound = m.unbound.Emails + m.unbound.Domains + m.unbound.Invitations
   return [
     "Holds:",
     ...m.files.map((f) => `  ${f.path} (${bytesText(f.size)})`),
     ...section(
       "Secrets left out, and the command that puts each back:",
-      m.secretsRemoved.map((s) => `  ${s.name}: ${s.restore}`)
+      m.secretsRemoved.map((s) => `  ${s.name}: ${forRoot(s.restore, dir)}`)
     ),
     ...section(
       "Not included:",
@@ -58,7 +60,7 @@ export const manifestLines = (m: Manifest): Lines => {
   ]
 }
 
-export const backupJSON = (res: Result) => {
+export const backupJSON = (res: Result, dir: string) => {
   const out: Record<string, unknown> = {}
   if (res.output !== "") out["output"] = res.output
   if (res.bytes !== 0) out["bytes"] = res.bytes
@@ -66,7 +68,8 @@ export const backupJSON = (res: Result) => {
   out["encrypted"] = res.encrypted
   out["warning"] = res.warning
   if (res.cautions.length > 0) out["cautions"] = res.cautions
-  out["manifest"] = rawJSON(marshal(manifestValue(res.manifest)))
+  const secretsRemoved = res.manifest.secretsRemoved.map((r) => ({ ...r, restore: forRoot(r.restore, dir) }))
+  out["manifest"] = rawJSON(marshal(manifestValue({ ...res.manifest, secretsRemoved })))
   return struct(out)
 }
 
@@ -106,7 +109,13 @@ const withoutEmpty = (v: unknown): unknown => {
 
 /** The report for --json, as it is: only what a terminal shows is made printable. */
 export const reportJSON = (rep: Report) =>
-  struct({ ...withoutEmptyFields(rep), manifest: rawJSON(marshal(manifestValue(rep.manifest))) })
+  struct({
+    ...withoutEmptyFields({
+      ...rep,
+      putBack: rep.putBack.map((p) => ({ ...p, command: forRoot(p.command, rep.target) }))
+    }),
+    manifest: rawJSON(marshal(manifestValue(rep.manifest)))
+  })
 
 function ascii<T>(value: T): T
 function ascii(value: unknown): unknown {
@@ -396,7 +405,7 @@ export const nextLines = (report: Report, done: Done, file: string): Lines => {
     ...rep.putBack.map((p) =>
       p.command === ""
         ? `  Put back ${p.name} by hand: this file doesn't say how in a way this version can check.`
-        : `  Put back ${p.name}: ${p.command}`
+        : `  Put back ${p.name}: ${forRoot(p.command, rep.target)}`
     ),
     // Last, so it isn't missed. These files hold secrets.
     ...(done.beforeDir === ""

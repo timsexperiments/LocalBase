@@ -92,7 +92,7 @@ local-base backup --exclude-secrets
 
 This is what a blank password does, without being asked.
 
-Secrets are removed from the copy, never from your root. The finished file holds none of them, though a working copy holds the token and OTLP headers for a moment, in the private working directory. Because a blank secret would stop the gateway, a sign-in provider that needs one is left out whole, as are the SMTP settings and download credentials. A tool server stays without its secret, and its owner types it again under Tools. A key written into a server's address stays, since it isn't known to be one. The file lists each by name, with how to put it back, and `restore` prints that list.
+Secrets are removed from the copy, never from your root. The finished file holds none of them, though a working copy holds the token and OTLP headers for a moment, in the private working directory. Because a blank secret would stop the gateway, a sign-in provider that needs one is left out whole, as are the SMTP settings and download credentials. A tool server stays without its secret, and its owner types it again under Tools. A key written into a server's address stays, since it isn't known to be one. The file lists each by name, with how to put it back, and `restore` prints that list, with commands that name the root it restored to. Have your mail server's address and user name ready, since they are left out with its password.
 
 **Restoring such a backup over a root that has secrets replaces those too.** The report says so before it asks. The old files are kept, but to have the secrets back by themselves, use a backup with a password.
 
@@ -221,6 +221,6 @@ Tests cover backup and restore on scratch data, with a fake backend and tiny mod
 
 For anyone who wants to check it, or open a backup without LocalBase. The file starts with three lines of text: `localbase encrypted backup`, a line of JSON, and the SHA-256 of those two lines in hex. After them comes the ordinary backup, a gzip'd tar, in parts of 65,536 bytes.
 
-- **The key** comes from the password, in UTF-8 and Unicode form NFC, through scrypt. The JSON holds the salt and the cost: `N` 131072, `r` 8 and `p` 1, which takes 128 MiB of memory. A later version can raise the cost, and still opens files written with this one. Restore refuses a file that asks for more than 1 GiB.
+- **The key** comes from the password, in UTF-8 and Unicode form NFC, through scrypt. The JSON holds the salt and the cost: `N` 131072, `r` 8 and `p` 1, which takes 128 MiB of memory. A later version can raise the cost, and still opens files written with this one. Restore refuses a file that asks for more than 1 GiB, for another `r`, or for a `p` above 4.
 - **scrypt gives 48 bytes.** The first 32 are the key. The other 16 are in the JSON as `check`, which is how a wrong password is told from a damaged file.
 - **Each part is encrypted with AES-256-GCM,** and followed by its 16-byte tag. Its nonce is seven zero bytes, the part's number from 0 in four bytes with the highest first, and one byte that is 1 for the last part and 0 for any other. The three lines are authenticated with every part. So a part can't be changed, moved, repeated or cut off.

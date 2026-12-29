@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test"
 import * as fs from "node:fs"
 import { dirname, join } from "node:path"
-import { type Cli, sandbox } from "./harness.ts"
+import { type Cli, runApp, sandbox } from "./harness.ts"
 
 const box = sandbox()
 const HF = "hf_BACKUP_PLANTED_1"
@@ -77,11 +77,11 @@ test("a script is never asked: without a password its backup leaves secrets out,
   expect(said.code).toBe(0)
   expect(said.stderr).toContain("leaves out your secrets")
   expect(said.stderr).toContain("--password-file <file>")
-  expect(said.stdout).toContain("Hugging Face token: local-base configure --hf-token")
+  expect(said.stdout).toContain(`Hugging Face token: local-base --root ${cli.dir} configure --hf-token`)
   const there = box.noRoot()
   const restored = await there.ok("restore --yes --no-port-probe", file)
   expect(restored).toContain("Secrets it leaves out, for you to enter again after the restore:\n  Hugging Face token\n")
-  expect(restored).toContain("Put back Hugging Face token: local-base configure --hf-token <token>")
+  expect(restored).toContain(`Put back Hugging Face token: local-base --root ${there.dir} configure --hf-token <token>`)
   expect(await token(there)).toBe("")
   // Over a root that has its own, they go too, and it says so before it asks.
   await cli.refused("Re-run with --yes", "restore --replace --no-port-probe", file)
@@ -149,7 +149,7 @@ test("a secret that can't be decrypted is left out of an encrypted backup too, a
   const { code, stderr, stdout } = await cli.run("backup --output", fresh(), "--password-file", passwordFile(PASSWORD))
   expect(code).toBe(0)
   expect(stderr).toContain("leaves out secrets that can't be decrypted: Hugging Face token")
-  expect(stdout).toContain("Hugging Face token: local-base configure --hf-token")
+  expect(stdout).toContain(`Hugging Face token: local-base --root ${cli.dir} configure --hf-token`)
 })
 
 test("a password through stdin, by the real program, is in no argument", async () => {
@@ -208,6 +208,146 @@ test.skipIf(process.platform === "win32")(
     expect(await token(there)).toBe(HF)
   }
 )
+
+/** Whether a terminal shows what is typed. */
+const shows = (terminal: Bun.Terminal) => (terminal.localFlags & 0x8) !== 0
+
+test.skipIf(process.platform === "win32")(
+  "what is typed between two questions stays hidden, and typing shows again however it ends",
+  async () => {
+    const cli = await withToken()
+    const file = fresh()
+    await cli.ok("backup --output", file, "--password-file", passwordFile(PASSWORD))
+    const ends: ReadonlyArray<readonly [string, (child: Bun.Subprocess) => void, number]> = [
+      ["answers", (child) => child.terminal?.write(`PLANTED typo\r${PASSWORD}\r`), 0],
+      ["Ctrl-C", (child) => child.terminal?.write("PLANTED\x03"), 130],
+      ["Ctrl-D", (child) => child.terminal?.write("PLANTED\x04"), 1],
+      ["SIGTERM", (child) => (child.terminal?.write("PLANTED"), child.kill("SIGTERM")), 130],
+      // The answer is taken once the line has ended, and making the key from it takes far longer than this does.
+      ["Ctrl-C while the key is made", (child) => child.terminal?.write("PLANTED typo\r"), 130]
+    ]
+    for (const [how, end, code] of ends) {
+      const there = box.noRoot()
+      let out = ""
+      let hidden: boolean | undefined
+      const child = Bun.spawn([process.execPath, MAIN, "--root", there.dir, "restore", "--dry-run", file], {
+        env: process.env,
+        terminal: {
+          cols: 200,
+          rows: 50,
+          data(terminal, chunk) {
+            out += Buffer.from(chunk).toString()
+            if (hidden !== undefined && how.includes("while") && /\n$/.test(out)) terminal.write("\x03")
+            if (hidden !== undefined || !out.includes(OPEN)) return
+            hidden = !shows(terminal)
+            end(child)
+          }
+        }
+      })
+      expect([how, await child.exited, hidden, shows(child.terminal!)]).toEqual([how, code, true, true])
+      child.terminal?.close()
+      expect(out).not.toContain("PLANTED")
+      expect([how, out.includes("Interrupted. Nothing was changed")]).toEqual([how, code === 130])
+      expect(fs.readdirSync(dirname(there.dir)).filter((name) => name.includes("temporary"))).toEqual([])
+    }
+  }
+)
+
+test("every command it prints to put a secret back works as printed, on the root it is about", async () => {
+  const cli = await withToken()
+  box.env({ VALUE: "PLANTED-1" })
+  await cli.ok("configure --otel-headers", "X-A=PLANTED")
+  await cli.ok(
+    "access oidc add --id google --name",
+    "Our Google",
+    "--issuer=https://accounts.example.com",
+    "--client-id=c",
+    "--client-secret-env=VALUE",
+    "--origin=https://ai.example.com"
+  )
+  await cli.ok(
+    "access email configure --host smtp.example.com --port 587 --security starttls --username u --password-env VALUE --from a@example.com"
+  )
+  await cli.ok("auth-profiles add --id corp --origin https://models.example --header-env X-Token=VALUE")
+  const file = fresh()
+  const made = await cli.run("backup --output", file)
+  const there = box.noRoot()
+  const restored = await there.ok("restore --yes --no-port-probe", file)
+
+  const example: Record<string, string> = {
+    "<token>": "hf_X",
+    "<key=value,...>": "X-A=1",
+    "<ENVIRONMENT_VARIABLE>": "VALUE",
+    "<smtp.example.com>": "smtp.example.com",
+    "<587>": "587",
+    "<tls|starttls>": "tls",
+    "<username>": "u",
+    "<localbase@example.com>": "a@example.com"
+  }
+  const commands = (said: string) =>
+    [...said.matchAll(/: local-base (--root .*(?:configure|add) .*)$/gm)].map((m) => m[1] ?? "")
+  for (const [on, said] of [
+    [cli, made.stdout],
+    [there, restored]
+  ] as const) {
+    expect(commands(said).length).toBe(5)
+    for (const command of commands(said)) {
+      const filled = command.replace(/<[^<>]+>/g, (hole) => example[hole] ?? hole)
+      // As a shell reads it.
+      const args = Bun.spawnSync(["sh", "-c", `printf '%s\\n' ${filled}`])
+        .stdout.toString()
+        .trimEnd()
+        .split("\n")
+      const ran = await runApp(args)
+      expect([command, ran.code, ran.code === 0 ? "" : ran.out]).toEqual([command, 0, ""])
+      expect(args.slice(0, 2)).toEqual(["--root", on.dir])
+    }
+  }
+  expect(await token(there)).toBe("hf_X")
+  // A root that lost its key prints the same ones.
+  newKey()
+  expect(commands(await cli.ok("secrets status")).sort()).toEqual(commands(made.stdout).sort())
+  // Nothing went to the default root instead.
+  expect(fs.existsSync(join(process.env["HOME"] ?? "", ".local", "share", "local-base"))).toBe(false)
+})
+
+test("with a password, a file that is no backup is called that", async () => {
+  const file = fresh()
+  for (const body of ["", "something else"]) {
+    fs.writeFileSync(file, body, { mode: 0o600 })
+    const given = ["--password-file", passwordFile(PASSWORD)]
+    await box.noRoot().fails("This is not a LocalBase backup", "restore --dry-run", file, ...given)
+  }
+})
+
+test.skipIf(process.platform === "win32")("what is typed before the first question is no answer to it", async () => {
+  const cli = await withToken()
+  const file = fresh()
+  let out = ""
+  let answered = false
+  const child = Bun.spawn([process.execPath, MAIN, "--root", cli.dir, "backup", "--output", file], {
+    env: process.env,
+    terminal: {
+      cols: 200,
+      rows: 50,
+      data(terminal, chunk) {
+        out += Buffer.from(chunk).toString()
+        if (answered || !out.includes(NEW)) return
+        answered = true
+        terminal.write(`${PASSWORD}\r${PASSWORD}\r`)
+      }
+    }
+  })
+  // An Enter pressed too early would otherwise be a blank password, and a backup without the secrets.
+  child.terminal?.write("early\r")
+  expect(await child.exited).toBe(0)
+  child.terminal?.close()
+  expect(out).toContain("What you typed before the question isn't used")
+  expect(out).not.toContain("PLANTED")
+  const there = box.noRoot()
+  await there.ok("restore --yes --no-port-probe", file, "--password-file", passwordFile(PASSWORD))
+  expect(await token(there)).toBe(HF)
+})
 
 test.skipIf(process.platform === "win32")("at a terminal, blank leaves secrets out, and Ctrl-C stops", async () => {
   const cli = await withToken()
