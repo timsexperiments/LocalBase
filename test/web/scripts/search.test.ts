@@ -61,6 +61,13 @@ describe("splitText", () => {
   })
 })
 
+test("a long table is split between its rows", () => {
+  const rows = Array.from({ length: 9 }, (_, i) => `| ${i + 1} | Boat no. ${i}. Red one. |`)
+  const passages = splitText(rows.join("\n"), { maxChars: 100 })
+  expect(passages.length).toBeGreaterThan(2)
+  expect(passages.flatMap((p: any) => p.text.split("\n"))).toEqual(rows)
+})
+
 test("several files become one text, and each passage keeps its own file and place", () => {
   const { text, parts } = joinFiles([
     { name: "a.md", text: "One.\n\nTwo." },

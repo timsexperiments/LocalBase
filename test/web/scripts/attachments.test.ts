@@ -33,7 +33,7 @@ test("a text file is sent inline", async () => {
 test.each([
   ["an image for a text model", [file("a.png", PNG)], textOnly, "does not support image"],
   ["a file that only claims to be an image", [file("a.png", "text")], vision, "PNG, JPEG, or WebP"],
-  ["a Word document", [file("a.docx")], textOnly, "not supported"],
+  ["an archive", [file("a.zip")], textOnly, "Choose a PDF, a Word, Excel or PowerPoint file"],
   ["an empty file", [file("a.txt", "")], textOnly, "nonempty"],
   ["a text file over 128 KiB", [file("a.txt", "x".repeat(128 * 1024 + 1))], textOnly, "nonempty file under"],
   ["over 256 KiB of text", ["a", "b", "c"].map((n) => file(`${n}.txt`, "x".repeat(100_000))), textOnly, "256 KiB"],
@@ -50,7 +50,7 @@ test("what is kept from earlier messages counts toward the browser's limit", asy
 })
 
 test("the file picker offers what the model reads", () => {
-  expect(attachmentAccept(textOnly)).toContain(".pdf")
+  expect(attachmentAccept(textOnly)).toContain(".pdf,.docx")
   expect(attachmentAccept(textOnly)).not.toContain("image/")
   expect(attachmentAccept(vision)).toContain("image/png")
   expect(attachmentAccept({ inputs: [] })).toBe("")
