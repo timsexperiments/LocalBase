@@ -8,7 +8,7 @@ import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import * as backup from "../../src/backup/backup.ts"
 import { COST, type PasswordSource } from "../../src/backup/encryption.ts"
-import { abandoned } from "../../src/backup/layout.ts"
+import { abandoned, WORKING_NAME } from "../../src/backup/layout.ts"
 import type { Root } from "../../src/root/root.ts"
 import {
   ALL_SECRETS,
@@ -272,6 +272,32 @@ test("a backup killed at any moment leaves a whole file or none, and no secret w
   await ok(backup.create({ root: r, output: join(out, "last" + backup.EXTENSION), password: Redacted.make(PASSWORD) }))
   expect([leftovers(out), abandoned(r.dir), leftovers(dirname(r.dir))]).toEqual([[], [], []])
 }, 120_000)
+
+test("a backup killed just after it got its name restores, and any other second name is still refused", async () => {
+  const { r } = await newRoot()
+  const { output } = await encrypted(r)
+  const GONE = 2_147_483_000 // no process has this id
+  const second = (name: string, of = output) => {
+    const dir = join(dirname(output), name)
+    fs.mkdirSync(dir, { mode: 0o700 })
+    fs.linkSync(of, join(dir, WORKING_NAME))
+    return dir
+  }
+
+  // Another killed run's file isn't touched.
+  const mine = fileOf(new Uint8Array([1]))
+  const other = second(`.local-base-temporary-backup-${GONE}-1`, mine)
+  for (const name of ["copies", `.local-base-temporary-backup-${process.pid}-1`]) {
+    const dir = second(name)
+    expect(text(await fail(open(output)))).toContain("another hard link")
+    expect(fs.readdirSync(dir)).toEqual([WORKING_NAME])
+    fs.rmSync(dir, { recursive: true })
+  }
+
+  const killed = second(`.local-base-temporary-backup-${GONE}-2`)
+  ;(await ok(open(output))).discard()
+  expect([fs.readdirSync(killed), fs.readdirSync(other)]).toEqual([[], [WORKING_NAME]])
+})
 
 test("where the root's folder can't be written, the working files go beside the backup, and it says so", async () => {
   const parent = tempDir()

@@ -47,7 +47,8 @@ import {
   sizeOf,
   stampOf,
   sweep,
-  sys
+  sys,
+  WORKING_NAME
 } from "./layout.ts"
 import { EXTENSION, FORMAT, type File, type Manifest, marshalManifest, type NotIncluded } from "./manifest.ts"
 import { chmodFile, linkFile, type Options as TestOptions, syncDirSync } from "./options.ts"
@@ -531,7 +532,7 @@ const createBackup = (o: Options) =>
       m.unbound = bindings.unbound
       const archive = join(
         o.dryRun === true || beside === dirname(out) ? stage : yield* working(dirname(out)),
-        "archive"
+        WORKING_NAME
       )
       yield* writeArchive(archive, content, m, password && (yield* encrypting(password, o.cost)))
       // The real defence against backup and restore disagreeing: a file its own restore would refuse is

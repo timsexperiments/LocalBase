@@ -14,7 +14,15 @@ import { isBusy, isUnfinishedWrite, retryBusy } from "./db.ts"
 import { failure, messageOf, Refused, refuse } from "./errors.ts"
 import { NO_PASSWORD, openArchive, type PasswordSource } from "./encryption.ts"
 import { commitStaged, type Done } from "./journal.ts"
-import { CHANGED_KEY_LINE, HELD_KEY_LINE, newTemporary, REVOKED_LINE, SIGN_OUT_LINE, sweep } from "./layout.ts"
+import {
+  CHANGED_KEY_LINE,
+  dropWorkingName,
+  HELD_KEY_LINE,
+  newTemporary,
+  REVOKED_LINE,
+  SIGN_OUT_LINE,
+  sweep
+} from "./layout.ts"
 import type { Options } from "./options.ts"
 import type { Report } from "./report.ts"
 import { extract } from "./restoreUnpack.ts"
@@ -105,6 +113,7 @@ const stageRestore = <E>(
         file
       )
     }
+    if (info?.isFile() && info.nlink > 1) dropWorkingName(file, info)
     const fd = yield* Effect.acquireRelease(
       openOwnedRegular(file, fs.constants.O_RDONLY).pipe(
         Effect.mapError((e) => (e instanceof UnsafeFileError ? new Refused({ why: e.message }) : e))
