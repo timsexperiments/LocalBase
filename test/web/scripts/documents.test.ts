@@ -4,7 +4,7 @@
 import { afterEach, expect, jest, mock, test } from "bun:test"
 import { fileURLToPath } from "node:url"
 import { docx, oldContainer, xlsx } from "../../browser/offices.ts"
-import { script } from "./support.ts"
+import { delta, events, script, useGlobals } from "./support.ts"
 
 /** What page n holds. A text that ends in a question mark is one that lost some of itself. */
 type Read = (n: number, room: number) => string | Promise<string>
@@ -52,6 +52,9 @@ mock.module(fileURLToPath(new URL("../../../assets/web/static/js/document-pdf.js
 
 // An Office file is read by what its worker runs, without the worker.
 const { openOffice } = await script("office")
+const { readAttachments } = await script("chat-files")
+const { readPicture } = await script("read-picture")
+const globals = useGlobals()
 /** What a sheet's or slide's reader gives in place of a real file's. */
 let sections: any
 mock.module(fileURLToPath(new URL("../../../assets/web/static/js/document-office.js", import.meta.url)), () => ({
@@ -175,6 +178,58 @@ test("cancelling stops the model, and why the model can't run is what is said", 
   const refuses = () => Promise.reject(Object.assign(new Error("Not enough memory."), { code: "insufficient_memory" }))
   await expect(read({ see: { name: "Seer", read: refuses } })).rejects.toThrow("Not enough memory.")
   expect(closed).toBe(2)
+})
+
+test("Chat says which model could read a scan: one that is ready, or the smallest in the catalog", async () => {
+  hold("")
+  pages.draw = () => 1
+  const attach = (models: ReadonlyArray<object> = []) =>
+    readAttachments([new File(["x"], "a.pdf")], { id: "m", name: "Blind", inputs: ["text"] }, [], { models })
+  const inputs = ["text", "image"]
+  await expect(
+    attach([
+      { name: "Away", inputs },
+      { name: "Seer", ready: true, inputs }
+    ])
+  ).rejects.toThrow("Blind can’t see pictures. To have them read, choose Seer for this chat and attach the file again.")
+  const model = (
+    displayName: string,
+    storageEstimateGb: number,
+    inputModalities = inputs,
+    features: Array<string> = []
+  ) => ({
+    catalog: { kind: "llm", displayName, inputModalities, features, memory: { storageEstimateGb } }
+  })
+  const data = [
+    model("Large", 20),
+    model("Small", 4),
+    model("Decider", 2, inputs, ["decision"]),
+    model("Tiny", 1, ["text"])
+  ]
+  globals({ fetch: async () => Response.json({ data }) })
+  await expect(attach()).rejects.toThrow("get one that can under Models, such as Small.")
+})
+
+test.each([
+  ["words", ["The ", "mill"], { text: "The mill", partial: false }],
+  ["words in a code block", ["```markdown\n| a |\n```"], { text: "| a |", partial: false }],
+  ["no words", ["NO TEXT."], { text: "", partial: false }],
+  ["more than fits", Array.from({ length: 2000 }, () => "a"), { text: "a".repeat(2000), partial: true }]
+])("what a model writes of a page: %s", async (_, pieces, want) => {
+  let sent: any
+  globals({
+    FileReader: class {
+      result = "data:image/jpeg;base64,eA=="
+      onload = () => {}
+      readAsDataURL = () => this.onload()
+    },
+    fetch: async (_: string, { body }: { body: string }) => {
+      sent = JSON.parse(body)
+      return events(...pieces.map((content) => delta({ content })), "[DONE]")
+    }
+  })
+  expect(await readPicture("m", new ArrayBuffer(1))).toEqual(want)
+  expect(sent.messages[0].content[1].image_url.url).toStartWith("data:image/jpeg;base64,")
 })
 
 test("sections say where each page's own words are, even words that look like a mark", async () => {
