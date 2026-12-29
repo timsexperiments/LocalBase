@@ -396,6 +396,28 @@ export const webSearchChange: ChangeDescriber = (_r, body) => {
   return { action, targetKind: "web-search", targetId: "" }
 }
 
+/** Names a server by its id only: its name, its address and its tools are the business of whoever added it. */
+export const toolsChange: ChangeDescriber = (r, body, response) => {
+  const [, id = "", part = ""] = r.path.slice("/_localbase/tools".length).split("/")
+  const target = { targetKind: "tool-server", targetId: id }
+  if (part === "tool") {
+    const sent = decodeBody(utf8Text(body))?.value
+    if (!isObject(sent)) return undefined
+    if (typeof sent["always"] === "boolean")
+      return { action: sent["always"] ? "always-allow-tool" : "ask-before-tool", ...target }
+    return { action: sent["on"] === true ? "turn-on-tool" : "turn-off-tool", ...target }
+  }
+  switch (r.method) {
+    case "POST":
+      return { action: "add", ...target, targetId: str(namedFields(response, { id: "string" })["id"]) }
+    case "PATCH":
+      return { action: "change", ...target }
+    case "DELETE":
+      return { action: "remove", ...target }
+  }
+  return undefined
+}
+
 export const voicesChange: ChangeDescriber = (r, _body, response) => {
   const id = r.path.startsWith("/_localbase/voices/") ? r.path.slice("/_localbase/voices/".length) : r.path
   switch (r.method) {

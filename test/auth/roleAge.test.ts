@@ -10,13 +10,28 @@ import type { Store } from "../../src/store/handle.ts"
 import { ROLES_KNOWN_KEY, setSetting, setting } from "../../src/store/settings.ts"
 import { REPO } from "../fixture.ts"
 import { run } from "../store/helpers.ts"
-import { byEmail, outcome, policy, role, setup, sqlExec, testStore } from "./helpers.ts"
+import {
+  byEmail,
+  identity,
+  ISSUER,
+  outcome,
+  permissionsOf,
+  policy,
+  role,
+  setup,
+  sqlExec,
+  testStore
+} from "./helpers.ts"
 
 setup()
 
-const LATER = ["inference:decision", "web:search", "sessions:read", "sessions:revoke", "system:read", "system:manage"]
+/** The twelve that LocalBase began with, which never change. Everything else came later. */
+const FIRST: ReadonlyArray<string> = [
+  ...["chat", "embeddings", "image", "video", "speech", "transcription"].map((p) => `inference:${p}`),
+  ...["models", "keys", "access"].flatMap((p) => [`${p}:read`, `${p}:manage`])
+]
 const without = (...gone: ReadonlyArray<string>) => PERMISSIONS.filter((p) => !gone.includes(p))
-const FIRST = without(...LATER)
+const LATER = without(...FIRST)
 
 const store = async (permissions: ReadonlyArray<string>) => {
   const st = await testStore()
@@ -27,7 +42,10 @@ const save = (st: Store, permissions: ReadonlyArray<string>) =>
   run(
     applyPolicy(
       st,
-      policy([role("admin", ...permissions), role("member", "inference:chat")], [byEmail("admin", "owner@example.com")])
+      policy(
+        [role("admin", ...permissions), role("member", "inference:chat")],
+        [byEmail("admin", "owner@example.com", ISSUER)]
+      )
     )
   )
 /** As a version that keeps no notes leaves the roles: from before them, or gone back to. */
@@ -60,13 +78,29 @@ test("a role that held everything there was is offered what came later, and one 
   expect(await newer(limited)).toEqual([])
 })
 
+test("an administrator from before people's own tools can be let add them, and a limited role is offered nothing", async () => {
+  // What the version before them left: roles with all there was, and no notes.
+  const st = await oldStore(without("tools:manage"))
+  const owner = identity(ISSUER, "o", "owner@example.com")
+  expect(await permissionsOf(st, owner)).not.toContain("tools:manage")
+  expect(await newer(st)).toEqual(["tools:manage"])
+  expect((await run(grantToRole(st, "admin", undefined))).added).toEqual(["tools:manage"])
+  expect(await permissionsOf(st, owner)).toContain("tools:manage")
+  expect(await newer(st)).toEqual([])
+
+  const limited = await oldStore(without("tools:manage", "models:manage"))
+  expect(await newer(limited)).toEqual([])
+  expect((await run(grantToRole(limited, "admin", undefined))).added).toEqual([])
+  // Unless it is named.
+  expect((await run(grantToRole(limited, "admin", ["tools:manage"]))).added).toEqual(["tools:manage"])
+  expect(await held(limited)).toEqual(without("models:manage"))
+})
+
 test("in a root from before the notes, only a role with all of the first permissions may be older than the rest", async () => {
   const st = await oldStore(FIRST)
-  expect(await newer(st)).toEqual(PERMISSIONS.filter((p) => LATER.includes(p)))
+  expect(await newer(st)).toEqual(LATER)
   expect(await newer(st, "member")).toEqual([])
-  expect(await newer(await oldStore([...FIRST, "web:search"]))).toEqual(
-    PERMISSIONS.filter((p) => LATER.includes(p) && p !== "web:search")
-  )
+  expect(await newer(await oldStore([...FIRST, "web:search"]))).toEqual(without(...FIRST, "web:search"))
   expect(await newer(await oldStore(FIRST.filter((p) => p !== "keys:manage")))).toEqual([])
   expect(await newer(await oldStore(["access:read", "access:manage"]))).toEqual([])
   expect(await newer(await oldStore(PERMISSIONS))).toEqual([])
@@ -75,9 +109,9 @@ test("in a root from before the notes, only a role with all of the first permiss
 test("saving other things, or adding a permission, keeps the offer; taking one away ends it for good", async () => {
   const st = await oldStore(FIRST)
   await save(st, FIRST)
-  expect(await newer(st)).toHaveLength(6)
+  expect(await newer(st)).toEqual(LATER)
   await save(st, [...FIRST, "web:search"])
-  expect(await newer(st)).toHaveLength(5)
+  expect(await newer(st)).toEqual(without(...FIRST, "web:search"))
   await save(st, FIRST)
   expect(await newer(st)).toEqual([])
 
@@ -146,8 +180,9 @@ test("granting adds what is newer, or exactly what is named, and nothing to a li
   const st = await oldStore(FIRST)
   const grant = async (name: string, asked?: ReadonlyArray<string>) => (await run(grantToRole(st, name, asked))).added
   expect(await grant("admin", ["web:search", "inference:chat"])).toEqual(["web:search"])
-  expect(await newer(st)).toHaveLength(5)
-  expect(await grant("admin")).toHaveLength(5)
+  const rest = without(...FIRST, "web:search")
+  expect(await newer(st)).toEqual(rest)
+  expect(await grant("admin")).toEqual(rest)
   expect(await held(st)).toEqual([...PERMISSIONS])
   expect(await grant("admin")).toEqual([])
   expect(await grant("member")).toEqual([])

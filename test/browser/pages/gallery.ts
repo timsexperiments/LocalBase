@@ -337,6 +337,7 @@ const INSTALLED: ReadonlyArray<State> = [
       )
     }
   },
+  { name: "tools-add", arrange: showing("/app/tools", "[data-open-sheet=tool-add]") },
   { name: "library-no-match", arrange: at("/app/models?q=nothing-like-this") },
   { name: "model-not-installed", arrange: at(`/app/models/m/${UNINSTALLED}`) },
   { name: "model-remove", arrange: showing(`/app/models/m/${CHAT}`, "[data-open-sheet=remove-model]") },

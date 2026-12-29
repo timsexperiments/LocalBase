@@ -10,8 +10,8 @@ import { refuse } from "./errors.ts"
 import { MAX_DATABASE_ROWS, MAX_DATABASE_TABLE_BYTES, MAX_DATABASE_VALUE_BYTES } from "./layout.ts"
 import type { Options } from "./options.ts"
 
-/** usage_hourly piles up, and a restore never reads it into memory, so only its values are limited. */
-const USAGE_TABLE = "usage_hourly"
+/** These pile up, and a restore never reads them into memory, so only their values are limited. */
+const LONG_TABLES = ["usage_hourly", "tools"]
 
 const unreadable = (e: unknown) => refuse("The database can't be read: %v", e)
 const damaged = (e: unknown) => refuse("The database is damaged: %v", e)
@@ -76,7 +76,7 @@ const checkDatabaseSize = (sql: SqlClient.SqlClient) =>
         }
         total += values[2 + 2 * i] ?? 0
       }
-      if (name === USAGE_TABLE) continue
+      if (LONG_TABLES.includes(name)) continue
       const n = values[0] ?? 0
       if (n > MAX_DATABASE_ROWS) {
         return yield* refuse(

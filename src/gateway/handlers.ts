@@ -27,6 +27,7 @@ import { openAPI } from "./openapi.ts"
 import type * as Runs from "./runs/manager.ts"
 import type { Status } from "./status.ts"
 import type { HandlerKey, RouteSpec } from "./table.ts"
+import type { Tools } from "./tools.ts"
 import type { WebSearch } from "./websearch.ts"
 
 export interface Parts {
@@ -38,6 +39,7 @@ export interface Parts {
   readonly keys: Keys.Handler
   readonly records: Records.Handler
   readonly models: Models.Handler
+  readonly tools: Tools
   readonly webSearch: WebSearch
   readonly runs: Runs.Manager
   readonly audit: AuditHost
@@ -113,6 +115,12 @@ const handlers = (p: Parts): Record<HandlerKey, Route> => {
     usage: records.usageAPI,
     update: records.updateAPI,
     voices: records.voicesAPI,
+    tools: p.tools.collection,
+    toolsReady: p.tools.ready,
+    toolServer: p.tools.one,
+    toolRefresh: p.tools.refresh,
+    toolChoice: p.tools.choose,
+    toolCall: p.tools.call,
     webSearch: p.webSearch.setup,
     webSearchQuery: p.webSearch.query,
     webSearchPage: p.webSearch.page,

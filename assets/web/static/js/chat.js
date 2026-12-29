@@ -54,6 +54,7 @@ async function refreshDefault() {
 // Conversations whose model the person chose in the picker (not saved).
 const picked = new Set();
 const webButton = $("[data-web-search]");
+const ownButton = $("[data-own-tools]");
 const webState = form.dataset.web;
 const webReady = webState === "ready";
 let webView; // chat-web-view.js, once a chat has something from the web
@@ -749,18 +750,30 @@ function setBusy() {
 }
 
 function renderWeb() {
-  if (!webButton) return;
-  const on = webReady && !!active.search;
-  webButton.classList.toggle("text-accent", on);
-  webButton.classList.toggle("bg-accent-soft", on);
-  webButton.setAttribute("aria-label", `Web search: ${on ? "on" : "off"}`);
-  $("[data-stays]")?.toggleAttribute("hidden", on);
+  const show = (at, on, label) => {
+    at?.classList.toggle("text-accent", on);
+    at?.classList.toggle("bg-accent-soft", on);
+    at?.setAttribute("aria-label", label);
+  };
+  const { own } = active;
+  const search = webReady && active.search;
+  show(webButton, !!search, `Web search: ${search ? "on" : "off"}`);
+  show(ownButton, !!own, `Your tools: ${own ? `${own.length} on` : "off"}`);
+  $("[data-stays]")?.toggleAttribute("hidden", !!(search || own));
 }
 webButton?.addEventListener("click", async () => (await loadWebView()).openWeb({
   state: webState, chat: active, model: models.find((m) => m.id === active.model), models, standard: store.defaultSearch(),
   changed() {
     renderWeb();
     save(active, "search");
+  },
+}));
+
+ownButton?.addEventListener("click", async () => (await import("./chat-own-view.js")).openOwn({
+  chat: active, model: models.find((m) => m.id === active.model), storage,
+  changed() {
+    renderWeb();
+    save(active, "own");
   },
 }));
 
@@ -1131,7 +1144,7 @@ async function reply(conversation, model, instead) {
     let streamed = false;
     // The gateway's metadata for this model (tool calling). It has none for one the person added.
     const full = catalog.find((m) => m.id === model.id) ?? { id: model.id, catalog: { features: model.tools ? ["tool-calling"] : [], capabilityResolution: null } };
-    const web = conversation.search && (await loadWebView()).webOrWhy({
+    const web = (conversation.search || conversation.own) && await (await loadWebView()).webOrWhy({
       chat: conversation, answer, model, storage, announce, ready: webReady, models, instructions: instructionsOf(conversation), signal: controller.signal,
       warn: (why) => fail(conversation, () => warn(why)),
       changed(working) {
@@ -1139,6 +1152,10 @@ async function reply(conversation, model, instead) {
         setPhase(working ? "writing" : "waiting");
         update();
         save(conversation);
+      },
+      keep() {
+        renderWeb();
+        save(conversation, "own");
       },
     });
     const { runChat } = await loadTurn();

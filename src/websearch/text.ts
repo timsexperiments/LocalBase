@@ -11,11 +11,16 @@ export interface PageText {
 }
 
 /**
- * Characters that show nothing: controls, direction marks, zero-width spaces, and the tag characters
- * that can spell out words only a model sees. Also half a character, which isn't text.
+ * Characters that show nothing: controls, and what Unicode says to ignore, such as direction marks, zero-width
+ * spaces, fillers, and the variation selectors and tags that can spell out words only a model sees. An emoji
+ * loses only its style. Also half a character, which isn't text.
  */
 const UNSEEN =
-  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\ufffe\uffff\p{Cs}\u{e0000}-\u{e0fff}]/gu
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufff9-\ufffb\ufffe\uffff\p{Cs}\p{Default_Ignorable_Code_Point}]/gu
+/** Braille with no dots: a space that isn't taken for one. */
+const BLANK = /\u2800/g
+
+const seen = (s: string): string => s.replace(UNSEEN, "").replace(BLANK, " ")
 
 /** The first max characters, and never half of one. */
 export const start = (s: string, max: number): string => {
@@ -23,9 +28,12 @@ export const start = (s: string, max: number): string => {
   return s.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)
 }
 
+/** Text as it was laid out, without what can't be seen. */
+export const visible = (s: string): string => seen(s.replace(/\r\n?/g, "\n"))
+
 /** One line of text, without what can't be seen, of at most max characters. */
 export const plainLine = (s: string, max: number): string => {
-  const line = s.replace(UNSEEN, "").replace(/\s+/g, " ").trim()
+  const line = seen(s).replace(/\s+/g, " ").trim()
   return line.length <= max ? line : start(line, max - 1).trimEnd() + "…"
 }
 
@@ -178,9 +186,7 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
 
 /** Text without what can't be seen, and with no more white space than its paragraphs need. */
 export const tidy = (s: string): string =>
-  s
-    .replace(/\r\n?/g, "\n")
-    .replace(UNSEEN, "")
+  visible(s)
     .replace(/[^\S\n]+/g, " ")
     .replace(/ ?\n ?/g, "\n")
     .replace(/\n{3,}/g, "\n\n")

@@ -34,6 +34,7 @@ import {
   userByEmail
 } from "../../src/auth/users.ts"
 import type { Store } from "../../src/store/handle.ts"
+import { addToolServer } from "../../src/store/tools.ts"
 import { run } from "../store/helpers.ts"
 import {
   attempt,
@@ -157,6 +158,60 @@ describe("invitations", () => {
     await run(inviteUser(st, email, ["chat"], B))
     expect(await permissionsOf(st, identity(A, "a", email))).toEqual([])
     expect(await permissionsOf(st, identity(B, "b", email))).toEqual(["inference:chat"])
+  })
+
+  test("removing someone drops the tool servers of whoever that keeps out, however they sign in", async () => {
+    const st = await storeWith(chatAndBoss())
+    const server = { name: "N", address: "https://n.example/", ownNetwork: false, header: "", secret: "s" }
+    const adds = (id: string, issuer = "", subject = "", email = "") =>
+      run(addToolServer(st.sql, { id, issuer, subject, email }, id, server, { tools: [], leftOut: 0 }))
+    const team = "https://team.cloudflareaccess.com"
+    const link = magicIssuer(TEST_ORIGIN)
+    for (const [email, issuer] of [
+      ["cloudflare@example.com", team],
+      ["shared@example.com", A],
+      ["other@example.com", B],
+      ["link@example.com", link]
+    ] as const)
+      await run(inviteUser(st, email, ["chat"], issuer))
+    const linkId = (await run(userByEmail(st.sql, "link@example.com"))).id
+    // Each signs in once. No session is kept of a Cloudflare Access sign-in, so none is made here.
+    await permissionsOf(st, identity(team, "c", "cloudflare@example.com"))
+    await permissionsOf(st, identity(A, "s", "shared@example.com"))
+    await permissionsOf(st, identity(B, "o", "other@example.com"))
+    await permissionsOf(st, identity(link, linkId, "link@example.com"))
+
+    // Their provider has given them another address since.
+    await adds("cloudflare, renamed", team, "c", "new@example.com")
+    await adds("shared", A, "s", "shared@example.com")
+    // Another provider vouches for the same address, and that person has no record of their own.
+    await adds("shared, elsewhere", B, "x", "shared@example.com")
+    // This one has, so removing the other leaves them in.
+    await adds("other, same address now", B, "o", "shared@example.com")
+    await adds("link", link, linkId, "link@example.com")
+    await adds("on this computer")
+    const left = async () =>
+      (await run(st.sql<{ id: string }>`SELECT id FROM tool_servers ORDER BY id`)).map((r) => r.id)
+
+    await run(removeUser(st, "cloudflare@example.com"))
+    expect(await left()).not.toContain("cloudflare, renamed")
+    expect(await permissionsOf(st, identity(B, "x", "shared@example.com"))).toEqual([])
+    await run(setUserStatus(st, "shared@example.com", "disabled"))
+    expect(await left()).toContain("shared")
+    await run(removeUser(st, "shared@example.com"))
+    await run(removeUser(st, "link@example.com"))
+    expect(await left()).toEqual(["on this computer", "other, same address now"])
+    expect(await permissionsOf(st, identity(B, "o", "shared@example.com"))).toEqual(["inference:chat"])
+
+    // Someone removed while the server was asked for its tools keeps none either.
+    await adds("too late", A, "s", "shared@example.com")
+    expect(await left()).not.toContain("too late")
+
+    // Without a policy nobody is kept out, so what they add stays.
+    await run(removeUser(st, "other@example.com"))
+    await run(clearPolicy(st))
+    await adds("let in again", A, "s", "shared@example.com")
+    expect(await left()).toEqual(["let in again", "on this computer"])
   })
 
   test("a removed or disabled address stays out through any provider, whatever a binding says", async () => {

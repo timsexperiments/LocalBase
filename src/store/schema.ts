@@ -247,11 +247,46 @@ const INITIAL: ReadonlyArray<string> = [
   `CREATE UNIQUE INDEX tts_custom_voices_name_key ON tts_custom_voices (name_key)`
 ]
 
-export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL]
+/**
+ * People's own tool servers, and what each offers. issuer, subject and email say who signed in to add one, so
+ * that it goes when that person is removed; they are "" for a key's.
+ */
+const TOOLS: ReadonlyArray<string> = [
+  `CREATE TABLE tool_servers (
+    id TEXT PRIMARY KEY NOT NULL,
+    owner TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    email TEXT NOT NULL,
+    name TEXT NOT NULL,
+    address TEXT NOT NULL,
+    own_network INTEGER NOT NULL,
+    header TEXT NOT NULL,
+    secret TEXT NOT NULL,
+    left_out INTEGER NOT NULL,
+    checked_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX tool_servers_owner ON tool_servers (owner)`,
+  // seen and allowed hold the digest a person last agreed to, and the one that runs without asking.
+  `CREATE TABLE tools (
+    server_id TEXT NOT NULL REFERENCES tool_servers (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    definition TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    is_on INTEGER NOT NULL,
+    seen TEXT NOT NULL,
+    allowed TEXT NOT NULL,
+    PRIMARY KEY (server_id, name)
+  )`
+]
+
+export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL, TOOLS]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
 
-const RECORD_VERSION = `INSERT INTO schema_version (id, version) VALUES (1, ${SCHEMA_VERSION})
+const recordVersion = (version: number) => `INSERT INTO schema_version (id, version) VALUES (1, ${version})
   ON CONFLICT (id) DO UPDATE SET version = excluded.version`
 
 const unrecognised = () =>
@@ -283,7 +318,7 @@ export const schemaVersion = Effect.fnUntraced(function* (sql: Sql) {
     })
   }
   const config = tables.find((t) => t.name === "config")?.sql
-  if (version === SCHEMA_VERSION && config && collapse(config) !== expectedDefinitions().get("table config")?.sql) {
+  if (config && collapse(config) !== expectedDefinitions(version).get("table config")?.sql) {
     return yield* unrecognised()
   }
   return version
@@ -296,21 +331,24 @@ export const migrate = Effect.fnUntraced(function* (sql: Sql) {
   for (const statement of MIGRATIONS.slice(version).flat()) {
     yield* sql.unsafe(statement).pipe(Effect.mapError(failed))
   }
-  yield* sql.unsafe(RECORD_VERSION).pipe(Effect.mapError(failed))
+  yield* sql.unsafe(recordVersion(SCHEMA_VERSION)).pipe(Effect.mapError(failed))
 })
 
-const apply = (db: Database) =>
+const apply = (db: Database, version: number) =>
   db.transaction(() => {
-    for (const statement of MIGRATIONS.flat()) db.run(statement)
-    db.run(RECORD_VERSION)
+    for (const statement of MIGRATIONS.slice(0, version).flat()) db.run(statement)
+    db.run(recordVersion(version))
   })()
 
-/** Creates an initialised database, readable by its owner only, at a path where there is none. */
-export const createDatabase = (path: string): void => {
+/**
+ * Creates an initialised database, readable by its owner only, at a path where there is none (tests: as
+ * an older version made it).
+ */
+export const createDatabase = (path: string, version = SCHEMA_VERSION): void => {
   fs.closeSync(fs.openSync(path, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600))
   const db = new Database(path)
   try {
-    apply(db)
+    apply(db, version)
   } finally {
     db.close()
   }
@@ -338,10 +376,11 @@ const isInternal = (d: Definition) => d.type === "table" && /^sqlite_(sequence|s
 const byKey = (rows: ReadonlyArray<Definition>): ReadonlyMap<string, Definition> =>
   new Map(rows.filter((d) => !isInternal(d)).map((d) => [`${d.type} ${d.name}`, { ...d, sql: collapse(d.sql) }]))
 
-const expectedDefinitions = (): ReadonlyMap<string, Definition> => {
+/** What a database of a version holds. */
+const expectedDefinitions = (version: number): ReadonlyMap<string, Definition> => {
   const db = new Database(":memory:")
   try {
-    apply(db)
+    apply(db, version)
     return byKey(db.query<Definition, []>(DEFINITIONS).all())
   } finally {
     db.close()
@@ -349,12 +388,13 @@ const expectedDefinitions = (): ReadonlyMap<string, Definition> => {
 }
 
 /**
- * How a database differs from the current schema, empty when it does not. It compares the statements
- * SQLite keeps and runs none of them, so it is safe on a database someone else made.
+ * How a database differs from the schema of its own version, empty when it does not. It compares the
+ * statements SQLite keeps and runs none of them, so it is safe on a database someone else made.
  */
 export const schemaDifferences = Effect.fnUntraced(function* (sql: Sql) {
+  const version = yield* schemaVersion(sql)
   const actual = byKey(yield* sql.unsafe<Definition>(DEFINITIONS))
-  const expected = expectedDefinitions()
+  const expected = expectedDefinitions(version)
   const differences: Array<string> = []
   for (const [key, want] of expected) {
     const have = actual.get(key)

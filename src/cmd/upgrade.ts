@@ -89,6 +89,12 @@ const ignoringHangup = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
   )
 }
 
+/** Said after each upgrade: this version can't know what the one it installs does to the database. */
+const GOING_BACK = [
+  "To go back: local-base upgrade rollback",
+  "That doesn't work once a version has changed the database, which the changelog says. Then it takes a backup made before the upgrade."
+]
+
 /** Swaps the candidate in and says how it went, whatever interrupts it: stopping half way leaves the gateway stopped. */
 const applyAndReport = (c: Ctx, e: Env, binary: string, cand: Candidate, ops: Ops | undefined) =>
   Effect.gen(function* () {
@@ -98,14 +104,14 @@ const applyAndReport = (c: Ctx, e: Env, binary: string, cand: Candidate, ops: Op
     yield* e.audit.upgrade("audit.upgrade-applied", Version, target, cand.sha256, applyOutcome(err))
     if (err !== undefined) {
       if (err instanceof SmokeFailed) {
-        c.error`To go back: local-base upgrade rollback`
+        for (const line of GOING_BACK) c.error`${line}`
         c.error`If that will not run: ${rollbackLine(binary)}`
       }
       return yield* Effect.fail(err)
     }
     c.info`Now running ${target}.`
     if (ops === undefined) c.info`No gateway was running here. To start one: local-base start`
-    c.info`To go back: local-base upgrade rollback`
+    for (const line of GOING_BACK) c.info`${line}`
     c.info`If that will not run: ${rollbackLine(binary)}`
     return { current: Version, target, signedBy: cand.keyId, rolledBack: false, changed: true }
   }).pipe(Effect.uninterruptible, ignoringHangup)
