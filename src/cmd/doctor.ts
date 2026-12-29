@@ -83,7 +83,7 @@ export const gpuLines = (s: Specs, gpus: ReadonlyArray<GPUMemory>, unusable?: st
         "Placement: CUDA_VISIBLE_DEVICES names no GPU here, so chat models run on the CPU. Set it to a GPU's number or UUID."
       )
     } else if (unusable !== undefined) {
-      lines.push(`Placement: chat and embedding models run on the CPU. ${cannotUse(unusable)}`)
+      lines.push(`Placement: chat, embedding and transcription models run on the CPU. ${cannotUse(unusable)}`)
     } else if (s.nvidiaGpus.length > 1) {
       lines.push(
         `Placement: LocalBase uses only one GPU${planned === undefined ? "" : `, GPU ${planned.index}`}. To use another, set CUDA_VISIBLE_DEVICES to its number or UUID.`

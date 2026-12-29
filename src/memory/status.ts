@@ -9,7 +9,7 @@ import type { Specs } from "./specs.ts"
  */
 export const hardwareStatus = (s: Specs, unusable?: string): string => {
   if (unusable !== undefined) {
-    return `⚠️ The engine can't use ${unusable}, so chat and embedding models run on the CPU, with ${s.ramGb} GiB of system memory.`
+    return `⚠️ The engine can't use ${unusable}, so chat, embedding and transcription models run on the CPU, with ${s.ramGb} GiB of system memory.`
   }
   if (s.osName === "Windows" && s.nvidiaGpus.length === 0)
     return "CPU inference. Start with a small model and check available RAM before loading larger models."

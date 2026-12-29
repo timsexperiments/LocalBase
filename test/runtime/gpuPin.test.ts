@@ -96,7 +96,17 @@ test.each([
   30_000
 )
 
-test("a media model starts only on the planned GPU", async () => {
+test("transcription runs on the CPU when Vulkan does not show the GPU, and says which driver to install", async () => {
+  setEnv({ GGML_FAKE_CAPABILITIES: WHISPER, GGML_FAKE_GPUS: vulkanGpus(first) })
+  const logs = capture()
+  const pinning = onPlannedGpu([a10], targetOn("whisper-server/v1", "vulkan"), true, command())
+  expect((await run(pinning.pipe(Effect.provide(logs.layer)))).args).toEqual(["-m", "x", "--no-gpu"])
+  const [told] = logs.events("runtime.gpu-not-usable")
+  expect(told?.message).toContain(a10.name)
+  expect(told?.message).toContain("NVIDIA's Vulkan driver")
+})
+
+test("a transcription model starts with the planned GPU, and without it", async () => {
   const { backend } = targetOn("whisper-server/v1", "vulkan")
   setEnv({ GGML_FAKE_CAPABILITIES: WHISPER, GGML_FAKE_GPUS: vulkanGpus(first) })
   const { s } = await newTestService(undefined, { gpus: Effect.succeed(gpus) })
@@ -104,5 +114,5 @@ test("a media model starts only on the planned GPU", async () => {
   s.d.gate = (id) => Effect.map(gate(id), (answer) => ({ ...answer, target: { ...answer.target!, backend } }))
   expect(await use(s, "a")).toBeUndefined()
   setEnv({ GGML_FAKE_GPUS: vulkanGpus(twin) })
-  expect(await use(s, "b")).toBeDefined()
+  expect(await use(s, "b")).toBeUndefined()
 }, 30_000)
