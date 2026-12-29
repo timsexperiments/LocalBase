@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Which directory is the root, what makes one, and who holds it. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import * as lease from "../../src/lease/lease.ts"
+import { gatewayPaths } from "../../src/root/lock.ts"
 import * as R from "../../src/root/root.ts"
 import { fullSync } from "../../src/safefile/safefile.ts"
 import {
@@ -163,98 +165,177 @@ test("a directory that isn't a root is refused, and left as it was", () => {
 })
 
 const deadPID = () => Bun.spawnSync(["true"]).pid
+const PROBE = join(import.meta.dir, "../lease/probe.ts")
+
+/** Has another process hold a lock until the test is done. */
+const heldElsewhere = async (path: string) => {
+  fs.mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 })
+  const p = Bun.spawn(["bun", PROBE, "hold", path], { stdout: "pipe" })
+  const { value } = await p.stdout.getReader().read()
+  const [said, child] = Buffer.from(value ?? [])
+    .toString()
+    .trim()
+    .split(" ")
+  expect(said).toBe("held")
+  holders.push(() => (p.kill("SIGKILL"), process.kill(Number(child), "SIGKILL"), p.exited))
+  return p
+}
+const holders: Array<() => Promise<unknown>> = []
+afterEach(() => Promise.all(holders.splice(0).map((end) => end())))
 
 describe("a root whose operation lease is held by", () => {
-  const live: Array<Bun.Subprocess> = []
-  afterEach(() => live.splice(0).forEach((p) => p.kill()))
-  const livePID = () => {
-    const p = Bun.spawn(["sleep", "60"])
-    live.push(p)
-    return p.pid
+  const paths = (dir: string) => {
+    const base = join(testEnv["XDG_RUNTIME_DIR"] ?? "", "local-base", R.hash(dir) + ".operation")
+    return { lock: base + ".db", record: base + ".json", older: base + ".lock" }
   }
-  const record = (root: string, pid: number, operation: string) =>
-    JSON.stringify({
-      version: 1,
-      operationId: "0e1f6f2c-0000-4000-8000-000000000001",
-      operation,
-      root,
-      rootHash: R.hash(root),
-      pid,
-      startedAt: "2026-11-07T00:00:00.000Z"
-    })
 
-  test.each<[string, ((root: string) => string) | undefined, { restoring: boolean; inUse: boolean }]>([
-    ["nobody", undefined, { restoring: false, inUse: false }],
-    ["a restore that died", (r) => record(r, deadPID(), "restore"), { restoring: false, inUse: false }],
-    ["another process's restore", (r) => record(r, livePID(), "restore"), { restoring: true, inUse: true }],
-    ["another process's work", (r) => record(r, livePID(), "configure"), { restoring: false, inUse: true }],
-    ["this process's restore", (r) => record(r, process.pid, "restore"), { restoring: true, inUse: false }],
-    ["someone unreadable", () => "{ not json", { restoring: false, inUse: true }]
-  ])("%s", (_, body, want) => {
+  test.each<[string, string, { restoring: boolean; inUse: boolean }]>([
+    ["another process's restore", "restore", { restoring: true, inUse: true }],
+    ["another process's work", "configure", { restoring: false, inUse: true }],
+    ["someone who didn't say who", "", { restoring: false, inUse: true }]
+  ])("%s", async (_, operation, want) => {
     const dir = tempDir()
-    if (body !== undefined) {
-      const lock = join(testEnv["XDG_RUNTIME_DIR"] ?? "", "local-base", `${R.hash(dir)}.operation.lock`)
-      plant(join(lock, "owner.json"), 0o600, body(dir))
-    }
+    const p = await heldElsewhere(paths(dir).lock)
+    if (operation !== "") plant(paths(dir).record, 0o600, JSON.stringify({ pid: p.pid, operation }))
     expect({ restoring: ok(R.restoreRunning(dir)), inUse: ok(R.inUse(dir)) }).toEqual(want)
+  })
+
+  test("nobody, whatever the last one's record says", () => {
+    const dir = tempDir()
+    const free = { restoring: false, inUse: false }
+    const now = () => ({ restoring: ok(R.restoreRunning(dir)), inUse: ok(R.inUse(dir)) })
+    expect(now()).toEqual(free)
+    plant(paths(dir).record, 0o600, JSON.stringify({ pid: process.pid, operation: "restore" }))
+    expect(now()).toEqual(free)
+  })
+
+  test("this process's restore, which isn't in its own way", () => {
+    const dir = tempDir()
+    const held = ok(lease.acquireOperation(dir, "restore"))
+    expect({ restoring: ok(R.restoreRunning(dir)), inUse: ok(R.inUse(dir)) }).toEqual({ restoring: true, inUse: false })
+    ok(held.release)
   })
 })
 
 describe("the gateway's lock", () => {
   const locked = (port = 28390) => {
     const r = new R.Root(newRoot())
-    const lockDir = join(r.dir, "runtime", "gateway.lock")
-    const ownerFile = join(lockDir, "owner.json")
-    return {
-      r,
-      lockDir,
-      ownerFile,
-      release: ok(R.lockAs(r, "127.0.0.1", port, "", "")),
-      damage: () => fs.writeFileSync(ownerFile, "{ not json"),
-      age: () => fs.utimesSync(lockDir, new Date(0), new Date(0))
-    }
+    return { r, ...gatewayPaths(r.dir), release: ok(R.lockAs(r, "127.0.0.1", port, "", "")) }
+  }
+  /** A root whose gateway was killed. */
+  const killed = () => {
+    const l = locked()
+    const said = fs.readFileSync(l.record, "utf8")
+    ok(l.release)
+    fs.writeFileSync(l.record, said)
+    return l
   }
 
   test("goes to one gateway, and names it until it's released", () => {
-    const { r, lockDir, release } = locked()
+    const { r, record, release } = locked()
     expect(R.ownerState(r)).toMatchObject({ state: "active", owner: { pid: process.pid, port: 28390 } })
     expect(r.instance?.instanceToken).toBe(R.ownerState(r).owner?.instanceToken ?? "missing")
     expect(fail(R.lock(r, "127.0.0.1", 1)).message).toBe(
       `another LocalBase gateway (pid ${process.pid}) is serving ${r.dir}`
     )
     ok(release)
-    expect([fs.existsSync(lockDir), R.ownerState(r).state]).toEqual([false, "missing"])
+    expect([fs.existsSync(record), R.ownerState(r).state]).toEqual([false, "missing"])
   })
 
-  test("that was taken over survives the first owner's release", () => {
-    const { r, lockDir, release, damage, age } = locked()
-    damage()
-    age()
+  test("released twice leaves the next gateway's alone", () => {
+    const { r, release } = locked()
+    ok(release)
     const releaseSecond = ok(R.lockAs(r, "127.0.0.1", 28391, "", ""))
     ok(release)
     expect(R.ownerState(r)).toMatchObject({ state: "active", owner: { port: 28391 } })
     ok(releaseSecond)
-    expect(fs.existsSync(lockDir)).toBe(false)
   })
 
-  test("that can't be read may be one being made: it isn't taken, nor released", () => {
-    const { r, lockDir, ownerFile, release, damage } = locked()
-    damage()
-    expect(R.ownerState(r).state).toBe("invalid")
-    expect(fail(R.lock(r, "127.0.0.1", 1)).message).toBe(`another LocalBase gateway is starting on ${r.dir}`)
-    fs.rmSync(ownerFile)
-    expect(R.ownerState(r).state).toBe("unknown")
+  test("isn't taken from a gateway that hasn't said who it is", async () => {
+    const r = new R.Root(newRoot())
+    await heldElsewhere(gatewayPaths(r.dir).lock)
+    expect(R.ownerState(r)).toMatchObject({ state: "unknown", owner: undefined })
+    expect((await run(Effect.flip(R.lock(r, "127.0.0.1", 1)))).message).toBe(
+      `another LocalBase gateway is serving ${r.dir}`
+    )
+    expect(await run(R.inUse(r.dir))).toBe(true)
+  })
+
+  test("of a killed gateway is stale though its process id lives on, and goes to the next at once", () => {
+    const { r } = killed()
+    expect(R.ownerState(r)).toMatchObject({ state: "stale", owner: { pid: process.pid } })
+    expect(ok(R.inUse(r.dir))).toBe(false)
+    const release = ok(R.lock(r, "127.0.0.1", 28393))
+    expect(R.ownerState(r)).toMatchObject({ state: "active", owner: { port: 28393 } })
     ok(release)
-    expect(fs.existsSync(lockDir)).toBe(true)
   })
 
-  test("of a dead gateway is stale, and can be cleared", () => {
-    const { r, ownerFile } = locked()
-    const owner = R.ownerState(r).owner
-    fs.writeFileSync(ownerFile, JSON.stringify({ ...owner, pid: deadPID() }))
-    expect(R.ownerState(r).state).toBe("stale")
+  test("of a killed gateway can be cleared, but not a running one's", () => {
+    const { r } = killed()
     ok(R.clearStale(r))
     expect(R.ownerState(r).state).toBe("missing")
+    const release = ok(R.lock(r, "127.0.0.1", 28394))
+    ok(R.clearStale(r))
+    expect(R.ownerState(r).state).toBe("active")
+    ok(release)
+  })
+
+  test("of a gateway that can't say who it is isn't kept", () => {
+    const r = new R.Root(newRoot())
+    fs.mkdirSync(join(gatewayPaths(r.dir).record, "in-the-way"), { recursive: true })
+    fail(R.lock(r, "127.0.0.1", 1))
+    expect([R.ownerState(r).state, r.instance]).toEqual(["missing", undefined])
+  })
+
+  describe("of an older version", () => {
+    const older = (body: (dir: string) => string) => {
+      const r = new R.Root(newRoot())
+      const dir = gatewayPaths(r.dir).older
+      plant(join(dir, "owner.json"), 0o600, body(r.dir))
+      return { r, dir }
+    }
+    const record = (root: string, pid: number) =>
+      JSON.stringify({
+        version: 2,
+        instanceId: "i",
+        root,
+        rootHash: "h",
+        pid,
+        startedAt: "",
+        host: "",
+        port: 1,
+        instanceToken: "t"
+      })
+
+    test("is left to its gateway, and the refusal says to stop that first", () => {
+      const gateway = Bun.spawn(["bun", "-e", "await Bun.sleep(1e6)", "serve"])
+      holders.push(() => (gateway.kill(), gateway.exited))
+      const { r, dir } = older((root) => record(root, gateway.pid))
+      expect(R.ownerState(r)).toMatchObject({ state: "active", owner: { pid: gateway.pid } })
+      expect(fail(R.lock(r, "127.0.0.1", 1)).message).toContain(
+        `(pid ${gateway.pid}) is serving ${r.dir}. Stop it first`
+      )
+      expect(fail(R.lock(r, "127.0.0.1", 1)).message).toContain(`delete the folder ${dir}, then try again`)
+      expect([fs.existsSync(dir), ok(R.inUse(r.dir))]).toEqual([true, true])
+    })
+
+    test("isn't taken when it can't be read, and the refusal names the folder", () => {
+      const { r, dir } = older(() => "{ not json")
+      expect(R.ownerState(r).state).toBe("unknown")
+      expect(fail(R.lock(r, "127.0.0.1", 1)).message).toContain(`delete the folder ${dir}, then try again`)
+      expect(fs.existsSync(dir)).toBe(true)
+    })
+
+    test.each([
+      ["is dead", deadPID],
+      // This process, which is a test run and no gateway.
+      ["has a process id that another program has now", () => process.pid]
+    ])("goes when its gateway %s", (_, pid) => {
+      const { r, dir } = older((root) => record(root, pid()))
+      expect(R.ownerState(r).state).toBe("missing")
+      ok(ok(R.lock(r, "127.0.0.1", 1)))
+      expect(fs.existsSync(dir)).toBe(false)
+    })
   })
 
   test("records a service only by both its id and its token", () => {

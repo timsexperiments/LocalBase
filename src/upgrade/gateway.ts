@@ -13,6 +13,7 @@ import { Manager, waitStopped } from "../service/manager.ts"
 import { installedInvocation } from "../service/service.ts"
 import { verifiedOwnerState } from "../service/status.ts"
 import { errorText } from "../shared/errors.ts"
+import { whileWaiting } from "../shared/waiting.ts"
 import type { Config, Store } from "../store/store.ts"
 import { classifyGateway, type GatewayFacts, readActivity, waitIdle } from "./decide.ts"
 import { type Ops, UpgradeError } from "./upgrade.ts"
@@ -136,12 +137,17 @@ export const managedOps = (target: Target, binary: string, args: ReadonlyArray<s
   return Effect.map(Manager.make, (manager): Ops => ({
     stop: Effect.gen(function* () {
       say("Stopping the gateway...")
-      yield* audit.serviceChange("stopped", manager.pause(root), ["purpose", "upgrade"], ["disabled", false])
+      yield* audit.serviceChange(
+        "stopped",
+        whileWaiting(say, "the gateway to stop", manager.pause(root)),
+        ["purpose", "upgrade"],
+        ["disabled", false]
+      )
       yield* waitStopped(root, backendPorts(config, args), portListening, 15_000)
     }),
     start: Effect.gen(function* () {
       say("Restarting through the service manager...")
-      yield* runSelf(binary, root, "restart")
+      yield* whileWaiting(say, "the gateway to restart", runSelf(binary, root, "restart"))
       // restart returns once the manager has taken it, which can be before the gateway listens.
       // Smoke would then fail on a release that is fine, and a gateway that never comes up has to
       // roll back.
