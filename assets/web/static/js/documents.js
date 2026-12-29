@@ -9,6 +9,8 @@
 // has ticked boxes, unsure when something typed into a form may be missing, and notes the codes of what
 // else there is to say of it. Or it fails with tooMuchText past room, in characters or bytes, and may say
 // where it was in `detail`. It stops at signal, and throws an error with a code from `says`.
+// One that can draw a section as a picture has draw(n), which gives { jpeg, covered }: covered is the share
+// of the section that pictures take up, and there is no jpeg when it is blank.
 
 const MiB = 1024 * 1024;
 const kinds = {
@@ -28,6 +30,13 @@ const MAX_BYTES = 50 * MiB, MAX_SECTIONS = 2000;
 // A document is untrusted. One can be made to keep its reader busy for ever, in one section or over many.
 const SECTION_MS = 30_000;
 const TOTAL_MS = 5 * 60_000;
+
+// A scan is a picture of a page. A model that sees can read it, slowly: a page can take half a minute on a
+// small computer, and its words have to fit in what the chat model takes.
+const MAX_SCANS = 10;
+const SCAN_MS = 5 * 60_000; // with loading the model
+// A page with fewer characters than this may be a scan with a stamp or a page number on it.
+const FEW = 200;
 
 const inFile = (text) => text.replace(/^[PS]/, (letter) => letter.toLowerCase());
 
@@ -50,6 +59,10 @@ const says = {
   partial: (name, pages) => `Some of the text ${pages ? `on ${inFile(pages)} of` : "in"} ${name} couldn’t be read.`,
   ticked: (name, pages) => `${name} has ticked boxes on ${inFile(pages)}. Which ones are ticked wasn’t read.`,
   unsure: (name) => `${name} is a form, and something typed into it may be missing.`,
+  seen: (name, pages, { see }, many) => `${pages} of ${name} ${many ? "are scans" : "is a scan"}, read by ${see.name}. It can get words wrong, and above all numbers. Check what matters in the file itself.`,
+  unseen: (name, pages, { see }, many) => `${pages} of ${name} ${many ? "are scans, which weren’t" : "is a scan, which wasn’t"} read. ${see.advice}`,
+  over: (name, pages, _, many) => `${pages} of ${name} ${many ? "weren’t" : "wasn’t"} read. LocalBase reads up to ${MAX_SCANS} scanned pages of a file. For the rest, make a smaller PDF of them.`,
+  scans: (name, _, { see }) => `${name} is a scan, which is pictures of pages. ${see.advice}`,
   hidden: (name, pages, _, many) => `${pages} of ${name} ${many ? "are" : "is"} hidden, and ${many ? "were" : "was"} read too.`,
   charts: (name, pages) => `${name} has charts or diagrams${pages && ` on ${inFile(pages)}`}. The words in them weren’t read.`,
   equations: (name, pages) => `${name} has equations${pages && ` on ${inFile(pages)}`} that can’t be written as text. Each is marked [equation left out].`,
@@ -108,10 +121,12 @@ const askOnPage = async (...asked) => (await import("./document-password.js")).a
  * tells a mark from words of the document that look like one.
  * Throws the reason it can't be used, or signal's own when that stopped it.
  * onProgress gets the section being read, 0 until the first, how many there are and what one is called.
+ * `see` is for scanned pages: { name, read(jpeg, signal) } of a model that reads them, giving { text, partial },
+ * or { advice }, which says how to have them read.
  */
-export async function readDocument(file, { maxBytes, signal, onProgress, askPassword = askOnPage }) {
+export async function readDocument(file, { maxBytes, signal, onProgress, askPassword = askOnPage, see }) {
   const { name } = file;
-  const kind = kindOf(file);
+  const kind = { ...kindOf(file), see };
   const unit = kind.section?.toLowerCase() ?? "";
   if (kind.old) throw new Error(says.old(name, null, kind));
   if (file.size > MAX_BYTES) throw new Error(says.tooLarge(name, MAX_BYTES));
@@ -150,11 +165,37 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
     const called = (n) => (names ? `“${names[n - 1]}”` : `${n}`);
 
     const encoder = new TextEncoder();
-    const deadline = Date.now() + TOTAL_MS;
+    let deadline = Date.now() + TOTAL_MS;
     const sections = [];
-    const found = { noText: [], partial: [], ticked: [], unsure: [], hidden: [...(reader.hidden ?? [])], charts: [], equations: [], unsaved: [], unread: [] }; // in which sections
+    const found = { seen: [], unseen: [], over: [], noText: [], partial: [], ticked: [], unsure: [], hidden: [...(reader.hidden ?? [])], charts: [], equations: [], unsaved: [], unread: [] }; // in which sections
     const { noText, unread } = found;
     let all = "", bytes = 0;
+
+    /** The picture of a section that is a scan, if it is one. */
+    const scanOf = async (n, text) => {
+      if (!see || !reader.draw || text.length >= FEW) return;
+      const { jpeg, covered } = await reader.draw(n).catch((e) => {
+        halt.signal.throwIfAborted();
+        if (e?.code) throw e; // the worker has ended
+        return {};
+      });
+      // One without any text can also have its words as drawings.
+      return !text || covered > 0.5 ? jpeg : undefined;
+    };
+    /** Has the model read a scan. That takes as long as it takes, and not from the time for the file. */
+    const readScan = async (jpeg) => {
+      const from = Date.now();
+      allow(SCAN_MS);
+      try {
+        return await see.read(jpeg, halt.signal);
+      } catch (e) {
+        halt.signal.throwIfAborted();
+        throw new Error(e.message); // its code isn't one of ours
+      } finally {
+        pause();
+        deadline += Date.now() - from;
+      }
+    };
     for (let n = 1; n <= count; n++) {
       allow(Math.min(SECTION_MS, deadline - Date.now()));
       if (kind.section) onProgress?.(n, count, unit);
@@ -165,9 +206,26 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
         text = read.text;
         for (const code of ["ticked", "unsure", "hidden"]) if (read[code]) found[code].push(n);
         for (const code of read.notes ?? []) found[code].push(n);
-        if (text && read.partial) {
+        let { partial } = read;
+        const left = see?.read ? found.over : found.unseen; // where a scan goes that isn't read
+        const enough = left.length >= MAX_SCANS; // the rest aren't drawn to see whether they are scans
+        const scan = enough ? !text : await scanOf(n, text);
+        if (scan && (!see.read || found.seen.length === MAX_SCANS)) {
+          left.push(n);
+          if (left.length === MAX_SCANS && !sections.length) throw { code: "scans" };
+          mark = ": a scan, not read";
+        } else if (scan) {
+          const seen = await readScan(scan);
+          if (seen.text) {
+            found.seen.push(n);
+            partial ||= seen.partial;
+            mark = ": a scan, read by a model that can get words and numbers wrong";
+            text = [text, seen.text].filter(Boolean).join("\n\n");
+          }
+        }
+        if (text && partial) {
           found.partial.push(n);
-          mark = ": some of its text could not be read";
+          mark += `${mark ? "," : ":"} some of its text could not be read`;
         }
       } catch (e) {
         halt.signal.throwIfAborted();
@@ -191,10 +249,11 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
     }
     if (unread.length === count) throw { code: "damaged" };
     if (unread.length + noText.length === count) throw { code: "empty" };
+    if (found.unseen.length && !sections.length) throw { code: "scans" };
     const list = (numbers) => (!kind.section ? "" : names ? nameList(kind.section, numbers.map(called)) : sectionList(kind.section, numbers));
     const notes = Object.entries(found).filter(([, numbers]) => numbers.length)
       .map(([code, numbers]) => says[code](name, list(numbers), kind, numbers.length > 1));
-    return { text: all, sections, notes };
+    return { text: all, sections, notes, scanned: found.seen.length > 0 };
   } catch (e) {
     halt.signal.throwIfAborted();
     throw e instanceof Error && !e.code ? e : new Error((says[e?.code] ?? says.damaged)(name, e?.detail, kind));

@@ -31,6 +31,6 @@ export async function open(data, { signal, askPassword }) {
     if (typed === null) throw coded("password");
     return typed;
   };
-  const { opened, read, close } = await openInWorker("document-pdf-worker", { open: data }, { signal, answer });
-  return { count: opened, read, close };
+  const { opened, read, draw, close } = await openInWorker("document-pdf-worker", { open: data }, { signal, answer });
+  return { count: opened, read, draw, close };
 }

@@ -1032,7 +1032,7 @@ async function attach(files) {
       mine.abort();
       input.focus();
     });
-    const { added, notes } = await readAttachments(files, model, draft, { retained, signal: mine.signal, onProgress });
+    const { added, notes } = await readAttachments(files, model, draft, { retained, models, signal: mine.signal, onProgress });
     if (mine !== reading) return;
     draft = [...draft, ...added];
     announce(`Attached ${added.map((a) => a.name).join(", ")}`);

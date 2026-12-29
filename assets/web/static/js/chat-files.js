@@ -1,5 +1,6 @@
 // Reads the files chosen in Chat into attachments. chat.js loads this with the first file.
 import { attachmentError, attachmentLimits, attachmentStorageError, encodedBytes, imageTypes, supports, textExtensions } from "./attachments.js";
+import { api } from "./tools.js";
 import { bytesOf, isDocument, readDocument } from "./documents.js";
 
 function imageMime(bytes) {
@@ -9,11 +10,32 @@ function imageMime(bytes) {
   return null;
 }
 
+const sees = (inputs) => inputs?.includes("image");
+
+/** For a PDF's scanned pages: the chat's model when it sees, or what to do about one that doesn't. */
+async function reading(model, models) {
+  if (supports(model, "image")) return {
+    name: model.name,
+    read: async (...page) => (await import("./read-picture.js")).readPicture(model.id, ...page),
+  };
+  const ready = models.filter((m) => m.ready && sees(m.inputs));
+  const chosen = `${model.name} can’t see pictures.`;
+  if (ready.length) return { advice: `${chosen} To have them read, choose ${ready[0].name} for this chat and attach the file again.` };
+  let smallest;
+  try {
+    const { data } = await (await api("/_localbase/models")).json();
+    smallest = data.filter((m) => m.type === "chat" && sees(m.catalog.modalities.input)).toSorted((a, b) => a.catalog.storageBytes - b.catalog.storageBytes)[0];
+  } catch {
+    // The advice goes without a name.
+  }
+  return { advice: `${chosen} To have them read, get one that can under Models${smallest ? `, such as ${smallest.name}` : ""}.` };
+}
+
 /**
  * Reads chosen files into attachments, or throws the reason they can't be used. `retained` is what the
  * chat's earlier messages hold. Notes say what isn't in an attachment, and are to be shown.
  */
-export async function readAttachments(files, model, existing, { retained = [], signal, onProgress } = {}) {
+export async function readAttachments(files, model, existing, { retained = [], models = [], signal, onProgress } = {}) {
   if (files.length + existing.length > attachmentLimits.count) throw new Error("Attach up to 4 files per message.");
   const added = [], notes = [];
   for (const file of files) {
@@ -25,11 +47,14 @@ export async function readAttachments(files, model, existing, { retained = [], s
     if (!image && isDocument(file)) {
       const read = await readDocument(file, {
         maxBytes: attachmentLimits.textBytes,
+        see: extension === "pdf" || file.type === "application/pdf" ? await reading(model, models) : undefined,
         signal,
         onProgress: (...at) => onProgress?.(file.name, ...at),
       });
       notes.push(...read.notes);
-      added.push({ ...identity, size: encodedBytes(read.text), text: read.text });
+      // Said in the name, which stays with the file, that a model read it.
+      const name = read.scanned ? `${file.name} (read from a scan)` : file.name;
+      added.push({ ...identity, name, size: encodedBytes(read.text), text: read.text });
     } else {
       if (!image && !textExtensions.includes(extension))
         throw new Error("Choose a PDF, a Word, Excel or PowerPoint file, or a UTF-8 text or code file.");

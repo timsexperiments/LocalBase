@@ -1,12 +1,12 @@
 // Runs a document's reader in a worker of its own that ends with the file. The page sends the worker
-// { open: bytes, … } and then { read: section, room }, one at a time. The worker answers with { done } or
+// { open: bytes, … } and then { read: section, room } or { draw: section }, one at a time. The worker answers with { done } or
 // { failed: code, detail }. Meanwhile it may send a { question }, and is sent its { answer }.
 
 export const coded = (code, detail) => Object.assign(new Error(code), { code, detail });
 
 /**
  * Starts the worker of this name with what it is to open. `answer` gives what it asks for, or throws why
- * the file can't be read. Gives { opened, read, close }, `opened` being the worker's answer.
+ * the file can't be read. Gives { opened, read, draw, close }, `opened` being the worker's answer.
  */
 export async function openInWorker(script, message, { signal, answer }) {
   const worker = new Worker(new URL(`./${script}.js`, import.meta.url), { type: "module" });
@@ -40,6 +40,7 @@ export async function openInWorker(script, message, { signal, answer }) {
     return {
       opened: await send(message, [message.open]),
       read: (n, room) => send({ read: n, room }),
+      draw: (n) => send({ draw: n }),
       close: () => stop(coded("")),
     };
   } catch (e) {
