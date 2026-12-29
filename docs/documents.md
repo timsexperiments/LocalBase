@@ -31,9 +31,11 @@ Your browser draws each scanned page and sends the picture to the chat's model o
 
 **Check what matters in the file itself.** A model can get words wrong, and above all numbers, and what it writes looks just as sure when it is wrong. The attachment is named "(read from a scan)", and each such page is marked for the model that answers you.
 
-- **What counts as a scan:** a page without text, or with fewer than 200 characters beside pictures that take up more than half of it, such as a scan with a stamp. Both its own text and what the model read are attached. A scan that already carries its words, as many scanning programs add them, isn't read again.
-- **Up to 10 scanned pages** are read from one file. For more, make a smaller PDF of the pages you need. A page takes from a few seconds to a minute, depending on your computer, and is stopped after five minutes. Cancel ends it at any time.
-- **Search doesn't read scans.** It says which pages have no text.
+- **What counts as a scan:** a page without text, or with only a stamp or a page number (under 100 characters) on a picture that takes up more than half of it. Both its own text and what the model read are attached. A scan that already carries its words, as many scanning programs add them, isn't read again.
+- **Other pages with a large picture**, such as slides with a background, or a scan with much typed on it, aren't sent to the model. Their own text is attached, and LocalBase says that they also hold a picture whose words weren't read. "Large" is a quarter of the page or more. A smaller picture isn't mentioned.
+- **Up to 10 scanned pages** are read from one file, and the rest are named. For more, make a smaller PDF of the pages you need. A page takes from a few seconds to a minute, depending on your computer, and is stopped after five minutes. Cancel ends it at any time.
+- **If the model fails on a page**, the pages it has read are kept. The rest are named, with the reason. To try again, remove the file and attach it once more.
+- **Search doesn't read scans.** It says which pages have no text, and which also hold a large picture.
 
 ## Limits
 
