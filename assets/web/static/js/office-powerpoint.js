@@ -33,7 +33,7 @@ export async function openPowerPoint(file, main) {
         const spoken = shapes(options, false);
         await file.read(notes, { child: (name) => (name === "spTree" ? spoken.handler : undefined) });
         const text = spoken.text();
-        if (text) texts.push(`Speaker notes:\n\n${text}`);
+        if (text) texts.push(`Speaker notes:\n${text}`);
       }
       return { text: clean(texts.filter(Boolean).join("\n\n")), hidden: options.hidden, notes: [...options.found] };
     },

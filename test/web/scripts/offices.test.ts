@@ -253,7 +253,7 @@ Only for its looks`
       header: "Harbour Trust"
     }
     expect((await word(docx(body, extras))).text).toBe(
-      "Low[^1] tide[^e1] [comment 1]\n\nIn a box\n\n[^1]: at noon\n\n[^e1]: by hand\n\nComments:\n\n[comment 1] Ana: sure?\n\nHeaders and footers:\n\nHarbour Trust"
+      "Low[^1] tide[^e1] [comment 1]\n\nIn a box\n\n[^1]: at noon\n\n[^e1]: by hand\n\nComments:\n[comment 1] Ana: sure?\n\nHeaders and footers:\nHarbour Trust"
     )
   })
 
@@ -449,7 +449,7 @@ describe("PowerPoint", () => {
       "pptx"
     )
     expect(texts.map(({ text, hidden }) => [text, hidden])).toEqual([
-      ["# Harbour plan\n\n- Open\n  - slowly\nplain\n\nSpeaker notes:\n\nSay hello.\nWave.", false],
+      ["# Harbour plan\n\n- Open\n  - slowly\nplain\n\nSpeaker notes:\nSay hello.\nWave.", false],
       ["1. one\n2. two\n\n| Boat | Length |\n| --- | --- |\n| Osprey | 12 |", true],
       ["", false]
     ])
@@ -459,7 +459,7 @@ describe("PowerPoint", () => {
     const box = "<p:notes xmlns:p='p' xmlns:a='a'><p:spTree>" + shape("Wave.") + "</p:spTree></p:notes>"
     const more = [{ name: "ppt/notesSlides/notesSlide1.xml", content: box }]
     const { texts } = await sections(pptx([{ shapes: shape("x"), notes: "" }], { more }), "pptx")
-    expect(texts[0].text).toBe("x\n\nSpeaker notes:\n\nWave.")
+    expect(texts[0].text).toBe("x\n\nSpeaker notes:\nWave.")
   })
 
   test("a slide that is missing doesn't take the others with it", async () => {

@@ -76,9 +76,9 @@ export const OFFICE_JOURNEYS: ReadonlyArray<Journey> = [
 
       const sent = await sendAndSee(tab)
       for (const text of [
-        "# Harbour rules\n\n1. Open the gate\n2. Count the boats\n\n| Boat | Length |\n| --- | --- |\n| Osprey | 12 m |\n\nHeaders and footers:\n\nHarbour Trust",
+        "# Harbour rules\n\n1. Open the gate\n2. Count the boats\n\n| Boat | Length |\n| --- | --- |\n| Osprey | 12 m |\n\nHeaders and footers:\nHarbour Trust",
         "[Sheet “Boats”]\n\n| | A | B |\n| --- | --- | --- |\n| 1 | Boat | Length |\n| 2 | Osprey | 12.5 |\n\n[Sheet “Ferries” (hidden)]",
-        "[Slide 1]\n\n# Welcome\n\n[Slide 2]\n\n# Harbour plan\n\n- Bring boots\n- Bring rope\n\nSpeaker notes:\n\nSay hello first."
+        "[Slide 1]\n\n# Welcome\n\n[Slide 2]\n\n# Harbour plan\n\n- Bring boots\n- Bring rope\n\nSpeaker notes:\nSay hello first."
       ])
         need(sent.includes(text), `the model was sent ${JSON.stringify(sent)}, without ${JSON.stringify(text)}`)
       const away = requests.filter((url) => !url.startsWith(gateway.base) && !/^(data|blob|about):/.test(url))
@@ -158,7 +158,6 @@ export const OFFICE_JOURNEYS: ReadonlyArray<Journey> = [
         await tab.evaluate(WATCH_FOR_WAITS)
         const choose = chooser(tab, dir, input)
         for (const [name, bytes] of Object.entries(hostile)) {
-          const from = performance.now()
           await choose(name, bytes)
           const holds = { "sparse.xlsx": "the far corner", "million.xlsx": "the last string" }[name]
           if (holds !== undefined) await tab.until(name, path === CHAT.path ? attached(name) : boxHas(holds))
@@ -168,10 +167,8 @@ export const OFFICE_JOURNEYS: ReadonlyArray<Journey> = [
               `["has too much text", "unpacks to far more", "is put together in a way", "has no text"].some((why) => ${errors}.includes("${name} " + why))`,
               30_000
             )
-          console.log(`${path} ${name}: ${bytes.length} bytes, ${Math.round(performance.now() - from)} ms`)
         }
         const waited = (await tab.evaluate("longestWait")) as number
-        console.log(`${path} stood still for at most ${Math.round(waited)} ms`)
         need(waited < 1000, `${path} stood still for ${Math.round(waited)} ms`)
       }
     }

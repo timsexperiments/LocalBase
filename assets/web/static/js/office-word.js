@@ -28,7 +28,7 @@ export async function openWord(file, main) {
         share = 1;
         const texts = [body.text()];
 
-        for (const [kind, type, title] of [["footnote", "footnotes", ""], ["endnote", "endnotes", ""], ["comment", "comments", "Comments:"]]) {
+        for (const [kind, type, title] of [["footnote", "footnotes", ""], ["endnote", "endnotes", ""], ["comment", "comments", "Comments:\n"]]) {
           const path = part(type), wanted = references[kind];
           if (!wanted.size || !path) continue;
           const notes = new Map();
@@ -44,7 +44,7 @@ export async function openWord(file, main) {
             },
           });
           const lines = [...wanted].filter(([id]) => notes.get(id)?.trim()).map(([id, mark]) => `${mark}${kind === "comment" ? "" : ":"} ${notes.get(id)}`);
-          if (lines.length) texts.push([title, ...lines].filter(Boolean).join("\n\n"));
+          if (lines.length) texts.push(`${title}${lines.join("\n\n")}`);
         }
 
         const edges = new Set();
@@ -55,7 +55,7 @@ export async function openWord(file, main) {
           await file.read(path, { child: (name) => (name === "hdr" || name === "ftr" ? edge.handler : undefined) });
           if (/[^\s\d]/.test(edge.text())) edges.add(edge.text()); // not just the page's number
         }
-        if (edges.size) texts.push(["Headers and footers:", ...edges].join("\n\n"));
+        if (edges.size) texts.push(`Headers and footers:\n${[...edges].join("\n\n")}`);
         return { text: clean(texts.filter(Boolean).join("\n\n")), partial: found.partial, notes: [...found.notes] };
       } catch (e) {
         if (e?.code === "tooMuchText") e.detail = { share };
