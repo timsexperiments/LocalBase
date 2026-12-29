@@ -107,7 +107,7 @@ export const runSuite = async (lab: Lab) => {
   if (part === "gallery")
     return showGallery(lab, matrixFromEnv([390, 1440]), await axeSource(join(lab.dir, "axe")), list("E2E_STATES"))
   const app = part === "people" ? nothing : await checkApp(lab, wants("journeys"), matrix)
-  const people = wants("people") ? await checkPeople(lab) : []
+  const people = wants("people") ? await checkPeople(lab, app.ledger) : []
 
   const results: Results = {
     ...app,

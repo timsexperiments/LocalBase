@@ -1918,7 +1918,7 @@ Which search service Chat uses.
 
 Set, test or turn off web search.
 
-The service is a SearXNG of your own with its JSON format on. `save` and `test` search it for one fixed word, and `save` keeps nothing when that fails. The address may be on this computer's network. The first time a caller with `access:manage` saves one, roles with every other permission get `web:search`.
+The service is a SearXNG of your own with its JSON format on. `save` and `test` search it for one fixed word, and `save` keeps nothing when that fails. The address may be on this computer's network. The first time a caller with `access:manage` saves one, roles that are older than `web:search` and hold every permission from before it get it.
 
 **Needs:** `system:manage`.
 

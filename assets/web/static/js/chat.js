@@ -54,9 +54,11 @@ async function refreshDefault() {
 // Conversations whose model the person chose in the picker (not saved).
 const picked = new Set();
 const webButton = $("[data-web-search]");
+const webState = form.dataset.web;
+const webReady = webState === "ready";
 let webView; // chat-web-view.js, once a chat has something from the web
 const loadWebView = async () => (webView ??= await import("./chat-web-view.js"));
-const fresh = (id = uuid()) => ({ id, title: "New chat", model: defaultModelId(), updated: Date.now(), search: webButton ? store.defaultSearch() : undefined, all: [], messages: [] });
+const fresh = (id = uuid()) => ({ id, title: "New chat", model: defaultModelId(), updated: Date.now(), search: webReady ? store.defaultSearch() : undefined, all: [], messages: [] });
 
 // --- state ----------------------------------------------------------------------
 
@@ -748,14 +750,14 @@ function setBusy() {
 
 function renderWeb() {
   if (!webButton) return;
-  const on = !!active.search;
+  const on = webReady && !!active.search;
   webButton.classList.toggle("text-accent", on);
   webButton.classList.toggle("bg-accent-soft", on);
   webButton.setAttribute("aria-label", `Web search: ${on ? "on" : "off"}`);
   $("[data-stays]")?.toggleAttribute("hidden", on);
 }
 webButton?.addEventListener("click", async () => (await loadWebView()).openWeb({
-  chat: active, model: models.find((m) => m.id === active.model), standard: store.defaultSearch(),
+  state: webState, chat: active, model: models.find((m) => m.id === active.model), models, standard: store.defaultSearch(),
   changed() {
     renderWeb();
     save(active, "search");
@@ -1131,7 +1133,7 @@ async function reply(conversation, model, instead) {
     // reply is plain text.
     const full = catalog.find((m) => m.id === model.id) ?? { id: model.id, catalog: { features: [], capabilityResolution: null } };
     const web = conversation.search && (await loadWebView()).webOrWhy({
-      chat: conversation, answer, model, storage, announce, ready: webButton, instructions: instructionsOf(conversation), signal: controller.signal,
+      chat: conversation, answer, model, storage, announce, ready: webReady, models, instructions: instructionsOf(conversation), signal: controller.signal,
       warn: (why) => fail(conversation, () => warn(why)),
       changed(working) {
         streamed = true;

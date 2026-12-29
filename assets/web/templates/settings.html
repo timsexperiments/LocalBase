@@ -64,6 +64,12 @@
   {{with .Token}}{{template "hf-token" .}}{{end}}
 
   {{with .WebSearch}}{{template "web-search" .}}{{end}}
+  {{if .SearchNeedsRole}}
+  <section id="web-search" aria-labelledby="web-search-title">
+    <h2 id="web-search-title" class="list-label">Web search</h2>
+    <div class="list-group"><p class="px-4 py-3 text-sm text-muted">Setting up web search needs <code>system:manage</code>, which your role doesn’t have. To add it, run this on the computer that runs LocalBase, with your role’s name: <code class="mt-1 block select-all wrap-anywhere">local-base access policy grant &lt;role&gt; --permissions system:manage</code></p></div>
+  </section>
+  {{end}}
 
   {{if and .Principal (not .NoAuth)}}
   <section aria-labelledby="account-title">
@@ -185,7 +191,7 @@
     </form>
   </div>
   <p id="web-search-help" class="mt-2 px-1 text-sm text-muted">Saving and testing search for the word “wikipedia”. In a chat, the service gets the search words and never the chat. It, and each web page read, sees this computer’s address. Use https unless it is on this computer or your own network. Who may search is set in Admin, with “Search the web in Chat”.</p>
-  {{with .Notice}}<p class="mt-2 px-1 text-sm font-semibold" role="status">{{.}}</p>{{end}}
+  {{with .Notice}}<p class="mt-2 px-1 text-sm font-semibold" role="status">{{.}}{{with $.Command}} <code class="mt-1 block select-all wrap-anywhere">{{.}}</code>{{end}}</p>{{end}}
   {{with .Error}}<p class="mt-2 px-1 text-sm font-semibold text-danger" role="alert">{{.}}</p>{{end}}
 </section>
 {{end}}

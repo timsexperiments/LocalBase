@@ -29,6 +29,9 @@ export const WEB_SEARCH_KEY = "web-search.address"
 /** Set once the roles that may do everything else were let search, so that it happens once. */
 export const WEB_SEARCH_ROLES_KEY = "web-search.roles"
 
+/** Which permissions each role has had a say on, by role id (auth/roleAge.ts). An older version ignores it. */
+export const ROLES_KNOWN_KEY = "access.roles-known"
+
 export interface SettingValue {
   readonly key: string
   readonly value: string
