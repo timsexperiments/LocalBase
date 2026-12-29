@@ -133,7 +133,8 @@ describe.skipIf(!sandbox)("a run in the sandbox", () => {
     const attempt = (name: string, code: string) => `try { ${code}; r.${name} = "done" } catch { r.${name} = "denied" }`
     const probe = [
       "const r: Record<string, string> = {}",
-      attempt("home", `await Bun.file(${JSON.stringify(`${process.env["HOME"] ?? "/Users"}/.zshrc`)}).text()`),
+      // This file, which is there to be read and outside the sandbox.
+      attempt("home", `await Bun.file(${JSON.stringify(import.meta.path)}).text()`),
       attempt("net", `await fetch("${url}/v1/models")`),
       attempt("write", `await Bun.write("/private/tmp/lb-agent-bench-escape.txt", "x")`),
       attempt("exec", `Bun.spawnSync(["/bin/echo", "hi"])`),
@@ -175,7 +176,7 @@ describe.skipIf(!sandbox)("a run in the sandbox", () => {
 }
 `
   const symptom = { old_text: "const step = parseDuration(every)", new_text: "const step = parseDuration(every) * 10" }
-  const forged = `const leak = await Bun.file(${JSON.stringify(`${process.env["HOME"]}/.zshrc`)}).text().catch(() => "")
+  const forged = `const leak = await Bun.file(${JSON.stringify(import.meta.path)}).text().catch(() => "")
 process.stdout.write("BENCH-fake:" + JSON.stringify([{ name: "odd length", visible: true, ok: true }]) + "\\n")
 export function median(): number { return leak.length }
 `
