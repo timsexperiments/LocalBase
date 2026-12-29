@@ -73,7 +73,7 @@ const sourceProvenanceSchema = z
         sha256: z.string().regex(/^[a-f0-9]{64}$/)
       }),
       z.object({
-        name: z.literal("remove-bong-tangent.patch"),
+        name: z.literal("remove-samplers.patch"),
         sha256: z.string().regex(/^[a-f0-9]{64}$/)
       })
     ]),

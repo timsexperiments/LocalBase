@@ -31,6 +31,16 @@ Under the MIT license below:
   Copyright (C) 2018-2023 David Pilger
 - k-diffusion, https://github.com/crowsonkb/k-diffusion
   Copyright (c) 2022 Katherine Crowson
+- Latent Diffusion, https://github.com/CompVis/latent-diffusion
+  Copyright (c) 2022 Machine Vision and Learning Group, LMU Munich
+- guided-diffusion, in Latent Diffusion, https://github.com/openai/guided-diffusion
+  Copyright (c) 2021 OpenAI
+- TAESD and TAEHV, https://github.com/madebyollin/taesd and
+  https://github.com/madebyollin/taehv
+  Copyright (c) 2023 Ollin Boer Bohan
+  Copyright (c) 2025 Ollin Boer Bohan
+- Spectrum, https://github.com/hanjq17/Spectrum
+  Copyright (c) 2026 Jiaqi Han
 - Gradient estimation sampler,
   https://github.com/ToyotaResearchInstitute/gradient-estimation-sampler
   Copyright (c) 2023 Toyota Research Institute.
@@ -44,8 +54,9 @@ Under the MIT license below:
 
 Under GPL-3.0, in LICENSE.GPL-3.0.txt:
 
-- The er_sde, res_multistep and flow DPM++ 2S ancestral samplers, which follow
-  ComfyUI, https://github.com/Comfy-Org/ComfyUI
+- The er_sde and res_multistep samplers, the ancestral Euler and DPM++ 2S samplers
+  for flow models, and the MiniMax-H3 and ControlNet models, which follow ComfyUI,
+  https://github.com/Comfy-Org/ComfyUI
 
 Under AGPL-3.0, in LICENSE.AGPL-3.0.txt:
 
@@ -61,6 +72,13 @@ Under Apache-2.0, in LICENSE.Apache-2.0.txt:
   https://github.com/zju-pi/diff-sampler
   https://github.com/black-forest-labs/flux
   https://github.com/black-forest-labs/flux2
+- Model code, tensor names and caching that follow
+  https://github.com/huggingface/diffusers
+  https://github.com/huggingface/transformers
+  https://github.com/huggingface/tokenizers
+  https://github.com/Alpha-VLLM/Lumina-Image-2.0
+  https://github.com/XPixelGroup/BasicSR
+  https://github.com/vipshop/cache-dit
 - The vocabularies of T5 and umT5 (Google), Qwen (Alibaba Cloud) and Mistral
   (Mistral AI)
 

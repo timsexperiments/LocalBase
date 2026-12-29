@@ -31,7 +31,7 @@ export const sourceIdentitySchema = z
         sha256: sha256Schema
       }),
       z.object({
-        name: z.literal("remove-bong-tangent.patch"),
+        name: z.literal("remove-samplers.patch"),
         sha256: sha256Schema
       })
     ])

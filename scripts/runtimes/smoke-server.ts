@@ -66,26 +66,35 @@ const sd = async (): Promise<Server> => {
     args: ["-m", inDirectory(model.file), "--listen-ip", "127.0.0.1", "--listen-port", PORT],
     health: "/",
     check: async () => {
-      const { schedulers } = (await fetch(`${ADDRESS}/sdcpp/v1/capabilities`, { headers: authorized(KEY) }).then(
-        (response) => response.json()
-      )) as { schedulers: ReadonlyArray<string> }
-      assert.ok(schedulers.includes("discrete") && !schedulers.includes("bong_tangent"), schedulers.join(" "))
-      const scheduler = "bong_tangent"
-      const inPrompt = `a cat <sd_cpp_extra_args>${JSON.stringify({ sample_params: { scheduler } })}</sd_cpp_extra_args>`
-      const requests: ReadonlyArray<readonly [string, object]> = [
-        ["/sdcpp/v1/img_gen", { prompt: "a cat", sample_params: { scheduler } }],
-        ["/sdapi/v1/txt2img", { prompt: "a cat", scheduler }],
-        ["/sdapi/v1/txt2img", { prompt: inPrompt }],
-        ["/v1/images/generations", { prompt: inPrompt }]
+      const { samplers, schedulers } = (await fetch(`${ADDRESS}/sdcpp/v1/capabilities`, {
+        headers: authorized(KEY)
+      }).then((response) => response.json())) as Record<"samplers" | "schedulers", ReadonlyArray<string>>
+      const names = [...samplers, ...schedulers]
+      assert.ok(names.includes("euler") && names.includes("discrete"), names.join(" "))
+      const removed = [
+        { name: "bong_tangent", native: "scheduler", sdapi: "scheduler" },
+        { name: "euler_cfg_pp", native: "sample_method", sdapi: "sampler_name" },
+        { name: "euler_a_cfg_pp", native: "sample_method", sdapi: "sampler_name" }
       ]
-      for (const [path, body] of requests) {
+      const requests = removed.flatMap(({ name, native, sdapi }) => {
+        assert.ok(!names.includes(name), names.join(" "))
+        const sample_params = { [native]: name }
+        const inPrompt = `a cat <sd_cpp_extra_args>${JSON.stringify({ sample_params })}</sd_cpp_extra_args>`
+        return [
+          { name, path: "/sdcpp/v1/img_gen", body: { prompt: "a cat", sample_params } },
+          { name, path: "/sdapi/v1/txt2img", body: { prompt: "a cat", [sdapi]: name } },
+          { name, path: "/sdapi/v1/txt2img", body: { prompt: inPrompt } },
+          { name, path: "/v1/images/generations", body: { prompt: inPrompt } }
+        ]
+      })
+      for (const { name, path, body } of requests) {
         const response = await fetch(ADDRESS + path, {
           method: "POST",
           body: JSON.stringify(body),
           headers: { ...authorized(KEY), "Content-Type": "application/json" }
         })
         assert.equal(response.status, 400, path)
-        assert.match(await response.text(), /bong_tangent scheduler is not in this build/, path)
+        assert.match(await response.text(), new RegExp(`the ${name} \\w+ is not in this build`), path)
       }
     }
   }

@@ -113,7 +113,7 @@ async function main() {
     "require-gpu-pci.patch",
     "precompiled-metal-library.patch",
     "require-key.patch",
-    "remove-bong-tangent.patch"
+    "remove-samplers.patch"
   ].map((name) => ({
     name,
     path: join(workspace, "scripts/runtimes/sd-patches", name)
@@ -139,10 +139,10 @@ async function main() {
   await $`c++ -std=c++17 -Wall -Wextra -Werror -pthread -I${join(sourcePath, "examples/server")} -isystem ${join(sourcePath, "thirdparty")} ${keyTest} -o ${keyTestBinary}`
   await $`${keyTestBinary}`
 
-  const schedulerTest = join(workspace, "scripts/runtimes/sd-patches/remove-bong-tangent.test.cpp")
-  const schedulerTestBinary = join(root, "remove-bong-tangent-test")
-  await $`c++ -std=c++17 -Wall -Wextra -Werror -I${join(sourcePath, "examples/server")} -isystem ${join(sourcePath, "thirdparty")} ${schedulerTest} -o ${schedulerTestBinary}`
-  await $`${schedulerTestBinary}`
+  const samplersTest = join(workspace, "scripts/runtimes/sd-patches/remove-samplers.test.cpp")
+  const samplersTestBinary = join(root, "remove-samplers-test")
+  await $`c++ -std=c++17 -Wall -Wextra -Werror -I${join(sourcePath, "examples/server")} -isystem ${join(sourcePath, "thirdparty")} ${samplersTest} -o ${samplersTestBinary}`
+  await $`${samplersTestBinary}`
 
   const platformFlags =
     process.platform === "linux"

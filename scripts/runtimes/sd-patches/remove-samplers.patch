@@ -1,0 +1,281 @@
+diff --git a/examples/server/removed_samplers.h b/examples/server/removed_samplers.h
+new file mode 100644
+index 0000000..821dc82
+--- /dev/null
++++ b/examples/server/removed_samplers.h
+@@ -0,0 +1,50 @@
++#pragma once
++
++#include <algorithm>
++#include <cctype>
++#include <string>
++
++#include "json.hpp"
++
++// LocalBase builds sd-server without the bong_tangent scheduler and the CFG++ samplers, because of the licenses of
++// the code they were ported from. sd-server ignores a name it doesn't know, so a request for one is refused here.
++inline bool localbase_refuses_sampling(const nlohmann::json& request, std::string& error_message) {
++    const auto names_removed = [&](const nlohmann::json& params) {
++        for (const char* key : {"scheduler", "sample_method", "sampler_name"}) {
++            const auto value = params.find(key);
++            if (value == params.end() || !value->is_string()) {
++                continue;
++            }
++            std::string name = value->get<std::string>();
++            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) {
++                return static_cast<char>(std::tolower(c));
++            });
++            for (const char* removed : {"bong_tangent", "euler_cfg_pp", "euler_a_cfg_pp"}) {
++                if (name == removed || name == std::string("k_") + removed) {
++                    const char* kind = std::string(key) == "scheduler" ? " scheduler" : " sampler";
++                    error_message    = "the " + std::string(removed) + kind + " is not in this build of sd-server";
++                    return true;
++                }
++            }
++        }
++        return false;
++    };
++    if (!request.is_object()) {
++        return false;
++    }
++    if (names_removed(request)) {
++        return true;
++    }
++    for (const char* key : {"sample_params", "high_noise_sample_params"}) {
++        const auto params = request.find(key);
++        if (params != request.end() && params->is_object() && names_removed(*params)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++// The same for the JSON that a prompt can carry in sd_cpp_extra_args.
++inline bool localbase_refuses_sampling(const std::string& extra_args, std::string& error_message) {
++    return localbase_refuses_sampling(nlohmann::json::parse(extra_args, nullptr, false), error_message);
++}
+diff --git a/examples/server/routes_openai.cpp b/examples/server/routes_openai.cpp
+index 0f12292..20c4a5b 100644
+--- a/examples/server/routes_openai.cpp
++++ b/examples/server/routes_openai.cpp
+@@ -1,3 +1,4 @@
++#include "removed_samplers.h"
+ #include "routes.h"
+ 
+ #include <algorithm>
+@@ -64,6 +65,9 @@ static bool build_openai_generation_request(const httplib::Request& req,
+     request.gen_params.batch_count = n;
+ 
+     std::string sd_cpp_extra_args_str = extract_and_remove_sd_cpp_extra_args(request.gen_params.prompt);
++    if (localbase_refuses_sampling(sd_cpp_extra_args_str, error_message)) {
++        return false;
++    }
+     if (!sd_cpp_extra_args_str.empty() && !request.gen_params.from_json_str(sd_cpp_extra_args_str)) {
+         error_message = "invalid sd_cpp_extra_args";
+         return false;
+@@ -206,6 +210,9 @@ static bool build_openai_edit_request(const httplib::Request& req,
+     }
+ 
+     std::string sd_cpp_extra_args_str = extract_and_remove_sd_cpp_extra_args(request.gen_params.prompt);
++    if (localbase_refuses_sampling(sd_cpp_extra_args_str, error_message)) {
++        return false;
++    }
+     if (!sd_cpp_extra_args_str.empty() && !request.gen_params.from_json_str(sd_cpp_extra_args_str)) {
+         error_message = "invalid sd_cpp_extra_args";
+         return false;
+diff --git a/examples/server/routes_sdapi.cpp b/examples/server/routes_sdapi.cpp
+index 699ba02..7e79956 100644
+--- a/examples/server/routes_sdapi.cpp
++++ b/examples/server/routes_sdapi.cpp
+@@ -1,3 +1,4 @@
++#include "removed_samplers.h"
+ #include "routes.h"
+ 
+ #include <algorithm>
+@@ -71,10 +72,6 @@ static enum sample_method_t get_sdapi_sample_method(std::string name) {
+         {"k_res_multistep", RES_MULTISTEP_SAMPLE_METHOD},
+         {"res 2s", RES_2S_SAMPLE_METHOD},
+         {"k_res_2s", RES_2S_SAMPLE_METHOD},
+-        {"euler_cfg_pp", EULER_CFG_PP_SAMPLE_METHOD},
+-        {"k_euler_cfg_pp", EULER_CFG_PP_SAMPLE_METHOD},
+-        {"euler_a_cfg_pp", EULER_CFG_PP_SAMPLE_METHOD},
+-        {"k_euler_a_cfg_pp", EULER_CFG_PP_SAMPLE_METHOD},
+     };
+     auto it = hardcoded.find(name);
+     return it != hardcoded.end() ? it->second : SAMPLE_METHOD_COUNT;
+@@ -142,6 +139,10 @@ static bool build_sdapi_img_gen_request(const json& j,
+     }
+ 
+     std::string sd_cpp_extra_args_str = extract_and_remove_sd_cpp_extra_args(request.gen_params.prompt);
++    if (localbase_refuses_sampling(j, error_message) ||
++        localbase_refuses_sampling(sd_cpp_extra_args_str, error_message)) {
++        return false;
++    }
+     if (!sd_cpp_extra_args_str.empty() && !request.gen_params.from_json_str(sd_cpp_extra_args_str)) {
+         error_message = "invalid sd_cpp_extra_args";
+         return false;
+diff --git a/examples/server/routes_sdcpp.cpp b/examples/server/routes_sdcpp.cpp
+index 503adfb..e02c260 100644
+--- a/examples/server/routes_sdcpp.cpp
++++ b/examples/server/routes_sdcpp.cpp
+@@ -1,3 +1,4 @@
++#include "removed_samplers.h"
+ #include "routes.h"
+ 
+ #include <algorithm>
+@@ -357,6 +358,9 @@ static bool parse_img_gen_request(const json& body,
+                                   ServerRuntime& runtime,
+                                   ImgGenJobRequest& request,
+                                   std::string& error_message) {
++    if (localbase_refuses_sampling(body, error_message)) {
++        return false;
++    }
+     request.gen_params = *runtime.default_gen_params;
+ 
+     refresh_lora_cache(runtime);
+@@ -384,6 +388,9 @@ static bool parse_vid_gen_request(const json& body,
+                                   ServerRuntime& runtime,
+                                   VidGenJobRequest& request,
+                                   std::string& error_message) {
++    if (localbase_refuses_sampling(body, error_message)) {
++        return false;
++    }
+     request.gen_params = *runtime.default_gen_params;
+     request.gen_params.ref_audios.clear();
+ 
+diff --git a/include/stable-diffusion.h b/include/stable-diffusion.h
+index 9bbf8c7..41e3af6 100644
+--- a/include/stable-diffusion.h
++++ b/include/stable-diffusion.h
+@@ -51,8 +51,6 @@ enum sample_method_t {
+     RES_MULTISTEP_SAMPLE_METHOD,
+     RES_2S_SAMPLE_METHOD,
+     ER_SDE_SAMPLE_METHOD,
+-    EULER_CFG_PP_SAMPLE_METHOD,
+-    EULER_A_CFG_PP_SAMPLE_METHOD,
+     EULER_GE_SAMPLE_METHOD,
+     DPMPP2M_SDE_SAMPLE_METHOD,
+     DPMPP2M_SDE_BT_SAMPLE_METHOD,
+@@ -73,7 +71,6 @@ enum scheduler_t {
+     SMOOTHSTEP_SCHEDULER,
+     KL_OPTIMAL_SCHEDULER,
+     LCM_SCHEDULER,
+-    BONG_TANGENT_SCHEDULER,
+     LTX2_SCHEDULER,
+     LOGIT_NORMAL_SCHEDULER,
+     FLUX2_SCHEDULER,
+diff --git a/src/pipeline/diffusion_engine.cpp b/src/pipeline/diffusion_engine.cpp
+index ecad31a..fba4b0d 100644
+--- a/src/pipeline/diffusion_engine.cpp
++++ b/src/pipeline/diffusion_engine.cpp
+@@ -2195,7 +2195,7 @@ sd::Tensor<float> StableDiffusionGGML::sample(const std::shared_ptr<DiffusionMod
+                                                                                        denoiser.get(),
+                                                                                        sigmas);
+ 
+-    bool needs_uncond_denoised = method == EULER_CFG_PP_SAMPLE_METHOD || method == EULER_A_CFG_PP_SAMPLE_METHOD;
++    bool needs_uncond_denoised = false;
+     // Spectrum cache is not supported for CFG++ samplers
+     if (needs_uncond_denoised) {
+         if (cache_runtime.spectrum_enabled) {
+diff --git a/src/pipeline/request.cpp b/src/pipeline/request.cpp
+index 2874bba..2a38a32 100644
+--- a/src/pipeline/request.cpp
++++ b/src/pipeline/request.cpp
+@@ -26,8 +26,6 @@ namespace sd::pipeline {
+         "Res Multistep",
+         "Res 2s",
+         "ER-SDE",
+-        "Euler CFG++",
+-        "Euler A CFG++",
+         "Euler GE",
+         "DPM++ (2M) SDE",
+         "DPM++ (2M) SDE BT",
+@@ -117,7 +115,6 @@ namespace sd::pipeline {
+                 case EULER_A_SAMPLE_METHOD:
+                 case DPMPP2S_A_SAMPLE_METHOD:
+                 case ER_SDE_SAMPLE_METHOD:
+-                case EULER_A_CFG_PP_SAMPLE_METHOD:
+                 case DPMPP2M_SDE_SAMPLE_METHOD:
+                 case DPMPP2M_SDE_BT_SAMPLE_METHOD:
+                     return 1.0f;
+diff --git a/src/runtime/denoiser.hpp b/src/runtime/denoiser.hpp
+index 6e6f22d..580b645 100644
+--- a/src/runtime/denoiser.hpp
++++ b/src/runtime/denoiser.hpp
+@@ -523,6 +523,7 @@ struct SmoothStepScheduler : SigmaScheduler {
+     }
+ };
+ 
++#if 0  // Not built: see examples/server/removed_samplers.h.
+ struct BongTangentScheduler : SigmaScheduler {
+     static constexpr float kPi = 3.14159265358979323846f;
+ 
+@@ -612,6 +613,8 @@ struct BongTangentScheduler : SigmaScheduler {
+     }
+ };
+ 
++#endif
++
+ struct KLOptimalScheduler : SigmaScheduler {
+     std::vector<float> get_sigmas(uint32_t n, float sigma_min, float sigma_max, t_to_sigma_t t_to_sigma) override {
+         std::vector<float> sigmas;
+@@ -1097,10 +1100,6 @@ struct Denoiser {
+                 LOG_INFO("get_sigmas with SmoothStep scheduler");
+                 scheduler = std::make_shared<SmoothStepScheduler>();
+                 break;
+-            case BONG_TANGENT_SCHEDULER:
+-                LOG_INFO("get_sigmas with bong_tangent scheduler");
+-                scheduler = std::make_shared<BongTangentScheduler>();
+-                break;
+             case KL_OPTIMAL_SCHEDULER:
+                 LOG_INFO("get_sigmas with KL Optimal scheduler");
+                 scheduler = std::make_shared<KLOptimalScheduler>();
+@@ -2662,6 +2661,7 @@ static sd::Tensor<float> sample_lms(denoise_cb_t model,
+     return x;
+ }
+ 
++#if 0  // Not built: see examples/server/removed_samplers.h.
+ static sd::Tensor<float> sample_euler_cfg_pp(denoise_cb_t model,
+                                              sd::Tensor<float> x,
+                                              const std::vector<float>& sigmas) {
+@@ -2710,6 +2710,8 @@ static sd::Tensor<float> sample_euler_ancestral_cfg_pp(denoise_cb_t model,
+     return x;
+ }
+ 
++#endif
++
+ // https://github.com/ToyotaResearchInstitute/gradient-estimation-sampler
+ static sd::Tensor<float> sample_gradient_estimation(denoise_cb_t model,
+                                                     sd::Tensor<float> x,
+@@ -2994,10 +2996,6 @@ static sd::Tensor<float> sample_k_diffusion(sample_method_t method,
+             return sample_tcd(model, std::move(x), sigmas, *noise_sampler, eta);
+         case LMS_SAMPLE_METHOD:
+             return sample_lms(model, std::move(x), sigmas, extra_args);
+-        case EULER_CFG_PP_SAMPLE_METHOD:
+-            return sample_euler_cfg_pp(model, std::move(x), sigmas);
+-        case EULER_A_CFG_PP_SAMPLE_METHOD:
+-            return sample_euler_ancestral_cfg_pp(model, std::move(x), sigmas, *noise_sampler, eta);
+         case EULER_GE_SAMPLE_METHOD:
+             return sample_gradient_estimation(model, std::move(x), sigmas, *noise_sampler, is_flow_denoiser, eta, extra_args);
+         default:
+diff --git a/src/stable-diffusion.cpp b/src/stable-diffusion.cpp
+index 5a56f40..95797fa 100644
+--- a/src/stable-diffusion.cpp
++++ b/src/stable-diffusion.cpp
+@@ -80,8 +80,6 @@ const char* sample_method_to_str[] = {
+     "res_multistep",
+     "res_2s",
+     "er_sde",
+-    "euler_cfg_pp",
+-    "euler_a_cfg_pp",
+     "euler_ge",
+     "dpm++2m_sde",
+     "dpm++2m_sde_bt",
+@@ -118,7 +116,6 @@ const char* scheduler_to_str[] = {
+     "smoothstep",
+     "kl_optimal",
+     "lcm",
+-    "bong_tangent",
+     "ltx2",
+     "logit_normal",
+     "flux2",
