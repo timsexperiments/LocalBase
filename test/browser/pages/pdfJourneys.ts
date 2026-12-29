@@ -11,6 +11,7 @@ import {
   hostilePdfs,
   JAPANESE,
   picturePdf,
+  picturesPdf,
   scanPdf,
   shiftJisPdf,
   textPdf,
@@ -196,7 +197,7 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
 
       answer = async () => undefined
       await choose("minutes.pdf", scanPdf())
-      await tab.until("the scan", attached("minutes.pdf (read from a scan)"), 30_000)
+      await tab.until("the scan", attached("minutes.pdfread from a scan"), 30_000)
       const note = "Pages 2–3 of minutes.pdf are scans, read by Qwen3.6"
       await tab.until("that a model read it", `${ERRORS}.includes(${JSON.stringify(note)})`)
       await tab.capture("chat-scan-read")
@@ -220,6 +221,34 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
         `[Page 3${mark}\n\nReceived 4 May\n\n${read}`
       ])
         need(sent.includes(text), `the model was sent ${JSON.stringify(sent)}, without ${JSON.stringify(text)}`)
+    }
+  },
+  {
+    name: "a page with a picture that wasn't read is told of, however little or much text it has",
+    run: async ({ tab, dir }) => {
+      await tab.open(`/app/chat?new=1&model=${SEEING}`)
+      await tab.until("the page", `!!document.querySelector("[data-attach-input]")`)
+      await tab.setScreen(320)
+      await chooser(
+        tab,
+        dir,
+        "[data-attach-input]"
+      )("a rather long name of a file from the county court.pdf", picturesPdf())
+      await tab.until("the file", `${ATTACHED}.length === 1`, 60_000)
+      const said = (await tab.evaluate(ERRORS)) as string
+      need(said.includes("Pages 2–5 of") && said.includes("are scans, read by"), `it said ${said}`)
+      need(said.includes("Pages 6–8 of") && said.includes("also hold pictures."), `it said ${said}`)
+      need(!/Pages? (1|9|10)\b/.test(said), `it said ${said}`)
+      const mark = `[...document.querySelectorAll("[data-attachments] li span")].find((s) => /^read from a scan/.test(s.textContent))`
+      need(
+        await tab.evaluate(`(() => {
+          const { left, right, width } = ${mark}.getBoundingClientRect();
+          return width > 0 && left >= 0 && right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
+        })()`),
+        "the mark of a scan isn't in sight at 320 pixels"
+      )
+      await tab.capture("chat-scan-narrow")
+      await tab.setScreen(390)
     }
   },
   {
