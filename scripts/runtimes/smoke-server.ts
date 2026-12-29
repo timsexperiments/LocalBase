@@ -1,5 +1,6 @@
 // Starts a built server the way the gateway does, and checks that it answers only the gateway's key.
-// whisper-server also transcribes a recording: on the CPU, or with --vulkan on a Vulkan device.
+// whisper-server also transcribes a recording: on the CPU, or with --vulkan on a Vulkan device. With --vulkan
+// tts-server must put its projector on the device it is told, not on the first.
 //   bun scripts/runtimes/smoke-server.ts <whisper-server|sd-server|tts-server> <binary> [--vulkan]
 import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -25,6 +26,7 @@ const inDirectory = (file: string) => join(directory, file)
 
 interface Server {
   readonly args: ReadonlyArray<string>
+  readonly env?: Readonly<Record<string, string>>
   readonly health: string
   readonly check?: (log: string) => Promise<void>
 }
@@ -82,9 +84,16 @@ const tts = async (): Promise<Server> => {
   await writeHollowModel(talker, inDirectory(talker.file))
   await writeHollowModel(projector, inDirectory(projector.file))
   const models = ["-m", inDirectory(talker.file), "-mm", inDirectory(projector.file)]
+  const args = ["--host", "127.0.0.1", "--port", PORT, "--offline", ...models, "-c", "512", "--no-repack"]
+  if (!vulkan) return { args, health: "/health" }
   return {
-    args: ["--host", "127.0.0.1", "--port", PORT, "--offline", ...models, "-c", "512", "--no-repack"],
-    health: "/health"
+    args: [...args, "--device", "Vulkan0", "-lv", "4"],
+    // The one device, listed twice.
+    env: { GGML_VK_VISIBLE_DEVICES: "0,0", MTMD_BACKEND_DEVICE: "Vulkan1" },
+    health: "/health",
+    check: async (log) => {
+      assert.equal(/CLIP using (\w+) backend/.exec(log)?.[1], "Vulkan1", "the projector is on the wrong device")
+    }
   }
 }
 
@@ -105,7 +114,12 @@ try {
     stdout: Bun.file(log),
     stderr: Bun.file(log),
     // Naming a device makes ggml accept the software one that Mesa provides.
-    env: { ...process.env, LOCALBASE_BACKEND_KEY: KEY, ...(vulkan ? { GGML_VK_VISIBLE_DEVICES: "0" } : {}) }
+    env: {
+      ...process.env,
+      LOCALBASE_BACKEND_KEY: KEY,
+      ...(vulkan ? { GGML_VK_VISIBLE_DEVICES: "0" } : {}),
+      ...server.env
+    }
   })
   const status = (init: RequestInit = {}) => fetch(ADDRESS + server.health, init).then((response) => response.status)
   try {

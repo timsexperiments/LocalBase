@@ -10,8 +10,8 @@ export type TtsPublicationTarget = z.infer<typeof ttsPublicationTargetSchema>
 // The call the release code makes. typeof fetch would also demand Bun's fetch.preconnect.
 export type Fetcher = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
 
-export const LLAMA_CPP_REVISION = "aee56b3abfeb134218fe5c496c329a1faac1ef28"
-export const LLAMA_CPP_SHA256 = "43ed9540769b26a2f180e60d0f14ffd2eaef7f844ab12b40f5b7b6fa37a2c387"
+export const LLAMA_CPP_REVISION = "0cae43063cf15170e91a2ff4d034da0ecef4a1b2"
+export const LLAMA_CPP_SHA256 = "5425569b37eb461bf82feba00f765fdb8624d7a0bf4719320282d6f0895f379f"
 
 const localSourceSchema = (name: string) => z.object({ name: z.literal(name), sha256: sha256Schema }).strict()
 
@@ -23,7 +23,7 @@ export const ttsSourceProvenanceSchema = z
       z
         .object({
           name: z.literal("llama.cpp"),
-          tag: z.literal("b10419"),
+          tag: z.literal("b10839"),
           revision: z.literal(LLAMA_CPP_REVISION),
           sha256: z.literal(LLAMA_CPP_SHA256),
           url: z.string().url()
