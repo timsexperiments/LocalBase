@@ -104,7 +104,7 @@
       <div id="{{.ID}}-files">
         {{if .Reason}}<p class="text-sm text-muted">{{.Reason}}{{if .TokenHint}} <a class="text-link" href="/app/settings#hf-token">Add a Hugging Face token</a>{{end}}</p>{{end}}
         {{if .CanShow}}
-        <form hx-post="/app/models/get/preview" hx-target="#{{.ID}}-files" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <form method="post" hx-post="/app/models/get/preview" hx-target="#{{.ID}}-files" hx-swap="outerHTML" hx-disabled-elt="find button">
           <input type="hidden" name="repo" value="{{.Hit.Repo}}"><input type="hidden" name="card" value="{{.ID}}">
           <button type="submit" class="btn btn-quiet">Show files</button>
         </form>
@@ -116,7 +116,7 @@
         {{range .Recipes}}
         <li class="grid gap-2 rounded-xl border border-bound p-3">
           <div class="min-w-0"><span class="font-semibold">{{.Label}}</span> <span class="text-sm text-muted">· {{.Facts}}</span>{{with .File}}<code class="mt-1 block text-xs wrap-anywhere">{{.}}</code>{{end}}</div>
-          <form hx-post="/app/models/get/recipe" hx-target="next .recipe-result" hx-swap="innerHTML" hx-disabled-elt="find button">
+          <form method="post" hx-post="/app/models/get/recipe" hx-target="next .recipe-result" hx-swap="innerHTML" hx-disabled-elt="find button">
             <input type="hidden" name="modelId" value="{{.ModelID}}">
             <button type="submit" class="btn btn-primary" {{if not .Installable}}disabled{{end}} title="{{if .Installable}}Installs the catalog entry with every file pinned by sha256.{{else}}This LocalBase version's catalog does not have this entry yet.{{end}}">Install LocalBase recipe</button>
           </form>
@@ -141,7 +141,7 @@
 <div class="hub-get{{if .Failure}} hub-get-failed{{end}}">
   {{if .Failure}}{{template "discover-failure" .Failure}}{{end}}
   {{if .Installing}}<a class="btn btn-quiet rounded-full" href="/app/welcome/getting?model={{.ModelID}}" hx-boost="false" aria-label="Installing {{.Repo}}. See its progress.">Installing…</a>
-  {{else}}<form hx-post="/app/models/get/add" hx-target="closest .hub-get" hx-swap="outerHTML" hx-disabled-elt="find button">
+  {{else}}<form method="post" hx-post="/app/models/get/add" hx-target="closest .hub-get" hx-swap="outerHTML" hx-disabled-elt="find button">
     <input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="card" value="{{.Card}}"><input type="hidden" name="selector" value="{{.Path}}" data-row-selector>
     <button type="submit" class="btn btn-quiet rounded-full px-5" aria-label="{{if .Failure}}Try {{.Repo}} again{{else}}Get {{.Repo}}{{end}}">{{if .Failure}}Try again{{else}}Get{{end}}</button>
   </form>{{end}}
@@ -151,7 +151,7 @@
 {{define "discover-preview-failed"}}
 <div id="{{.Card}}-files">
   {{template "discover-failure" .Failure}}
-  <form hx-post="/app/models/get/preview" hx-target="#{{.Card}}-files" hx-swap="outerHTML" hx-disabled-elt="find button">
+  <form method="post" hx-post="/app/models/get/preview" hx-target="#{{.Card}}-files" hx-swap="outerHTML" hx-disabled-elt="find button">
     <input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="card" value="{{.Card}}">
     <button type="submit" class="btn btn-quiet mt-2">Try again</button>
   </form>
@@ -161,7 +161,7 @@
 {{define "discover-files"}}
 <div id="{{.Card}}-files" class="discover-files">
   {{if not .Open}}<p class="mb-2 font-semibold">Or use a community file</p>{{end}}
-  <form class="grid gap-3" data-discover-form hx-post="/app/models/get/add" hx-target="#{{.Card}}-result" hx-disabled-elt="find button">
+  <form method="post" class="grid gap-3" data-discover-form hx-post="/app/models/get/add" hx-target="#{{.Card}}-result" hx-disabled-elt="find button">
     <input type="hidden" name="repo" value="{{.Repo}}">
     <p class="text-sm text-muted" data-no-choice {{if .Selected}}hidden{{end}}>No balanced download fits the available estimate. Choose a file below, or try a smaller model.</p>
     {{range .Choices}}

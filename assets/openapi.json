@@ -48,6 +48,10 @@
     {
       "name": "Voices",
       "description": "Custom speech voices, each from a consented recording."
+    },
+    {
+      "name": "Web search",
+      "description": "The person's own search service, and the pages it finds."
     }
   ],
   "paths": {
@@ -3176,6 +3180,219 @@
         }
       }
     },
+    "/_localbase/web-search": {
+      "get": {
+        "operationId": "getWebSearch",
+        "summary": "Which search service Chat uses",
+        "tags": ["Web search"],
+        "x-localbase-permission": "system:manage",
+        "x-localbase-stability": "unstable",
+        "responses": {
+          "200": {
+            "description": "The SearXNG address.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "address": {"type": ["string", "null"], "description": "Null while web search is off."}
+                  },
+                  "required": ["address"]
+                }
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      },
+      "post": {
+        "operationId": "setWebSearch",
+        "summary": "Set, test or turn off web search",
+        "tags": ["Web search"],
+        "description": "The service is a SearXNG of your own with its JSON format on. `save` and `test` search it for one fixed word, and `save` keeps nothing when that fails. The address may be on this computer's network. The first time a caller with `access:manage` saves one, roles with every other permission get `web:search`.",
+        "x-localbase-permission": "system:manage",
+        "x-localbase-stability": "unstable",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {"type": "string", "enum": ["save", "test", "clear"]},
+                  "address": {"type": "string", "maxLength": 2000, "description": "Defaults to the saved one."}
+                },
+                "required": ["action"]
+              }
+            }
+          },
+          "description": "At most 8 KiB."
+        },
+        "responses": {
+          "200": {
+            "description": "What is in force, or what was tested.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "address": {"type": ["string", "null"], "description": "Null while web search is off."},
+                    "results": {"type": "integer", "description": "How many results a test found."},
+                    "roles": {"type": "array", "items": {"type": "string"}, "description": "The roles that got `web:search` because of this."},
+                    "waiting": {"type": "boolean", "description": "True when no role was looked at yet, because the caller lacks `access:manage`."}
+                  },
+                  "required": ["address"]
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"},
+          "502": {
+            "description": "The search service failed: `web_search_unreachable`, `web_search_no_json` (its JSON format is off) or `web_search_failed`.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "503": {
+            "description": "The search service refuses more searches for now (`web_search_busy`), or the settings can't be read (`service_unavailable`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/_localbase/web-search/query": {
+      "post": {
+        "operationId": "searchWeb",
+        "summary": "Search the web",
+        "tags": ["Web search"],
+        "description": "The search service gets the words and nothing else. Neither they nor the results are logged or counted.",
+        "x-localbase-permission": "web:search",
+        "x-localbase-stability": "unstable",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": {"type": "string", "maxLength": 200}
+                },
+                "required": ["query"]
+              }
+            }
+          },
+          "description": "At most 8 KiB."
+        },
+        "responses": {
+          "200": {
+            "description": "At most eight public web pages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": {"type": "string"},
+                          "url": {"type": "string"},
+                          "snippet": {"type": "string"},
+                          "ref": {"type": "string", "description": "Reads the page, for an hour, for whoever searched."}
+                        },
+                        "required": ["title", "url", "snippet", "ref"]
+                      }
+                    }
+                  },
+                  "required": ["results"]
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"},
+          "409": {
+            "description": "No search service is set (`web_search_not_configured`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "502": {
+            "description": "The search service failed: `web_search_unreachable`, `web_search_no_json` (its JSON format is off) or `web_search_failed`.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "503": {
+            "description": "The search service refuses more searches for now (`web_search_busy`), or the settings can't be read (`service_unavailable`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        }
+      }
+    },
+    "/_localbase/web-search/page": {
+      "post": {
+        "operationId": "readWebPage",
+        "summary": "Read a page of the search results",
+        "tags": ["Web search"],
+        "description": "As text, up to 20,000 characters. An address can't be given, only a result's `ref`. The site sees this computer's address. Redirects to private addresses are refused, and robots.txt is respected.",
+        "x-localbase-permission": "web:search",
+        "x-localbase-stability": "unstable",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ref": {"type": "string"}
+                },
+                "required": ["ref"]
+              }
+            }
+          },
+          "description": "At most 8 KiB."
+        },
+        "responses": {
+          "200": {
+            "description": "The page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {"type": "string", "description": "Where its redirects ended."},
+                    "title": {"type": "string"},
+                    "text": {"type": "string"},
+                    "cut": {"type": "boolean", "description": "Only its start is here."}
+                  },
+                  "required": ["url", "title", "text", "cut"]
+                }
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"},
+          "400": {
+            "description": "The reference isn't one of your recent results (`web_page_not_a_result`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "409": {
+            "description": "No search service is set (`web_search_not_configured`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "422": {
+            "description": "The page can't be read: `web_page_blocked`, `web_page_not_text` or `web_page_failed`.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "getHealth",
@@ -5266,6 +5483,15 @@
           "voice_name_taken",
           "voice_not_found",
           "voice_not_supported",
+          "web_page_blocked",
+          "web_page_failed",
+          "web_page_not_a_result",
+          "web_page_not_text",
+          "web_search_busy",
+          "web_search_failed",
+          "web_search_no_json",
+          "web_search_not_configured",
+          "web_search_unreachable",
           "would_lock_out_admins"
         ]
       },
@@ -5988,6 +6214,7 @@
           "inference:transcription",
           "models:read",
           "models:manage",
+          "web:search",
           "keys:read",
           "keys:manage",
           "access:read",

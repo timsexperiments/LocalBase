@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test"
 import { delta, events, script, useGlobals } from "./support.ts"
 
 const tools = await script("tools")
+const turn = await script("chat-run")
 const making = await script("chat-tools")
 const media = await script("chat-media")
 const globals = useGlobals()
@@ -54,7 +55,7 @@ describe("generation tools", () => {
       }
     })
     const shown: Array<any> = []
-    const kept = await tools.runChat({
+    const kept = await turn.runChat({
       model: chatModel,
       models,
       messages: [{ role: "user", content: "draw" }],
@@ -81,8 +82,8 @@ describe("generation tools", () => {
   })
 
   test.each([
-    ["temperature", () => tools.chatParameters({ temperature: 3 })],
-    ["maximum output tokens", () => tools.chatParameters({ max_tokens: 0 })],
+    ["temperature", () => turn.chatParameters({ temperature: 3 })],
+    ["maximum output tokens", () => turn.chatParameters({ max_tokens: 0 })],
     ["image size", () => media.imageParameters({ size: "9x9" })],
     ["seed", () => media.imageParameters({ seed: -1 })],
     ["steps", () => media.imageParameters({ steps: 151 })]

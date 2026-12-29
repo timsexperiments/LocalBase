@@ -38,6 +38,7 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | Segmented, `.segmented`, `.decide-types` | Models, Admin, Decisions |
 | Sheets, `.sheet`, `sheet-head`, `confirm` | Everywhere |
 | A document's password, `document-password.js` | Chat, Search |
+| Web search: its sheet, and the question before a search, `chat-web-view.js` | Chat |
 | Composer, `.composer-box`, `.lab-dock`, `lab-field` | Chat, Studio |
 
 ## Lists and content
@@ -54,6 +55,7 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | Pills and badges, `.pill`, `.badge` | Models, Running now |
 | Notices, `.notice` | Everywhere |
 | Empty states, `empty-state`, `.lab-empty` | Voices, Admin, Running now, Studio |
+| Searches and pages in a reply, numbered links and sources, `chat-web-view.js` | Chat |
 | Skeleton, `.skeleton` | Trays |
 
 ## Studio
@@ -68,5 +70,7 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | Playback speed, `speed` | Transcribe, Speech |
 | Preparing a chosen picture, `picture.js` | Image, Video |
 | Results and batches, `.decide-*` | Decisions |
+
+A form that htmx posts also has `method="post"`. A click before the scripts are ready would otherwise put its fields, a token among them, into the page's address.
 
 Text in the interface doesn't name particular models.

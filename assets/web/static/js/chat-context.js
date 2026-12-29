@@ -1,5 +1,6 @@
 // How much of a chat its model can take, and what to fold when it is more. Loaded with the first message sent.
 import { chatContext, visibleMessages } from "./chat-core.js";
+import { modelGenerationSettings } from "./tools.js";
 
 /** Compact once the prompt would use this share of the context window. */
 export const compactionRatio = 0.75;
@@ -78,6 +79,13 @@ export function promptBudget(context, maxTokens) {
   const reserve = Math.min(maxTokens ?? 1024, Math.floor(context / 2));
   return Math.floor(Math.min(context * compactionRatio, context - reserve));
 }
+
+/** What to fold of a chat before its next message. Room is always kept for the tools and the system message. */
+export const planFor = ({ chat, model, instructions, context, ...given }) => planCompaction({
+  ...given,
+  overhead: toolOverhead + estimateTextTokens(instructions),
+  budget: promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens),
+});
 
 /**
  * Chooses the messages to fold so the prompt fits `budget`, keeping at least

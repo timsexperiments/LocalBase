@@ -45,6 +45,7 @@ Tests are under `test/`.
 | Gateway to backend | A gateway accepts only a backend it started, and gives it only the environment variables it needs | `runtime/`, `childenv/` |
 | Web page to backend | Each launch has a new secret that every request to the backend must carry. See [backend ports](#backend-ports) | `runtime/lifecycle` |
 | A PDF to the page that reads it | It is parsed in the browser, never in the gateway, by a worker that ends with the file. The worker's own policy lets it load LocalBase's scripts and reach nothing else. A file may be 50 MiB with 2,000 pages, and take 30 seconds a page and five minutes in all. What pdf.js makes of it is counted before it is made, each time: fonts' character maps and all text, which stay in memory, may come to 256 MiB; data streams unpacked to be read, 1.5 GiB in all and 128 MiB each. A picture drawn on a page isn't unpacked. Not counted: a picture that is used as a font or another data stream, which is unpacked, and the objects pdf.js makes as it reads the file's structure and fonts. A file made for it can still use much memory until its time is up. Scripts and links in a PDF do nothing, and its text is only ever text | `web/assets`, `web/scripts/documents`, `browser/pages/pdfJourneys` |
+| A web page to the chat that reads it | See [web search](#web-search) | `websearch/`, `gateway/server/websearch`, `web/scripts/chatWeb`, `browser/pages/webJourneys` |
 | Data directory | See below | `root/secure` |
 
 ## Backend ports
@@ -73,6 +74,29 @@ It decides who can sign in and what runs, so before anything in it is used:
 
 `models:manage`, `access:manage`, `keys:manage` and `system:manage` are for named people and specific automation. Never give them to everyone a provider accepts. For a public provider, that may be anyone with an account.
 
+## Web search
+
+Search results and web pages are hostile text that a model reads beside someone's chat. The danger is that a page talks the model into sending the chat away, so the limits are on what the model can send, whatever it believes.
+
+| What a page might try | What stops or limits it |
+| --- | --- |
+| Have the model open an address with the chat in it | The model names a result by its number. The gateway opens only addresses that carry its own signature, made for that person within the last hour |
+| Have the model put the chat in search words | 200 characters a search, which the gateway enforces, and 5 searches a reply, which only the page counts. "Ask me first" shows the words, and the person can change them |
+| Put a link or picture in the answer | A link to an address no search found becomes plain text. One that was found leads to that exact address, without anything the model added after a `#`. Web pictures aren't loaded |
+| Pass itself off as the person, or as LocalBase | Page text goes to the model as a tool's result, marked as data, between lines with a random word that the page can't know |
+| Reach this computer or its network | Pages go through `netguard/`, which checks the address when the connection is made, for each redirect too. Only the administrator's own search address may be private, and it may not redirect |
+| Use up time or memory | A page: 2 MiB, 15 seconds, 5 redirects, 20,000 characters of text. A search: 20 seconds and 8 results. The 6 pages a reply are counted only by the page |
+| Run something | Pages are turned into text by a scanner in the gateway. Nothing in them is run or loaded |
+
+What remains:
+
+- **The gateway doesn't count searches or pages.** The page does, for each reply. Someone with `web:search` who calls the API can make as many as they like.
+- **Search words can carry something from the chat** to the search service and the engines behind it. A page can ask for that, and the limits above only make it little. "Ask me first" doesn't cover the pages the model then opens.
+- **Which result the model opens is also a signal.** A site with many pages made for it can learn a little from the one that is read.
+- **The search service and each site see this computer's address.**
+- **A model can believe a false page,** and repeat it with a source beside it. Text that a page hides with styles is read like the rest.
+- **A `system:manage` holder can tell whether a private address answers,** by testing it as the search service.
+
 ## Custom voices are shared
 
 Voices belong to the gateway, not to a key or a person. Anyone with `models:read` can list them, and anyone with `inference:speech` can speak in them. Anyone with `models:manage` can play, rename or delete any of them.
@@ -84,7 +108,7 @@ Voices belong to the gateway, not to a key or a person. Anyone with `models:read
 - **A writable parent directory can swap the whole data directory.** The checks above can't see that.
 - **Some backends can be used without the gateway,** by a web page or another account on this computer. See [backend ports](#backend-ports).
 - **Telemetry, sign-in providers, email and runtime downloads bypass the download guard.** They are set on this computer or need powerful permissions, and a collector or provider on the local network is normal.
-- **A configured proxy resolves names,** so a public name that points at a private address gets through it.
+- **A configured proxy resolves names,** so a public name that points at a private address gets through it, for downloads and for pages in web search.
 - **With `--allow-private-imports` on,** a `models:manage` holder can tell open ports from closed ones.
 - **A permission nobody holds can't come back through the API.** Use the commands on the computer itself.
 - **A default role covers every sign-in provider,** not only one.

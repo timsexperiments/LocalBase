@@ -16,6 +16,8 @@ import { type Overrides, parseOverrides } from "../conf/overrides.ts"
 import * as lease from "../lease/lease.ts"
 import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
 import { joinHostPort } from "../shared/address.ts"
+import { ADDRESS_HELP, searchAddress } from "../websearch/searxng.ts"
+import { ALLOWED, setWebSearch } from "../websearch/setup.ts"
 import * as root from "../root/root.ts"
 import { isNotExist } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
@@ -74,6 +76,11 @@ export const configureCommand = (): Cmd => ({
       bool: true,
       help: "Let the API and pages import files from this computer, with the size and checksum they report (--no-allow-local-path-imports: do not). Off by default; the CLI always can"
     },
+    opt(
+      "web-search",
+      "<url>",
+      "Address of your own SearXNG, which Chat searches the web through; empty turns web search off, as it is by default"
+    ),
     opt("otel-endpoint", "<url>", "OTLP/HTTP base endpoint; empty disables export"),
     opt("otel-headers", "<key=value,...>", "OTLP exporter headers"),
     opt("otel-sample-ratio", "<0-100>", "Percentage of root traces to sample"),
@@ -135,6 +142,14 @@ const settingsOf = (c: Ctx) =>
     return settings
   })
 
+/** The search service's address the flag gives, "" to turn web search off, or undefined without the flag. */
+const webSearchOf = (c: Ctx) => {
+  if (!c.has("web-search")) return Effect.succeed(undefined)
+  const given = c.string("web-search").trim()
+  const address = given === "" ? "" : searchAddress(given)
+  return address === undefined ? Effect.fail(inputf(ADDRESS_HELP)) : Effect.succeed(address)
+}
+
 /** What to do before the root is opened: its overrides can name it, and a bad model id must not create it. */
 const prepare = (c: Ctx) =>
   Effect.gen(function* () {
@@ -187,8 +202,18 @@ const configure = (c: Ctx, e: Env, overrides: Overrides | undefined, existingRoo
     const merged = mergeInput(cfg, input, overrides, e.catalog)
     for (const w of merged.warnings) c.error`${w}`
     if (merged.error !== undefined) return yield* Effect.fail(inputError(merged.error))
+    const webSearch = yield* webSearchOf(c)
     const changed = yield* saveConfigured(e, cfg, yield* settingsOf(c))
     yield* e.audit.change("config", "configure", "configuration", "")
+    if (webSearch !== undefined) {
+      const { roles } = yield* setWebSearch(storeOf(e).sql, webSearch, true)
+      for (const { id, name } of roles) {
+        yield* e.audit.change(ALLOWED.area, ALLOWED.action, ALLOWED.targetKind, id)
+        c.info`The role ${name} may now search the web in Chat.`
+      }
+      // Without the address: it can say where someone's own server is.
+      yield* e.audit.change("config", webSearch === "" ? "clear" : "save", "web-search", "")
+    }
     for (const s of changed) {
       yield* e.audit.change("config", "set-setting", "setting", s.key, ["setting", s.key], ["value", s.value])
     }

@@ -27,6 +27,7 @@ import { openAPI } from "./openapi.ts"
 import type * as Runs from "./runs/manager.ts"
 import type { Status } from "./status.ts"
 import type { HandlerKey, RouteSpec } from "./table.ts"
+import type { WebSearch } from "./websearch.ts"
 
 export interface Parts {
   readonly cfg: Config
@@ -37,6 +38,7 @@ export interface Parts {
   readonly keys: Keys.Handler
   readonly records: Records.Handler
   readonly models: Models.Handler
+  readonly webSearch: WebSearch
   readonly runs: Runs.Manager
   readonly audit: AuditHost
   /** Runs a route with the process spawner the gateway was made with. */
@@ -111,6 +113,9 @@ const handlers = (p: Parts): Record<HandlerKey, Route> => {
     usage: records.usageAPI,
     update: records.updateAPI,
     voices: records.voicesAPI,
+    webSearch: p.webSearch.setup,
+    webSearchQuery: p.webSearch.query,
+    webSearchPage: p.webSearch.page,
     accessManagement: keys.accessManagement,
     apiKeys: keys.apiKeys,
     hfToken: keys.hfToken,

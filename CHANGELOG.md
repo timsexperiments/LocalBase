@@ -16,6 +16,8 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Instructions:** tell the model how to answer, for one chat or for every chat, under Chat settings.
 - **Export a chat as Markdown**, and back up or restore every chat in Settings.
 - **Chat offers to keep chats on this device** once, after a first reply. It stays off unless you choose it.
+- **Chat can search the web,** through a SearXNG of your own. It is off until an administrator enters its address in Settings, or with `local-base configure --web-search`, and off in each chat until you turn it on. The model searches by itself, or shows you the words first. Answers have numbered links and a list of sources. LocalBase makes the requests, without cookies or its name, and logs no searches. Page text is treated as untrusted. See [web search](docs/web-search.md).
+- **A `web:search` permission** says who may search. Over the API: `/_localbase/web-search`, `/_localbase/web-search/query` and `/_localbase/web-search/page`.
 - **Find a chat, page or model** with Cmd+K, or Ctrl+K on Windows and Linux. "?" lists the shortcuts: Esc stops a reply, and the up arrow in an empty box edits your last message.
 - **Pin a chat** to the top of the list, and **continue in a new chat** from any reply.
 - **Chat's model list says more:** which models read images or use tools, and whether each fits in memory now.
@@ -62,6 +64,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Fixed
 
+- **A quick click on a form can no longer put what you typed in the page's address.** Pressing a button in the instant before a page was ready, or just after an answer, could send a form the plain way, and with it a Hugging Face token or a password.
 - **Chat stays still while you type on an iPhone.** The message box could jump to the top of the screen and back on every key. In Decisions, the question could scroll out of view, and the bar with Decide could sit in the middle of the page instead of above the keyboard. Boxes that grow with their text no longer move what is around them.
 - **A chat that had a file works after a reload.** If the file wasn't kept, Chat sends your words and says that the model can't see the file.
 - **Turning off saved chats asks first**, because it removes them.

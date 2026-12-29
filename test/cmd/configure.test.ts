@@ -9,7 +9,12 @@ import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { recordActive } from "../../src/conf/active.ts"
 import { canBeDefaultLlm, ineligible } from "../../src/conf/conf.ts"
 import { cloneConfig, type Config } from "../../src/store/config.ts"
-import { LOCAL_PATH_IMPORTS_KEY, MAX_CONNECTIONS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
+import {
+  LOCAL_PATH_IMPORTS_KEY,
+  MAX_CONNECTIONS_KEY,
+  PRIVATE_IMPORTS_KEY,
+  WEB_SEARCH_KEY
+} from "../../src/store/settings.ts"
 import { type Cli, sandbox } from "./harness.ts"
 import { tinyChat } from "./models.ts"
 
@@ -55,6 +60,7 @@ test.each([
   ["--parallel 9", "Invalid parallel value: 9"],
   ["--max-connections abc", "max-connections"],
   ["--import-deadline-hours 0", "--import-deadline-hours must be from 1"],
+  ["--web-search ftp://x", "Give the address SearXNG opens at"],
   ["port = ", "Invalid TOML configuration: "],
   ['colour = "red"', "colour: Unrecognized key"]
 ])("configure with %s is bad input and writes nothing", async (given, want) => {
@@ -113,6 +119,20 @@ test.each([
   expect(await changes(`--${flag}`)).toEqual([])
   expect(await changes("")).toEqual([])
   expect(await changes(`--no-${flag}`)).toEqual(changed("off"))
+})
+
+test("web search is turned on and off, and the audit doesn't say where its service is", async () => {
+  const cli = await box.root()
+  const from = cli.audit().length
+  await cli.ok("configure --no-create-key --web-search http://192.168.1.20:8080/")
+  expect(await setting(cli, WEB_SEARCH_KEY)).toBe("http://192.168.1.20:8080")
+  await cli.ok("configure --no-create-key")
+  expect(await setting(cli, WEB_SEARCH_KEY)).toBe("http://192.168.1.20:8080")
+  await cli.ok("configure --no-create-key --web-search=")
+  expect(await setting(cli, WEB_SEARCH_KEY)).toBe("")
+  const lines = cli.audit().slice(from)
+  expect(lines.map((l) => l.attributes.action)).toEqual(["configure", "save", "configure", "configure", "clear"])
+  expect(JSON.stringify(lines)).not.toContain("192.168")
 })
 
 test.skipIf(process.getuid?.() === 0)("a root this account can't make is refused with why", async () => {

@@ -14,6 +14,7 @@ import type { DefaultChoice } from "../runtime/llm.ts"
 import type { UI } from "./core.ts"
 import type { Req, Res } from "./http.ts"
 import { installedBytes } from "./models.ts"
+import { WEB_SEARCH_KEY } from "../store/settings.ts"
 import { downloading } from "./welcome.ts"
 
 interface ChatModel {
@@ -107,6 +108,16 @@ export const chatDefault = Effect.fnUntraced(function* (u: UI, _r: Req, w: Res) 
   w.write(JSON.stringify(defaultChoiceJSON(c)) + "\n")
 })
 
+/** Whether this person can search the web here: "ready", "denied", "unset", or "manage" for one who can set it up. */
+const webState = Effect.fnUntraced(function* (u: UI, r: Req) {
+  const p = u.caller(r)
+  const address = yield* (u.d.store?.setting(WEB_SEARCH_KEY) ?? Effect.succeed(undefined)).pipe(
+    Effect.orElseSucceed(() => undefined)
+  )
+  if (address) return Auth.can(p, "web:search") ? "ready" : "denied"
+  return Auth.can(p, "system:manage") ? "manage" : "unset"
+})
+
 export const chat = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const p = u.caller(r)
   const got = yield* Effect.result(chatModels(u))
@@ -117,6 +128,7 @@ export const chat = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   yield* u.render(r, w, "chat", {
     PermissionsJSON: perms,
     DefaultJSON: defaultChoiceJSON(def),
+    Web: yield* webState(u, r),
     ModelsJSON: models.map(chatModelJSON),
     Ready: ready,
     FirstChat: r.queryGet("ready") === "1",

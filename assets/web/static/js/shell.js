@@ -27,11 +27,9 @@ document.addEventListener("click", (event) => {
 document.addEventListener("htmx:afterRequest", (event) => {
   const form = event.detail.elt?.closest?.("form[data-close-sheet-on-success]");
   if (!form || !event.detail.successful) return;
-  // Look once the answer is in place.
-  document.addEventListener("htmx:afterSettle", () => {
-    const target = document.querySelector(form.getAttribute("hx-target"));
-    if (!target?.querySelector("[role=alert]")) form.closest("dialog")?.close();
-  }, { once: true });
+  // The answer is in place by now (htmx-config has no settle delay).
+  const target = document.querySelector(form.getAttribute("hx-target"));
+  if (!target?.querySelector("[role=alert]")) form.closest("dialog")?.close();
 });
 
 // --- Find and shortcuts ---------------------------------------------------------------

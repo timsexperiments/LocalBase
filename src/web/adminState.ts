@@ -15,6 +15,7 @@ const PERMISSION_WORDS = new Map(PERMISSION_LABELS)
 const PERMISSION_GROUPS: ReadonlyArray<{ readonly Label: string; readonly Prefix: string }> = [
   { Label: "Inference", Prefix: "inference:" },
   { Label: "Models", Prefix: "models:" },
+  { Label: "The web", Prefix: "web:" },
   { Label: "API keys", Prefix: "keys:" },
   { Label: "Browser access", Prefix: "access:" },
   { Label: "Sessions", Prefix: "sessions:" },

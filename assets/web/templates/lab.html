@@ -26,7 +26,7 @@
 
   {{if eq .Tab "image"}}
   {{if not .CanImage}}{{template "lab-denied" "image generation"}}{{else if not .Models}}{{template "lab-none" (dict "Word" "picture" "Filter" "images" "CanGet" .CanManage)}}{{else}}
-  <form class="lab-dock" data-docked aria-label="Make an image" hx-post="/app/lab/image" hx-target="#lab-result" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
+  <form method="post" class="lab-dock" data-docked aria-label="Make an image" hx-post="/app/lab/image" hx-target="#lab-result" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
     <div class="composer-box lab-box">
       <div class="image-source" data-image-source hidden>
         <img class="image-source-thumb" alt="">
@@ -111,7 +111,7 @@
 
   {{if eq .Tab "video"}}
   {{if not .CanVideo}}{{template "lab-denied" "video generation"}}{{else if not .Models}}{{template "lab-none" (dict "Word" "video" "Filter" "video" "CanGet" .CanManage)}}{{else}}
-  <form class="lab-dock" data-docked aria-label="Make a video"{{with .StartFrom}} data-start-from="{{.}}"{{end}} hx-post="/app/lab/video" hx-encoding="multipart/form-data" hx-target="#lab-result" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]" data-video-form>
+  <form method="post" class="lab-dock" data-docked aria-label="Make a video"{{with .StartFrom}} data-start-from="{{.}}"{{end}} hx-post="/app/lab/video" hx-encoding="multipart/form-data" hx-target="#lab-result" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]" data-video-form>
     <div class="composer-box lab-box">
       <div class="image-source" data-video-start hidden>
         <img class="image-source-thumb" alt="Starting picture, as it will be used">
@@ -158,7 +158,7 @@
 
   {{if eq .Tab "speech"}}
   {{if not .CanSpeech}}{{template "lab-denied" "speech"}}{{else if not .Models}}{{template "lab-none" (dict "Word" "speech" "Filter" "speech" "CanGet" .CanManage)}}{{else}}
-  <form class="lab-dock" data-docked aria-label="Make speech" hx-post="/app/lab/speech" hx-target="#lab-result" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
+  <form method="post" class="lab-dock" data-docked aria-label="Make speech" hx-post="/app/lab/speech" hx-target="#lab-result" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]">
     <div class="composer-box lab-box">
       <div class="lab-chips">
         <button type="button" class="chip lab-chip gap-1" data-open-sheet="lab-voice" aria-haspopup="dialog"><span class="font-normal text-muted">Voice</span> <span data-chip-label="voice">None</span></button>
@@ -187,7 +187,7 @@
 
   {{if eq .Tab "transcribe"}}
   {{if not .CanTranscribe}}{{template "lab-denied" "transcription"}}{{else if not .Models}}{{template "lab-none" (dict "Word" "transcription" "Filter" "transcription" "CanGet" .CanManage)}}{{else}}
-  <form class="lab-dock" data-docked data-own-send-error aria-label="Transcribe a recording" hx-post="/app/lab/transcribe" hx-encoding="multipart/form-data" hx-target="#lab-result" hx-swap="outerHTML" data-audio-form data-audio-rate="16000" data-audio-autosubmit data-transcribe>
+  <form method="post" class="lab-dock" data-docked data-own-send-error aria-label="Transcribe a recording" hx-post="/app/lab/transcribe" hx-encoding="multipart/form-data" hx-target="#lab-result" hx-swap="outerHTML" data-audio-form data-audio-rate="16000" data-audio-autosubmit data-transcribe>
     <div class="composer-box lab-box pb-1">
       <div class="lab-chips">
         {{template "lab-chip" (dict "Sheet" "lab-language" "Name" "language" "Label" "Language" "Value" "Detect language")}}
@@ -529,7 +529,7 @@
   <h3 class="image-title video-title">{{firstWords .Transcript}}</h3>
   <p class="image-facts wrap-anywhere">{{if .Translated}}Translation{{else}}Transcript{{end}}{{with .Caption}} · {{.}}{{end}}{{with .Language}} · {{.}}{{end}}{{with .Ago}} · {{.}}{{end}}</p>
   {{if .Translated}}<p class="text-sm font-semibold">Check a translation before relying on it.</p>{{end}}
-  {{if .Editing}}<form hx-post="/app/lab/transcribe/{{.ID}}/edit" hx-encoding="multipart/form-data" hx-target="#run-{{.ID}}" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]" aria-label="Correct the words" data-transcript-edit>
+  {{if .Editing}}<form method="post" hx-post="/app/lab/transcribe/{{.ID}}/edit" hx-encoding="multipart/form-data" hx-target="#run-{{.ID}}" hx-swap="outerHTML" hx-disabled-elt="find button[type=submit]" aria-label="Correct the words" data-transcript-edit>
     <div class="transcript-top">
       {{template "transcript-audio" .}}
       <div class="flex gap-2 py-2">
@@ -722,7 +722,7 @@
           {{if and $i.Size (or (not $i.Edited) $i.From)}}<button type="button" class="btn viewer-quiet rounded-full" data-reuse data-from="{{$i.From}}" data-change="{{$i.Change}}" data-prompt="{{$i.Prompt}}" data-shape="{{$i.Shape}}" data-look="{{$i.Look}}" data-seed="{{$p.Seed}}">Reuse settings</button>{{end}}
           {{if $i.Size}}<button type="button" class="btn viewer-quiet rounded-full" data-close-sheet hx-post="/app/lab/runs/{{$i.ID}}/again" hx-vals='{"mode":"same","picture":"{{$p.Index}}"}' hx-target="#lab-result" hx-swap="outerHTML" title="The same prompt and seed">Regenerate</button>{{end}}
         </div>
-        <form hx-post="/app/lab/runs/{{$i.ID}}/remove" hx-target="#run-{{$i.ID}}" hx-swap="outerHTML">
+        <form method="post" hx-post="/app/lab/runs/{{$i.ID}}/remove" hx-target="#run-{{$i.ID}}" hx-swap="outerHTML">
           <input type="hidden" name="picture" value="{{$p.Index}}">
           {{template "confirm" (dict "Label" "Delete" "Action" "delete" "Confirm" "Delete picture" "Text" "This picture is removed from the Studio.")}}
         </form>

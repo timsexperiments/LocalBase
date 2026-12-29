@@ -48,7 +48,7 @@
     </div>
     {{end}}
     {{else if .CanCreateKey}}
-    <form class="grid gap-3" hx-post="/app/connect/key" hx-target="#connect-body" hx-swap="outerHTML" hx-include="#connect-choices">
+    <form method="post" class="grid gap-3" hx-post="/app/connect/key" hx-target="#connect-body" hx-swap="outerHTML" hx-include="#connect-choices">
       <label class="grid gap-1"><span class="field-label">App</span>
         <select class="input" name="client">
           <option value="">Another app</option>

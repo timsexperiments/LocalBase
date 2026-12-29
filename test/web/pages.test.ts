@@ -555,6 +555,13 @@ describe("settings", () => {
       tokenPage,
       [`id="hf-token"`, "Not set"]
     ],
+    [
+      "offers web search to whoever manages the system",
+      { as: ["models:read", "system:manage"] },
+      tokenPage,
+      [`id="web-search"`, ">Off<"]
+    ],
+    ["hides web search from others", { as: ["models:read", "models:manage"] }, tokenPage, [], [`id="web-search"`]],
     ["hides the token from a reader", { as: ["models:read"] }, tokenPage, ["See models"], [`id="hf-token"`]],
     [
       "has one context size, fixed or not",

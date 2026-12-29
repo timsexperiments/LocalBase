@@ -8,7 +8,7 @@ import {
 import * as store from "./chat-store.js";
 import { attachmentAccept, chatRequestError } from "./attachments.js";
 import { build, parse } from "./markdown.js";
-import { SessionRequiredError, api, jsonRequest, modelGenerationSettings, runChat } from "./tools.js";
+import { SessionRequiredError, api, jsonRequest, modelGenerationSettings } from "./tools.js";
 import * as runs from "./runs.js";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -53,7 +53,10 @@ async function refreshDefault() {
 }
 // Conversations whose model the person chose in the picker (not saved).
 const picked = new Set();
-const fresh = (id = uuid()) => ({ id, title: "New chat", model: defaultModelId(), updated: Date.now(), all: [], messages: [] });
+const webButton = $("[data-web-search]");
+let webView; // chat-web-view.js, once a chat has something from the web
+const loadWebView = async () => (webView ??= await import("./chat-web-view.js"));
+const fresh = (id = uuid()) => ({ id, title: "New chat", model: defaultModelId(), updated: Date.now(), search: webButton ? store.defaultSearch() : undefined, all: [], messages: [] });
 
 // --- state ----------------------------------------------------------------------
 
@@ -556,7 +559,7 @@ function messageNode(m) {
   for (const a of m.artifacts ?? []) article.append(media.artifactNode(a));
   if (m.pending) {
     // Before the first word arrives, its place.
-    if (!m.text) {
+    if (!m.text && !m.web) {
       const place = document.createElement("div");
       place.className = "reply-place";
       place.setAttribute("aria-hidden", "true");
@@ -591,6 +594,8 @@ function messageNode(m) {
     actions.prepend(...versionNav(m, "reply"));
     article.append(actions);
   }
+  if (webView) webView.decorate(article, m, active.messages);
+  else if (m.web) loadWebView().then(() => render(follow));
   return article;
 }
 
@@ -630,33 +635,6 @@ function turnTo(m, step) {
   announce(`Version ${versions.indexOf(m) + 1} of ${versions.length}`);
 }
 
-// dividerNode marks where the compacted prefix ends.
-function dividerNode(c) {
-  const count = `${c.count} earlier message${c.count === 1 ? "" : "s"}`;
-  const details = document.createElement("details");
-  details.className = "compaction";
-  const summary = document.createElement("summary");
-  summary.textContent = c.method === "summary" ? `Earlier messages compacted · ${count}` : `Earlier messages dropped from context · ${count}`;
-  const body = document.createElement("div");
-  body.className = "grid gap-2 pt-2 text-sm";
-  const note = (text) => {
-    const p = document.createElement("p");
-    p.className = "text-muted";
-    p.textContent = text;
-    return p;
-  };
-  if (c.method === "dropped") body.append(note("Summarization failed, so these messages are no longer sent to the model. They are still shown above."));
-  if (c.summary) {
-    const p = document.createElement("p");
-    p.className = "whitespace-pre-wrap wrap-anywhere";
-    p.textContent = c.summary;
-    body.append(p);
-  }
-  if (c.method === "summary") body.append(note("The model sees this summary instead of the messages above."));
-  details.append(summary, body);
-  return details;
-}
-
 function compactingNode(since) {
   const p = document.createElement("p");
   p.className = "working text-sm text-muted";
@@ -672,10 +650,13 @@ function render(toEnd = true) {
   document.title = `${persistent && active.messages.length ? active.title : "Chat"} · LocalBase`;
   renderModel();
   renderDraft();
+  renderWeb();
   const nodes = [];
   for (const m of active.messages) {
     nodes.push(messageNode(m));
-    if (active.compaction?.through === m.id) nodes.push(dividerNode(active.compaction));
+    if (active.compaction?.through !== m.id) continue;
+    if (folding) nodes.push(folding.dividerNode(active.compaction));
+    else loadFolding().then(() => render(follow));
   }
   const since = liveHere()?.compactingSince;
   if (since) nodes.push(compactingNode(since));
@@ -765,6 +746,22 @@ function setBusy() {
   renderDraft();
 }
 
+function renderWeb() {
+  if (!webButton) return;
+  const on = !!active.search;
+  webButton.classList.toggle("text-accent", on);
+  webButton.classList.toggle("bg-accent-soft", on);
+  webButton.setAttribute("aria-label", `Web search: ${on ? "on" : "off"}`);
+  $("[data-stays]")?.toggleAttribute("hidden", on);
+}
+webButton?.addEventListener("click", async () => (await loadWebView()).openWeb({
+  chat: active, model: models.find((m) => m.id === active.model), standard: store.defaultSearch(),
+  changed() {
+    renderWeb();
+    save(active, "search");
+  },
+}));
+
 async function apiError(response) {
   if (response.status === 401) return "Your session ended. Reload the page to sign in again.";
   try {
@@ -774,19 +771,15 @@ async function apiError(response) {
   return `The gateway answered ${response.status}.`;
 }
 
-const compact = async (options) => (await import("./chat-compact.js")).compact(options);
+const loadTurn = () => import("./chat-run.js");
+let folding; // chat-compact.js, once a chat has earlier messages folded
+const loadFolding = async () => (folding ??= await import("./chat-compact.js"));
 
 // post sends a chat-completions request as the signed-in person.
 const post = (body, signal) => api("/v1/chat/completions", jsonRequest(body, signal));
 
 // What a model can take, and what to fold (sizes below).
 const contextSizes = () => import("./chat-context.js");
-const planFor = (sizes, chat, model, messages, compaction, context, force) => sizes.planCompaction({
-  // Chat always budgets for the tool schemas and the system message.
-  messages, compaction, force, overhead: sizes.toolOverhead + sizes.estimateTextTokens(instructionsOf(chat)),
-  budget: sizes.promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens),
-});
-const dropWarning = (error) => `Couldn’t summarize earlier messages (${error}); they were dropped from the model’s context.`;
 
 async function openPicker() {
   const { openPicker: open } = await import("./chat-picker.js");
@@ -1058,7 +1051,7 @@ function watch(chat, answer) {
 }
 /** Whether another tab is getting a reply of this chat, which is then waited for. */
 async function elsewhere(chat) {
-  const answer = !live.has(chat.id) && chat.all.findLast((m) => m.role === "assistant" && isEmpty(m) && !m.interrupted);
+  const answer = !live.has(chat.id) && chat.all.findLast((m) => m.role === "assistant" && !m.at && !m.interrupted);
   if (!answer || watched.has(answer.id) || !(await navigator.locks.query()).held.some(({ name }) => name === lockName(answer))) return false;
   watch(chat, answer);
   return true;
@@ -1077,8 +1070,8 @@ async function reply(conversation, model, instead) {
   save(conversation);
   let phase = { name: "waiting", since: Date.now() };
   const paintPhase = () => {
-    // Once words are arriving there is nothing to wait for, and saying so would be wrong.
-    answer.pendingText = phase.name !== "compacting" && answer.text ? "" : phaseLabel(phase.name, (Date.now() - phase.since) / 1000);
+    // Words that arrive, or a search, say enough.
+    answer.pendingText = phase.name === "writing" ? "" : phaseLabel(phase.name, (Date.now() - phase.since) / 1000);
     const w = list.querySelector(`article[data-id="${CSS.escape(answer.id)}"] [data-working]`);
     if (w) w.textContent = answer.pendingText;
   };
@@ -1106,14 +1099,14 @@ async function reply(conversation, model, instead) {
   let compaction = conversation.compaction;
   let sizes;
   const compactHistory = async (context, force) => {
-    const plan = planFor(sizes, conversation, model, history, compaction, context, force);
+    const plan = sizes.planFor({ chat: conversation, model, messages: history, compaction, context, force, instructions: instructionsOf(conversation) });
     if (!plan) return false;
     setPhase("compacting");
-    const result = await compact({ model, messages: history, compaction, ...plan, context, signal: controller.signal, post });
+    const result = await (await loadFolding()).compact({ model, messages: history, compaction, ...plan, context, signal: controller.signal, post });
     compaction = conversation.compaction = result.compaction;
     save(conversation, "compaction");
     if (conversation === active) render();
-    if (result.error && conversation === active) warn(dropWarning(result.error));
+    if (result.warning && conversation === active) warn(result.warning);
     setPhase("waiting");
     return true;
   };
@@ -1137,7 +1130,19 @@ async function reply(conversation, model, instead) {
     // The gateway's metadata for this model (tool calling); without it the
     // reply is plain text.
     const full = catalog.find((m) => m.id === model.id) ?? { id: model.id, catalog: { features: [], capabilityResolution: null } };
+    const web = conversation.search && (await loadWebView()).webOrWhy({
+      chat: conversation, answer, model, storage, announce, ready: webButton, instructions: instructionsOf(conversation), signal: controller.signal,
+      warn: (why) => fail(conversation, () => warn(why)),
+      changed(working) {
+        streamed = true;
+        setPhase(working ? "writing" : "waiting");
+        update();
+        save(conversation);
+      },
+    });
+    const { runChat } = await loadTurn();
     const chat = () => runChat({
+      web,
       preferences: conversation.settings,
       instructions: instructionsOf(conversation),
       model: full,
@@ -1149,9 +1154,8 @@ async function reply(conversation, model, instead) {
       ...(detached ? { post: runPost } : {}),
       append: (t) => {
         streamed = true;
-        const isFirst = !answer.text;
         answer.text += t;
-        if (isFirst) paintPhase();
+        if (phase.name !== "writing") setPhase("writing");
         update();
       },
       reasoning: (t) => {
@@ -1181,7 +1185,8 @@ async function reply(conversation, model, instead) {
       if (!(await compactHistory(size, true))) throw e;
       protocol = await chat();
     }
-    answer.protocol = protocol;
+    // What was read isn't sent again: the reply says what mattered.
+    if (!answer.web) answer.protocol = protocol;
   } catch (e) {
     if (controller.signal.aborted) {
       const steered = controller.signal.reason === steerAbortReason;
@@ -1234,7 +1239,7 @@ async function offerSaving() {
   if (!persistent && !historyError) (await import("./chat-saving.js")).offerSaving(keeper);
 }
 
-const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifacts?.length;
+const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifacts?.length && !answer.web;
 
 /** The work of a chat has ended. A message that steered it may have started the next already. */
 function settle(conversation, work) {
@@ -1316,8 +1321,8 @@ async function reattach(run, conversation, answer) {
     setBusy();
     return render(follow);
   }
-  const { text, reasoning, interrupted, at } = answer;
-  const before = { text, reasoning, interrupted, at };
+  const { text, reasoning, web, interrupted, at } = answer;
+  const before = { text, reasoning, web, interrupted, at };
   const putBack = () => {
     Object.assign(answer, before);
     delete work.answer; // it didn't end now
@@ -1339,13 +1344,15 @@ async function reattach(run, conversation, answer) {
   };
   try {
     const response = await runs.response({ id: run.id, after: "", signal: controller.signal, onEnd: (last) => (ended = last) });
-    await streamText(response, (t) => {
+    const calls = await streamText(response, (t) => {
       answer.text += t;
       update();
     }, (t) => {
       answer.reasoning = (answer.reasoning ?? "") + t;
       update();
     });
+    // It was about to use a tool, and what follows was never asked for.
+    if (calls.length) answer.interrupted = true;
     if (text.length > answer.text.length && text.startsWith(answer.text)) putBack();
     announce(conversation === active ? "Reply finished" : `Reply finished in ${conversation.title}`);
   } catch (e) {
@@ -1380,9 +1387,9 @@ async function continueInNew(last) {
   await filesReady;
   const from = active;
   const kept = from.messages.slice(0, from.messages.indexOf(last) + 1);
-  const { model, instructions, settings, compaction } = from;
+  const { model, instructions, settings, search, compaction } = from;
   const title = `${from.title.replace(/ \(continued\)$/, "").slice(0, 48)} (continued)`;
-  const chat = { ...fresh(), title, model, instructions, settings, ...(kept.some((m) => m.id === compaction?.through) ? { compaction } : {}) };
+  const chat = { ...fresh(), title, model, instructions, settings, search, ...(kept.some((m) => m.id === compaction?.through) ? { compaction } : {}) };
   for (const { pick, ...m } of kept)
     addMessage(chat, { ...m, ...(m.attachments ? { attachments: m.attachments.map(({ stored, ...a }) => ({ ...a, id: uuid() })) } : {}) });
   conversations.unshift(chat);
@@ -1409,35 +1416,21 @@ async function retry(conversation) {
 // Folds all but the newest turn into a summary on request.
 async function compactNow() {
   if (liveHere()) return;
-  const conversation = active;
-  const model = readyModel(conversation);
+  const chat = active;
+  const model = readyModel(chat);
   if (!model) return;
   const work = { controller: new AbortController(), compactingSince: Date.now() };
-  live.set(conversation.id, work);
+  live.set(chat.id, work);
   errorBox.replaceChildren();
   setBusy();
   render();
-  announce(phaseLabel("compacting", 0));
-  const tick = setInterval(() => {
-    const node = $("[data-compacting]", list);
-    if (node && conversation === active) node.textContent = phaseLabel("compacting", (Date.now() - work.compactingSince) / 1000);
-  }, 1000);
   try {
-    const sizes = await contextSizes();
-    const context = sizes.contextWindow(storage, model);
-    const plan = planFor(sizes, conversation, model, conversation.messages, conversation.compaction, context, true);
-    if (!plan) return;
-    const result = await compact({ model, messages: conversation.messages, compaction: conversation.compaction, ...plan, context, signal: work.controller.signal, post });
-    conversation.compaction = result.compaction;
-    touch(conversation, "compaction");
-    if (result.error) fail(conversation, () => warn(dropWarning(result.error)));
-    else announce("Earlier messages compacted");
+    await (await loadFolding()).compactChat({ chat, model, work, storage, post, announce, instructions: instructionsOf(chat), warn: (text) => fail(chat, () => warn(text)) });
   } catch (e) {
     if (work.controller.signal.aborted) announce("Stopped");
-    else fail(conversation, () => showError(e.message));
+    else fail(chat, () => showError(e.message));
   } finally {
-    clearInterval(tick);
-    settle(conversation, work);
+    settle(chat, work);
   }
 }
 

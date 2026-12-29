@@ -42,7 +42,9 @@ const TAKES: Readonly<Record<string, ReadonlyArray<string>>> = {
     `${RUNS}/v1/chat/completions`,
     `${RUNS}/v1/audio/transcriptions`,
     `${RUNS}/v1/audio/translations`,
-    "/_localbase/model-discovery"
+    "/_localbase/model-discovery",
+    "/_localbase/web-search/query",
+    "/_localbase/web-search/page"
   ],
   "GET, POST": [
     "/_localbase/access-management",
@@ -55,7 +57,8 @@ const TAKES: Readonly<Record<string, ReadonlyArray<string>>> = {
     "/_localbase/model-imports",
     "/_localbase/update",
     "/_localbase/usage",
-    "/_localbase/voices"
+    "/_localbase/voices",
+    "/_localbase/web-search"
   ],
   PUT: ["/_localbase/computer-name", "/_localbase/context-size"],
   "GET, DELETE": [JOB],

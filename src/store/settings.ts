@@ -24,6 +24,11 @@ export const LOCAL_PATH_IMPORTS_KEY = "imports.allow-local-paths"
 export const IMPORT_DEADLINE_KEY = "imports.deadline-hours"
 export const IMPORT_MAX_UNKNOWN_KEY = "imports.max-unknown-gib"
 
+/** The address of the person's own SearXNG, which Chat searches the web through. Unset or empty: no web search. */
+export const WEB_SEARCH_KEY = "web-search.address"
+/** Set once the roles that may do everything else were let search, so that it happens once. */
+export const WEB_SEARCH_ROLES_KEY = "web-search.roles"
+
 export interface SettingValue {
   readonly key: string
   readonly value: string

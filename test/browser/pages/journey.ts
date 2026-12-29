@@ -4,6 +4,7 @@
 import { join } from "node:path"
 import type { Gateway } from "../gateway.ts"
 import { wav } from "../wav.ts"
+import type { Web } from "../web.ts"
 import type { PageChecks } from "./matrix.ts"
 import type { Tab } from "./tab.ts"
 
@@ -20,6 +21,7 @@ export interface Setting {
   readonly checks: PageChecks
   readonly openTab: () => Promise<Tab>
   readonly dir: string
+  readonly web: Web
 }
 
 export interface Journey {

@@ -28,6 +28,7 @@ export const PERMISSIONS = [
   "inference:transcription",
   "models:read",
   "models:manage",
+  "web:search",
   "keys:read",
   "keys:manage",
   "access:read",

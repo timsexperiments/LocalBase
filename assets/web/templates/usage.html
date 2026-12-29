@@ -58,13 +58,13 @@
     <h2 id="usage-keep-title" class="group-title">What is kept</h2>
     <p class="text-sm text-muted">Hourly totals, kept for {{.RetentionDays}} days. No record of any single request, prompt or reply. Times are approximate, within about 12%.</p>
     {{if .CanManage}}
-    <form hx-post="/app/usage/change" hx-trigger="change" hx-target="#usage-body" hx-swap="outerHTML">
+    <form method="post" hx-post="/app/usage/change" hx-trigger="change" hx-target="#usage-body" hx-swap="outerHTML">
       <input type="hidden" name="action" value="recording">
       <input type="hidden" name="range" value="{{.Range}}"><input type="hidden" name="scope" value="{{.Scope}}"><input type="hidden" name="group" value="{{.Group}}">
       <label class="flex min-h-11 cursor-pointer items-center gap-3"><span class="min-w-0 flex-1 font-semibold">Count requests</span>
         <input type="checkbox" class="switch" id="usage-recording" name="enabled" value="on" {{if .Recording}}checked{{end}}></label>
     </form>
-    <form class="grid gap-2" hx-post="/app/usage/change" hx-target="#usage-body" hx-swap="outerHTML">
+    <form method="post" class="grid gap-2" hx-post="/app/usage/change" hx-target="#usage-body" hx-swap="outerHTML">
       <input type="hidden" name="action" value="retention">
       <input type="hidden" name="range" value="{{.Range}}"><input type="hidden" name="scope" value="{{.Scope}}"><input type="hidden" name="group" value="{{.Group}}">
       <label class="grid gap-1"><span class="field-label">Keep totals for this many days, 1 to 365</span>
@@ -74,7 +74,7 @@
     <details class="confirm">
       <summary class="btn btn-danger">Clear all totals</summary>
       <div class="mt-2 rounded-xl border border-danger-line p-3" role="group" aria-label="Confirm Clear all totals">
-        <form class="grid gap-2" hx-post="/app/usage/change" hx-target="#usage-body" hx-swap="outerHTML">
+        <form method="post" class="grid gap-2" hx-post="/app/usage/change" hx-target="#usage-body" hx-swap="outerHTML">
           <input type="hidden" name="action" value="clear">
           <input type="hidden" name="range" value="{{.Range}}"><input type="hidden" name="scope" value="{{.Scope}}"><input type="hidden" name="group" value="{{.Group}}">
           <p class="text-sm">Every total, for everyone, is removed. This cannot be undone.</p>

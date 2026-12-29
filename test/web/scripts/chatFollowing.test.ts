@@ -42,10 +42,11 @@ const startPage = new Function(
   const setInterval = nothing, clearInterval = nothing, requestAnimationFrame = nothing, cancelAnimationFrame = nothing;
   const CSS = { escape: String }, list = { querySelector: nothing }, storage = undefined, catalog = [], permissions = [];
   const showError = say, showFailure = (e) => say(e.message), retry = nothing, continueReply = nothing;
-  const compact = nothing, post = nothing, dropWarning = nothing, media = undefined, mediaUrls = [], isRefusal = () => false;
-  const contextSizes = async () => ({ contextWindow: nothing, overflowContext: nothing }), planFor = nothing;
+  const post = nothing, media = undefined, mediaUrls = [], isRefusal = () => false;
+  const contextSizes = async () => ({ contextWindow: nothing, overflowContext: nothing, planFor: nothing });
   const instructionsOf = nothing, canChat = true, taken = new Set(), SessionRequiredError = class {};
   const runChat = async ({ post, signal, append, reasoning }) => streamText(await post({}, signal), append, reasoning);
+  const loadTurn = async () => ({ runChat });
   const live = new Map(), waiting = new Set(), problems = new Map();
   let conversations = loaded.chats, persistent = loaded.saving, active = conversations[0], follow = true;
   const select = nothing, show = nothing, liveHere = () => live.get(active.id);

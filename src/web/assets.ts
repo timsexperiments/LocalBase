@@ -59,8 +59,11 @@ import s_chat_store from "../../assets/web/static/js/chat-store.js" with { type:
 import s_chat_dictation from "../../assets/web/static/js/chat-dictation.js" with { type: "file" }
 import s_chat_settings from "../../assets/web/static/js/chat-settings.js" with { type: "file" }
 import s_chat_menu from "../../assets/web/static/js/chat-menu.js" with { type: "file" }
+import s_chat_web from "../../assets/web/static/js/chat-web.js" with { type: "file" }
+import s_chat_web_view from "../../assets/web/static/js/chat-web-view.js" with { type: "file" }
 import s_chat_picker from "../../assets/web/static/js/chat-picker.js" with { type: "file" }
 import s_chat_saving from "../../assets/web/static/js/chat-saving.js" with { type: "file" }
+import s_chat_run from "../../assets/web/static/js/chat-run.js" with { type: "file" }
 import s_chat_compact from "../../assets/web/static/js/chat-compact.js" with { type: "file" }
 import s_chat_media from "../../assets/web/static/js/chat-media.js" with { type: "file" }
 import s_chat_backup from "../../assets/web/static/js/chat-backup.js" with { type: "file" }
@@ -157,9 +160,12 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/chat-dictation.js", s_chat_dictation],
   ["js/chat-settings.js", s_chat_settings],
   ["js/chat-menu.js", s_chat_menu],
+  ["js/chat-web.js", s_chat_web],
+  ["js/chat-web-view.js", s_chat_web_view],
   ["js/chat-picker.js", s_chat_picker],
   ["js/chat-saving.js", s_chat_saving],
   ["js/chat-compact.js", s_chat_compact],
+  ["js/chat-run.js", s_chat_run],
   ["js/chat-media.js", s_chat_media],
   ["js/chat-backup.js", s_chat_backup],
   ["js/finder.js", s_finder],

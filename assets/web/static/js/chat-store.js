@@ -21,6 +21,7 @@ export const keys = () => {
     saving: `localbase.chat.saving.v${FORMAT}.${person}`,
     tab: `localbase.chat.tab.v${FORMAT}.${person}`,
     instructions: `localbase.chat.instructions.v1.${person}`,
+    search: `localbase.chat.search.v1.${person}`,
     offered: `localbase.chat.offered.v1.${person}`,
     database: `localbase.chats.${person}`,
     // Before IndexedDB: up to 30 chats as one list, in localStorage while saving was on, else in the tab.
@@ -57,7 +58,28 @@ function parseMessage(m, seen, last) {
     if (!Array.isArray(m.attachments)) unreadable();
     message.attachments = m.attachments.map(parseFileRef);
   }
+  if (isObject(m.web)) message.web = webOf(m.web);
   return message;
+}
+
+const isAddress = (v) => {
+  try {
+    return /^https?:$/.test(new URL(v).protocol);
+  } catch {
+    return false;
+  }
+};
+const webStates = ["done", "failed", "declined"];
+/** What a reply looked up. Its addresses become links, so only the web's are kept. */
+function webOf({ steps, sources }) {
+  const each = (list, ...texts) => (Array.isArray(list) ? list : []).filter((v) => isObject(v) && texts.every((k) => isString(v[k]) && v[k].length <= 2048));
+  return {
+    steps: each(steps, "text").map(({ kind, text, state, note }) => ({
+      kind: kind === "page" ? kind : "search", text, state: webStates.includes(state) ? state : "stopped", ...(isString(note) ? { note: note.slice(0, 500) } : {}),
+    })),
+    sources: each(sources, "title", "url").filter(({ n, url }) => n > 0 && Number.isInteger(n) && isAddress(url))
+      .map(({ n, title, url, read }) => ({ n, title, url, ...(read === true ? { read } : {}) })),
+  };
 }
 
 const settingRanges = {
@@ -76,7 +98,7 @@ function parseSettings(value) {
 }
 
 /** What changes as a whole, each with the time it last changed in `at`. */
-const FIELDS = ["title", "model", "pinned", "instructions", "settings", "compaction"];
+const FIELDS = ["title", "model", "pinned", "search", "instructions", "settings", "compaction"];
 
 /** Checks a stored chat, this version's or the one before; unknown fields go, and anything wrong throws. */
 export function parseChat(c, updated = 0) {
@@ -95,6 +117,7 @@ export function parseChat(c, updated = 0) {
   };
   if (c.pinned === true) chat.pinned = true;
   if (isString(c.instructions) && c.instructions.trim()) chat.instructions = c.instructions.slice(0, instructionsLimit);
+  if (["auto", "ask"].includes(c.search)) chat.search = c.search;
   if (isObject(c.settings)) chat.settings = parseSettings(c.settings);
   if (Array.isArray(c.dropped)) chat.dropped = c.dropped.filter(isString);
   const k = c.compaction;
@@ -114,6 +137,7 @@ export function storedChat(c) {
     messages: c.all.map((m) => ({
       ...pick(m, ["id", "role", "text", "parent", "pick", "at", "interrupted", "attachmentsMissing"]),
       ...(m.attachments?.length ? { attachments: m.attachments.map(parseFileRef) } : {}),
+      ...(m.web ? { web: webOf(m.web) } : {}),
       ...(m.reasoning ? { reasoning: m.reasoning.length > reasoningLimit ? `${m.reasoning.slice(0, reasoningLimit)}…` : m.reasoning } : {}),
     })),
   };
@@ -128,7 +152,7 @@ export const isWhole = (m) => !!m.at && !m.interrupted;
 export function isFurther(m, than) {
   if (isWhole(m) !== isWhole(than)) return isWhole(m);
   const later = (m.at ?? 0) - (than.at ?? 0);
-  const more = m.text.length - than.text.length || (m.reasoning?.length ?? 0) - (than.reasoning?.length ?? 0);
+  const more = m.text.length - than.text.length || (m.reasoning?.length ?? 0) - (than.reasoning?.length ?? 0) || (m.web?.steps.length ?? 0) - (than.web?.steps.length ?? 0);
   return (isWhole(m) ? later || more : more || later) > 0;
 }
 
@@ -160,7 +184,7 @@ export function mergeInto(chat, other, line) {
     }
     // One arriving here is its own.
     if (!mine.pending && isFurther(m, mine)) {
-      Object.assign(mine, { text: m.text, reasoning: m.reasoning, interrupted: m.interrupted, at: m.at });
+      Object.assign(mine, { text: m.text, reasoning: m.reasoning, web: m.web, interrupted: m.interrupted, at: m.at });
       changed = true;
     }
     if (m.pick && (turn || !mine.pick)) mine.pick = m.pick;
@@ -506,13 +530,16 @@ export async function loadChats() {
 }
 
 /** What a chat without instructions of its own uses. */
-export function defaultInstructions() {
+const kept = (name) => {
   try {
-    return localStorage.getItem(keys().instructions) ?? "";
+    return localStorage.getItem(keys()[name]) ?? "";
   } catch {
     return "";
   }
-}
+};
+export const defaultInstructions = () => kept("instructions");
+/** How new chats search the web: "auto", "ask", or undefined for not at all. */
+export const defaultSearch = () => ["auto", "ask"].find((mode) => mode === kept("search"));
 // --- other tabs -----------------------------------------------------------------------
 
 let channel;

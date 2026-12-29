@@ -1896,6 +1896,99 @@ A recording of a person, so only managers can replay it. A file that no longer m
 - `501`: This modality is not enabled on this gateway (`route_disabled`).
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
 
+## Web search
+
+The person's own search service, and the pages it finds.
+
+### `GET /_localbase/web-search`
+
+Which search service Chat uses.
+
+**Needs:** `system:manage`.
+
+**Responses:**
+
+- `200`: The SearXNG address.
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
+### `POST /_localbase/web-search`
+
+Set, test or turn off web search.
+
+The service is a SearXNG of your own with its JSON format on. `save` and `test` search it for one fixed word, and `save` keeps nothing when that fails. The address may be on this computer's network. The first time a caller with `access:manage` saves one, roles with every other permission get `web:search`.
+
+**Needs:** `system:manage`.
+
+**Request:** `application/json`. At most 8 KiB.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `action` | `save`, `test`, `clear` | yes |  |
+| `address` | string |  | Defaults to the saved one. |
+
+**Responses:**
+
+- `200`: What is in force, or what was tested.
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `502`: The search service failed: `web_search_unreachable`, `web_search_no_json` (its JSON format is off) or `web_search_failed`.
+- `503`: The search service refuses more searches for now (`web_search_busy`), or the settings can't be read (`service_unavailable`).
+
+### `POST /_localbase/web-search/page`
+
+Read a page of the search results.
+
+As text, up to 20,000 characters. An address can't be given, only a result's `ref`. The site sees this computer's address. Redirects to private addresses are refused, and robots.txt is respected.
+
+**Needs:** `web:search`.
+
+**Request:** `application/json`. At most 8 KiB.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `ref` | string | yes |  |
+
+**Responses:**
+
+- `200`: The page.
+- `400`: The reference isn't one of your recent results (`web_page_not_a_result`).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `409`: No search service is set (`web_search_not_configured`).
+- `422`: The page can't be read: `web_page_blocked`, `web_page_not_text` or `web_page_failed`.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
+### `POST /_localbase/web-search/query`
+
+Search the web.
+
+The search service gets the words and nothing else. Neither they nor the results are logged or counted.
+
+**Needs:** `web:search`.
+
+**Request:** `application/json`. At most 8 KiB.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `query` | string | yes |  |
+
+**Responses:**
+
+- `200`: At most eight public web pages.
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `409`: No search service is set (`web_search_not_configured`).
+- `502`: The search service failed: `web_search_unreachable`, `web_search_no_json` (its JSON format is off) or `web_search_failed`.
+- `503`: The search service refuses more searches for now (`web_search_busy`), or the settings can't be read (`service_unavailable`).
+
 ## Error codes
 
 Every code this gateway's own routes answer with. `error.code` can also hold a code a backend sent, or null. A later version can add codes, so handle one you don't know by its HTTP status. Two can answer any route: `request_timeout` (408), when a request's body stops arriving, and `too_busy` (503), when there are too many open connections.
@@ -2005,4 +2098,13 @@ Every code this gateway's own routes answer with. `error.code` can also hold a c
 - `voice_name_taken`
 - `voice_not_found`
 - `voice_not_supported`
+- `web_page_blocked`
+- `web_page_failed`
+- `web_page_not_a_result`
+- `web_page_not_text`
+- `web_search_busy`
+- `web_search_failed`
+- `web_search_no_json`
+- `web_search_not_configured`
+- `web_search_unreachable`
 - `would_lock_out_admins`
