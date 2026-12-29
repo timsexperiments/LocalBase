@@ -20,6 +20,7 @@ import { readJSON } from "../httpx/json.ts"
 import { CurrentRequestId, type Handler, leased } from "./handler.ts"
 import { type InferKind, relay, runtimeError } from "./relay.ts"
 import { Inference, logAdmissionRejection } from "./telemetry.ts"
+import { ToolUse } from "./toolUse.ts"
 import { get, has, number, type Obj, validateChat, validateDecision, validateEmbeddings } from "./validate.ts"
 
 /** Names the first field that asks for tool calling, or "". */
@@ -178,7 +179,9 @@ const inferLLM = (
         slots: lease.slots,
         waiting: lease.waiting,
         streaming: o.streaming ?? false,
-        prepareMs: o.prepareMs
+        prepareMs: o.prepareMs,
+        toolUse: o.kind === "chat" ? ToolUse.of(req) : undefined,
+        onToolUse: llm.usedTools(lease.modelId)
       })
       if (o.schema !== undefined) t.schemaValidation = o.streaming ? "not_performed_streaming" : "not_performed"
       return yield* relay(

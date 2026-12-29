@@ -270,6 +270,7 @@ export const ROWS_LEFT_OUT: ReadonlyArray<string> = [
   "auth_magic_link_tokens",
   "model_observed_memory",
   "model_runtime_capabilities",
+  "model_tool_checks",
   "config_activation"
 ]
 

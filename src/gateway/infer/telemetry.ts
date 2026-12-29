@@ -16,6 +16,7 @@ import { compareBytes } from "../../shared/order.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { CurrentRecorder } from "../httpx/recorder.ts"
 import { milliseconds, round2 } from "../httpx/timing.ts"
+import type { ToolUse } from "./toolUse.ts"
 import type { Obj } from "./validate.ts"
 
 /** What the request asks of the model, as `gen_ai.operation.name`. */
@@ -54,6 +55,9 @@ export interface InferenceInit {
   readonly waiting: number
   readonly streaming?: boolean
   readonly prepareMs?: number | undefined
+  /** Watches for a call of an offered tool; onToolUse runs once a completed answer has one. */
+  readonly toolUse?: ToolUse | undefined
+  readonly onToolUse?: Effect.Effect<void> | undefined
 }
 
 export class Inference {
@@ -69,6 +73,8 @@ export class Inference {
   readonly waiting: number
   readonly streaming: boolean
   readonly prepareMs: number | undefined
+  private readonly toolUse: ToolUse | undefined
+  private readonly onToolUse: Effect.Effect<void>
   schemaValidation = ""
   schemaSkipReasons = ""
   upstreamStatus = 0
@@ -99,10 +105,13 @@ export class Inference {
     this.waiting = i.waiting
     this.streaming = i.streaming ?? false
     this.prepareMs = i.prepareMs
+    this.toolUse = i.toolUse
+    this.onToolUse = i.onToolUse ?? Effect.void
   }
 
   /** Reads usage, timings and finish reasons from a validated backend body or stream event. */
   observe(v: Obj): void {
+    this.toolUse?.observe(v)
     const choices = v["choices"]
     if (Array.isArray(choices)) {
       for (const c of choices) {
@@ -194,6 +203,7 @@ export class Inference {
       self.finished = true
       return Effect.gen(function* () {
         yield* hooks.finish(source)
+        if (outcome === "completed" && self.toolUse?.called() === true) yield* self.onToolUse
         yield* self.noteUsage(outcome, status, source)
         const totalMs = Date.now() - self.started
         const attrs: Array<readonly [string, unknown]> = [["model_id", self.modelId]]

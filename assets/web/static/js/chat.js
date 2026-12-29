@@ -1189,8 +1189,8 @@ async function reply(conversation, model, instead) {
     await compactHistory(sizes.contextWindow(storage, model), false);
     let streamed = false;
     // The gateway's metadata for this model (tool calling). It has none for one the person added.
-    const full = catalog.find((m) => m.id === model.id) ?? { id: model.id, catalog: { features: model.tools ? ["tool-calling"] : [], capabilityResolution: null } };
-    const web = (conversation.search || conversation.own) && await (await loadWebView()).webOrWhy({
+    let full = catalog.find((m) => m.id === model.id) ?? { id: model.id, catalog: { features: model.tools ? ["tool-calling"] : [], capabilityResolution: null } };
+    const webNow = async () => (conversation.search || conversation.own) && await (await loadWebView()).webOrWhy({
       chat: conversation, answer, model, storage, announce, ready: webReady, models, instructions: instructionsOf(conversation), signal: controller.signal,
       warn: (why) => fail(conversation, () => warn(why)),
       changed(working) {
@@ -1204,6 +1204,7 @@ async function reply(conversation, model, instead) {
         save(conversation, "own");
       },
     });
+    let web = await webNow();
     const { runChat } = await loadTurn();
     const chat = () => runChat({
       web,
@@ -1239,7 +1240,14 @@ async function reply(conversation, model, instead) {
     });
     let protocol;
     try {
-      protocol = await chat();
+      protocol = await chat().catch(async (e) => {
+        // The model was found not to use tools since this page asked. It answers without them.
+        if (e.code !== "unsupported_model_capability" || model.tools === false || streamed || controller.signal.aborted) throw e;
+        model.tools = false;
+        full = { id: model.id, catalog: { features: [], capabilityResolution: null } };
+        web = await webNow();
+        return chat();
+      });
     } catch (e) {
       // An overflow reports the real runtime context: learn it, compact to
       // fit, and retry once if nothing was streamed yet.
@@ -1686,6 +1694,7 @@ async function loadCatalog() {
   try {
     const body = await (await api("/_localbase/models")).json();
     if (Array.isArray(body?.data)) catalog = body.data;
+    for (const m of models) if (catalog.find((c) => c.id === m.id)?.catalog.capabilityResolution?.capabilities.every((c) => c.id !== "tool-calling")) m.tools = false;
     // What wasn't known of an added model may be, once it has run.
     for (const { id, toolCalling } of body.imported ?? []) Object.assign(models.find((m) => m.id === id) ?? {}, { tools: toolCalling ?? undefined });
   } catch {

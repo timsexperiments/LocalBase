@@ -139,6 +139,7 @@ export const addPeer = async (
     stopClaimed: () => stop,
     unclaim: () => void (state.claimed = false),
     idle: () => idle && !state.stopped && !state.claimed,
+    busy: () => !idle && !state.stopped,
     emergencyStop: () => stop
   }
   f.recovery.add(peer)

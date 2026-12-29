@@ -160,7 +160,9 @@ export const chat =
       const includeUsage = typeof options === "object" && options !== null && "include_usage" in options
       return stream(request, model, mode, content, pauseMs, includeUsage && options.include_usage === true)
     }
-    const call = messages.at(-1)?.role === "tool" ? null : /^fake:call (\S+) (.*)$/.exec(mode)
+    const offered = process.env["GGML_FAKE_USES_TOOLS"] ? (req["tools"] as Array<any> | undefined)?.[0] : undefined
+    const asked = offered === undefined ? mode : `fake:call ${offered.function.name} {"number":5500000000000000}`
+    const call = messages.at(-1)?.role === "tool" ? null : /^fake:call (\S+) (.*)$/.exec(asked)
     if (call !== null) {
       const [, name, args] = call
       const tool = { id: "call_fake", type: "function", function: { name, arguments: args } }

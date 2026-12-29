@@ -15,7 +15,8 @@
  * - GGML_FAKE_IGNORE_TERM ignores SIGTERM and SIGINT.
  * - GGML_FAKE_CANCEL_LOG=<path> gets a "cancelled" line when a client leaves a slow or stalled answer.
  * - GGML_FAKE_CHAT_LOG=<path> gets each chat's body and traceparent header as one JSON line.
- * - GGML_FAKE_TOOL_CALLS makes every chat model one that calls tools.
+ * - GGML_FAKE_TOOL_CALLS makes every chat model one whose template has tools.
+ * - GGML_FAKE_USES_TOOLS makes every chat model call the first tool it is offered, with a garbled number.
  * - GGML_FAKE_VIDEO_LOG=<path> gets each submitted video job's body as one JSON line.
  * - GGML_FAKE_TRANSCRIPTION_LOG=<path> gets each transcription's text fields as one JSON line.
  * - GGML_FAKE_USAGE is what it answers to --help, in place of whisper-server's options for speech.

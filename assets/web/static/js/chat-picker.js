@@ -25,7 +25,7 @@ export function openPicker({ models, chosen, choose }) {
     const text = make("span", "grid min-w-0");
     text.append(
       make("span", "font-semibold break-words", m.name),
-      make("span", "text-muted", [m.ready ? "Ready" : "Not installed", m.default && "Default", m.vision && "Reads images", m.tools ? "Uses tools" : m.tools === undefined && "Not known yet if it uses tools"].filter(Boolean).join(" · ")),
+      make("span", "text-muted", [m.ready ? "Ready" : "Not installed", m.default && "Default", m.vision && "Reads images", m.tools ? "Uses tools" : m.tools === false ? "Can’t use tools" : "Not known yet if it uses tools"].filter(Boolean).join(" · ")),
       make("span", "text-muted empty:hidden", ""),
     );
     label.append(radio, text);

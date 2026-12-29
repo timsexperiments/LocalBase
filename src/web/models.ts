@@ -18,6 +18,7 @@ import { complete } from "../models/inspect.ts"
 import { hasTask, modelSource, totalBytes } from "../models/model.ts"
 import { type MachineMemory, machineMemory } from "../memory/host.ts"
 import { describeLaunchShape } from "../meta/labels.ts"
+import { can, capabilitiesFor, type Resolved } from "../runtime/capabilities.ts"
 import { fitFor, modelFit } from "../runtime/fit.ts"
 import { type Config, isDefault } from "../store/config.ts"
 import type { ObservedPeak } from "../store/records.ts"
@@ -463,6 +464,15 @@ export const unload = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
 
 // ---- a model's page
 
+/** Whether a chat model uses tools, as its own page says it. A capability badge would say it a second time. */
+export const toolsView = (caps: Resolved) => {
+  const uses = can(caps, "tool-calling")
+  return {
+    Text: uses ? "Uses tools" : uses === false ? "Can’t use tools" : "Not known yet if it uses tools",
+    Tried: caps.toolsTried
+  }
+}
+
 /** A spec as details.html reads it. */
 const specView = (s: Spec) => ({
   ModelID: s.modelId,
@@ -474,7 +484,7 @@ const specView = (s: Spec) => ({
   RepositoryRevision: s.repositoryRevision,
   Kind: s.kind,
   Trust: s.trust,
-  Capabilities: s.capabilities.map((c) => ({ ID: c.id, Source: c.source })),
+  Capabilities: s.capabilities.filter((c) => c.id !== "tool-calling").map((c) => ({ ID: c.id, Source: c.source })),
   Artifacts: s.artifacts.map((a) => ({
     Filename: a.filename,
     ExpectedSizeBytes: a.expectedSizeBytes,
@@ -600,6 +610,10 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     CanManage: canManage,
     Remove: row.Installed && canManage ? removalOf(u, s, yield* u.readHost(r)) : undefined,
     Spec: specView(s),
+    Tools:
+      s.kind === "llm" && !CatalogSpec.isDecision(s) && !CatalogSpec.isEmbedding(s)
+        ? toolsView(yield* capabilitiesFor(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind)))
+        : undefined,
     Task: t,
     Disk: installedBytes(u, s),
     Fit: {

@@ -75,6 +75,66 @@ export const recordRuntimeCapabilities = (sql: Sql, r: RuntimeCapabilities) => {
   )
 }
 
+/** One exact model file, as one engine runs it with one chat template. Another engine or template is tried anew. */
+export interface ToolSubject {
+  readonly modelId: string
+  readonly artifactSha256: string
+  readonly engine: string
+  /** The chat template's SHA-256. */
+  readonly template: string
+}
+
+/** A `model_tool_checks` row: what trying a model, or using it, showed of its tool calls. */
+export interface ToolCheck {
+  /** undefined while it isn't known. */
+  readonly usesTools: boolean | undefined
+  /** Clean answers without a call. */
+  readonly misses: number
+  /** Tries begun, however they ended. */
+  readonly tries: number
+}
+
+/** This many clean answers without a call say that a model can't. */
+export const TOOL_MISSES = 3
+
+export const toolCheckFor = (sql: Sql, modelId: string, sha: string) =>
+  Effect.map(
+    sql<{ uses_tools: number | null; misses: number; tries: number }>`SELECT uses_tools, misses, tries
+		FROM model_tool_checks WHERE model_id = ${modelId} AND artifact_sha256 = ${sha}`,
+    ([row]): ToolCheck | undefined =>
+      row && {
+        usesTools: row.uses_tools === null ? undefined : row.uses_tools === 1,
+        misses: Number(row.misses),
+        tries: Number(row.tries)
+      }
+  )
+
+/** Drops what another engine or chat template showed. */
+export const forgetOtherToolChecks = (sql: Sql, s: ToolSubject) =>
+  sql`DELETE FROM model_tool_checks WHERE model_id = ${s.modelId} AND artifact_sha256 = ${s.artifactSha256}
+		AND (engine <> ${s.engine} OR template <> ${s.template})`.pipe(Effect.asVoid)
+
+export const beginToolTry = (sql: Sql, s: ToolSubject) =>
+  sql`INSERT INTO model_tool_checks (model_id, artifact_sha256, engine, template, uses_tools, misses, tries, checked_at)
+		VALUES (${s.modelId}, ${s.artifactSha256}, ${s.engine}, ${s.template}, NULL, 0, 1, ${now()})
+		ON CONFLICT (model_id, artifact_sha256) DO UPDATE SET tries = tries + 1, checked_at = excluded.checked_at`.pipe(
+    Effect.asVoid
+  )
+
+/** Counts a clean answer without a call. A call seen meanwhile stands. */
+export const recordToolMiss = (sql: Sql, s: ToolSubject) =>
+  sql`UPDATE model_tool_checks SET misses = misses + 1, checked_at = ${now()},
+			uses_tools = CASE WHEN uses_tools IS NULL AND misses + 1 >= ${TOOL_MISSES} THEN 0 ELSE uses_tools END
+		WHERE model_id = ${s.modelId} AND artifact_sha256 = ${s.artifactSha256}`.pipe(Effect.asVoid)
+
+/** Records that a model called a tool. It outweighs every answer without a call. */
+export const recordToolsWork = (sql: Sql, s: ToolSubject) =>
+  sql`INSERT INTO model_tool_checks (model_id, artifact_sha256, engine, template, uses_tools, misses, tries, checked_at)
+		VALUES (${s.modelId}, ${s.artifactSha256}, ${s.engine}, ${s.template}, 1, 0, 0, ${now()})
+		ON CONFLICT (model_id, artifact_sha256) DO UPDATE SET uses_tools = 1, checked_at = excluded.checked_at`.pipe(
+    Effect.asVoid
+  )
+
 /**
  * A `model_observed_memory` row: the highest footprint this machine saw while serving a model, keyed
  * by artifact digest and launch shape.

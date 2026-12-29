@@ -171,7 +171,8 @@ export class Server implements AuditHost {
       running: () => llm.running(),
       plan: (id) => llm.plan(id),
       resolve: (model) => Effect.provideContext(llm.resolve(model), context),
-      acquire: (id) => llm.acquire(id)
+      acquire: (id) => llm.acquire(id),
+      usedTools: (id) => llm.usedTools(id)
     }
     return new InferHandler({
       store: cfg.store,
