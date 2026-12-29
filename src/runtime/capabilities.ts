@@ -5,6 +5,7 @@
  * declared, and a catalog "unsupported" mark yields only to a verified round trip.
  */
 import { Context, Effect, Result } from "effect"
+import { createHash } from "node:crypto"
 import { closeSync, openSync, readSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
@@ -26,7 +27,7 @@ import { readSafetensorsSync, SafetensorsError } from "../models/safetensors.ts"
 import { toSpec } from "../models/toSpec.ts"
 import { READ_CAPABILITIES, ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"
-import type { RuntimeCapabilities } from "../store/records.ts"
+import type { RuntimeCapabilities, ToolCheck } from "../store/records.ts"
 import type { Endpoint } from "./access.ts"
 import { perFile } from "../shared/fileCache.ts"
 import { compareBytes } from "../shared/order.ts"
@@ -69,14 +70,23 @@ export interface Resolved {
   readonly inputSource: string
   readonly evidence: ReadonlyArray<string>
   readonly runtimeBuild: string
+  /** Whether it uses tools was found by trying it here, or by using it. */
+  readonly toolsTried: boolean
+  /**
+   * Whether to take a request with tools; undefined when nothing can tell. A failed try doesn't refuse one: a call
+   * that then works is what corrects it.
+   */
+  readonly takesTools: boolean | undefined
   /** A stored runtime report that couldn't be read: what is here came without it. */
   readonly readProblem?: ReadError | undefined
 }
 
-export const has = (r: Resolved, id: string): boolean => r.capabilities.some((c) => c.id === id)
+type Known = Pick<Resolved, "capabilities" | "ruledOut">
+
+export const has = (r: Known, id: string): boolean => r.capabilities.some((c) => c.id === id)
 
 /** Whether a model can do something, or undefined when no source can tell. */
-export const can = (r: Resolved, id: string): boolean | undefined =>
+export const can = (r: Known, id: string): boolean | undefined =>
   has(r, id) ? true : r.ruledOut.includes(id) ? false : undefined
 
 const TOOL_MARKERS = /\btools\b|\btool_calls\b/
@@ -353,11 +363,13 @@ export const resolveCapabilitiesWith = (
   s: Spec,
   det: Detected | undefined,
   rt: RuntimeCapabilities | undefined,
-  marks: ReadonlyArray<Unsupported>
+  marks: ReadonlyArray<Unsupported>,
+  check?: ToolCheck
 ): Resolved => {
   const detectedOp: Opinions = det?.capabilities ?? new Map()
   const runtimeOp: Opinions = new Map(Object.entries(rt?.capabilities ?? {}))
-  const verified: Opinions = new Map() // runtime round-trip verification is not recorded yet
+  const verified: Opinions = new Map()
+  if (check?.usesTools !== undefined) verified.set("tool-calling", check.usesTools)
   const unsupported = new Map<string, string>()
   for (const u of marks) if (!unsupported.has(u.id)) unsupported.set(u.id, u.reason)
   const ids: Array<string> = []
@@ -375,6 +387,7 @@ export const resolveCapabilitiesWith = (
   for (const id of ["tool-calling", "reasoning", "decision", ...[...runtimeOp.keys()].sort(compareBytes)]) {
     if (runtimeOp.has(id)) add(id)
   }
+  for (const id of verified.keys()) add(id)
   const capabilities: Array<Capability> = []
   const ruledOut: Array<string> = []
   const mismatches: Array<Mismatch> = []
@@ -437,6 +450,7 @@ export const resolveCapabilitiesWith = (
     inputModalities = s.inputModalities
     inputSource = "declared"
   }
+  const without = check?.usesTools === false ? resolveCapabilitiesWith(s, det, rt, marks) : undefined
   return {
     capabilities,
     ruledOut,
@@ -444,7 +458,9 @@ export const resolveCapabilitiesWith = (
     inputModalities,
     inputSource,
     evidence: det?.evidence ?? [],
-    runtimeBuild: rt?.buildInfo ?? ""
+    runtimeBuild: rt?.buildInfo ?? "",
+    toolsTried: check?.usesTools !== undefined,
+    takesTools: without === undefined ? can({ capabilities, ruledOut }, "tool-calling") : without.takesTools
   }
 }
 
@@ -467,20 +483,23 @@ export const capabilitiesFor = Effect.fnUntraced(function* (
   dir: string
 ) {
   let rt: RuntimeCapabilities | undefined
+  let check: ToolCheck | undefined
   let problem: ReadError | undefined
   const sha = primary(s)?.sha256 ?? ""
   if (sha !== "" && st !== undefined) {
-    const r = yield* Effect.result(st.runtimeCapabilitiesFor(s.modelId, sha))
+    const r = yield* Effect.result(
+      Effect.all([st.runtimeCapabilitiesFor(s.modelId, sha), st.toolCheckFor(s.modelId, sha)])
+    )
     if (Result.isFailure(r)) {
       problem = new ReadError({
         step: `reading what the runtime reported for ${s.modelId}`,
         cause: r.failure,
         kind: READ_CAPABILITIES
       })
-    } else rt = r.success
+    } else [rt, check] = r.success
   }
   const marks = cat?.effectiveUnsupported(s) ?? s.unsupportedCapabilities
-  const res = resolveCapabilitiesWith(s, yield* detectCapabilities(s, dir), rt, marks)
+  const res = resolveCapabilitiesWith(s, yield* detectCapabilities(s, dir), rt, marks, check)
   return { ...res, readProblem: problem }
 })
 
@@ -520,7 +539,9 @@ const NOTHING_KNOWN: Resolved = {
   inputModalities: ["text"],
   inputSource: "declared",
   evidence: [],
-  runtimeBuild: ""
+  runtimeBuild: "",
+  toolsTried: false,
+  takesTools: undefined
 }
 
 // ---- runtime probe ------------------------------------------------------------------------------
@@ -541,7 +562,7 @@ const obj = (v: unknown): Record<string, unknown> | undefined =>
 
 /**
  * Asks a healthy llama-server what it supports (/props, and /v1/models for decision models) and stores the
- * answer. undefined when the model has no file hash.
+ * answer. undefined when the model has no file hash. The chat template comes as its SHA-256.
  */
 export const probeLlamaServer = Effect.fnUntraced(function* (st: Store, endpoint: Endpoint, s: Spec) {
   const sha = primary(s)?.sha256 ?? ""
@@ -588,5 +609,6 @@ export const probeLlamaServer = Effect.fnUntraced(function* (st: Store, endpoint
     yield* st.writeFailed("runtime-capabilities", written.failure) // the next load probes again
     return yield* Effect.fail(written.failure)
   }
-  return rec
+  const template = [p["chat_template"], p["chat_template_tool_use"]].filter((t) => typeof t === "string").join("\0")
+  return { ...rec, template: createHash("sha256").update(template).digest("hex") }
 })

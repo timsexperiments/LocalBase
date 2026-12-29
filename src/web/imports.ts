@@ -18,7 +18,6 @@ import type { Job } from "../library/jobs.ts"
 import { type Entry, type Library, NotFoundError } from "../library/library.ts"
 import type { Inspection } from "../models/inspect.ts"
 import { type Fact, hasTask, type Model, TASKS, known } from "../models/model.ts"
-import { can } from "../runtime/capabilities.ts"
 import { boundedText } from "../obs/event.ts"
 import { newId } from "../root/root.ts"
 import * as Auth from "../auth/auth.ts"
@@ -26,7 +25,7 @@ import type { Actor } from "../shared/changeLog.ts"
 import { Refused, type Unavailable } from "../shared/refusal.ts"
 import { type Data, type UI } from "./core.ts"
 import { type Req, type Res, notFound, redirect } from "./http.ts"
-import { type DetailsParts, detailsParts } from "./models.ts"
+import { type DetailsParts, detailsParts, toolsView } from "./models.ts"
 import { placementData } from "./placement.ts"
 import { errorText } from "../shared/errors.ts"
 
@@ -547,9 +546,9 @@ const DETAILS_PARTS: DetailsParts = {
           Entry: entry,
           Imported: {
             Model: modelView(entry.model),
-            Capabilities: caps.capabilities.map((c) => c.id),
-            ToolsUnknown: hasTask(entry.model, "chat") && can(caps, "tool-calling") === undefined
+            Capabilities: caps.capabilities.map((c) => c.id).filter((c) => c !== "tool-calling")
           },
+          Tools: hasTask(entry.model, "chat") ? toolsView(caps) : undefined,
           Inspection: inspectionView(l.inspect(entry))
         }
       }

@@ -31,7 +31,7 @@ local-base models provision --task embeddings --model qwen3-embedding-0.6b-q8_0 
 
 `--select-only` keeps your current default. `--start-and-check` also starts the service and sends a test request to a chat, coding, embedding or decision model.
 
-A tool-calling label means a model can call tools, not that it does so well. Try your own examples, or the [coding benchmark](agent-benchmark.md), before you rely on it.
+A tool-calling label means a model can call tools, not that it does so well. In the catalog it is what the model was made for; LocalBase [tries it](tools.md#which-models-use-tools) once the model runs here. Try your own examples, or the [coding benchmark](agent-benchmark.md), before you rely on it.
 
 ### The built-in catalog
 

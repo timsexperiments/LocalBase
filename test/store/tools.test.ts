@@ -26,6 +26,7 @@ test("a version 1 database keeps what it holds and gains tool servers; it can be
   Store.createDatabase(path, 1)
   const before = await openReadOnly(path)
   expect([await run(Store.schemaVersion(before.sql)), await run(Store.schemaDifferences(before.sql))]).toEqual([1, []])
+  expect(await run(before.toolCheckFor("m", "s"))).toBeUndefined()
   await close(before)
   const st = await open(path)
   await run(st.setSetting("known", "stored"))

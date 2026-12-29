@@ -243,6 +243,21 @@ export class Store {
   recordRuntimeCapabilities(r: records.RuntimeCapabilities) {
     return records.recordRuntimeCapabilities(this.sql, r)
   }
+  toolCheckFor(modelId: string, sha: string) {
+    return records.toolCheckFor(this.sql, modelId, sha)
+  }
+  forgetOtherToolChecks(s: records.ToolSubject) {
+    return records.forgetOtherToolChecks(this.sql, s)
+  }
+  beginToolTry(s: records.ToolSubject) {
+    return records.beginToolTry(this.sql, s)
+  }
+  recordToolMiss(s: records.ToolSubject) {
+    return records.recordToolMiss(this.sql, s)
+  }
+  recordToolsWork(s: records.ToolSubject) {
+    return records.recordToolsWork(this.sql, s)
+  }
   observedPeaks(modelId: string, sha: string) {
     return records.observedPeaks(this.sql, modelId, sha)
   }

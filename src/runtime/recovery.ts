@@ -24,6 +24,8 @@ export interface IdlePeer {
   unclaim(): void
   /** Whether claimIdle would succeed now, without claiming. */
   idle(): boolean
+  /** Serving, starting or with work queued. */
+  busy(): boolean
   /** Rejects queued work with reason and stops the runtime, active or not. */
   emergencyStop(reason: RuntimeFailure): Effect.Effect<void>
 }
@@ -54,6 +56,11 @@ export class IdleRecovery {
   /** Registers a runtime whose idle backend may be stopped. */
   add(p: IdlePeer | undefined): void {
     if (p !== undefined) this.peers.push(p)
+  }
+
+  /** Whether any runtime is working for someone. */
+  busy(): boolean {
+    return this.peers.some((p) => p.busy())
   }
 
   /** The runtimes other than modality that recovery could stop now. */

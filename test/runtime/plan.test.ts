@@ -52,7 +52,7 @@ const COMMON = "--host 127.0.0.1 --port 18000 -c 8192 --parallel 4 --no-kv-unifi
 test.each([
   [
     QWEN,
-    `-m /m/Qwen3.8-27B-Q4_K_M.gguf ${COMMON} --jinja --embeddings --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0 --cache-ram 2048 --cache-reuse 256`
+    `-m /m/Qwen3.8-27B-Q4_K_M.gguf ${COMMON} --jinja --embeddings --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0 --cache-ram 2048 --cache-reuse 256 --metrics`
   ],
   [
     CLEF,

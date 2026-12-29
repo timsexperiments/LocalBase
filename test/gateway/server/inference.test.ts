@@ -5,11 +5,13 @@ import { afterEach, beforeAll, describe, expect, test } from "bun:test"
 import { Effect, Result, Tracer } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
+import { primary } from "../../../src/catalog/spec.ts"
 import { GIB } from "../../../src/memory/estimate.ts"
 import type { HostProvider } from "../../../src/memory/host.ts"
 import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
 import type { RuntimeFailure } from "../../../src/runtime/errors.ts"
 import { cleanupStack } from "../../fixture.ts"
+import { writeShape } from "../../gguf/builder.ts"
 import { addEachKind, newTestLibrary } from "../../library/helpers.ts"
 import { run, StepHost } from "../../runtime/llmtest.ts"
 import {
@@ -25,11 +27,13 @@ import {
   runOutOfMemory,
   waitFor
 } from "../gatewaytest.ts"
+import { totals } from "./usagetest.ts"
 import { mediaGateway, MODALITIES, openModality, SPEECH_MODEL, TRANSCRIPTION_MODEL } from "./media.ts"
 
 const cleanup = cleanupStack()
 afterEach(async () => {
-  for (const name of ["GGML_FAKE_CANCEL_LOG", "GGML_FAKE_DELAY_MS", "GGML_FAKE_STARTUP_MS"]) delete process.env[name]
+  for (const name of ["GGML_FAKE_CANCEL_LOG", "GGML_FAKE_DELAY_MS", "GGML_FAKE_STARTUP_MS", "GGML_FAKE_TOOL_CALLS"])
+    delete process.env[name]
   await cleanup.run()
 })
 
@@ -405,11 +409,80 @@ describe("a lookup that fails is not an answer about what was looked up", () => 
     const codeFor = async (model: string) => retryable(await own.post(CHAT, chat({ model, tools })))[1]
     expect(await codeFor("plain")).toBe(UNSUPPORTED)
     for (const model of ["able", "unsaid"]) expect([model, await codeFor(model)]).not.toEqual([model, UNSUPPORTED])
-    const { data } = JSON.parse((await own.as(undefined, "GET", "/v1/models")).body) as {
+    const before = JSON.parse((await own.as(undefined, "GET", "/v1/models")).body) as {
       data: Array<Record<string, unknown>>
     }
-    const able = data.find((m) => m["id"] === "able")
+    const able = before.data.find((m) => m["id"] === "able")
     expect(able?.["capabilities"]).toEqual([{ id: "tool-calling", source: "detected" }])
+    // Nor for one that only failed a try.
+    const weights = (await run(library.importedById("able")))!.model.variants[0]!.artifacts.find(
+      (x) => x.role === "weights"
+    )!
+    const subject = { modelId: "able", artifactSha256: weights.sha256, engine: "e", template: "t" }
+    await run(library.store.beginToolTry(subject))
+    for (let i = 0; i < 3; i++) await run(library.store.recordToolMiss(subject))
+    const listed = JSON.parse((await own.as(undefined, "GET", "/v1/models")).body) as typeof before
+    expect(listed.data.find((m) => m["id"] === "able")?.["capabilities"]).toEqual([])
+    expect(await codeFor("able")).not.toBe(UNSUPPORTED)
+  })
+})
+
+describe("whether a model uses tools", () => {
+  const tools = [{ type: "function", function: { name: "look_up", parameters: closed({ q: text }) } }]
+  const known = async (g: Gateway) => {
+    const sha = primary(g.llm.d.catalog.byId(CHAT_MODEL)!)!.sha256
+    return (await run(g.store.toolCheckFor(CHAT_MODEL, sha)))?.usesTools
+  }
+  const calls = (args: string, extra: object = {}) => saying(`fake:call look_up ${args}`, { tools, ...extra })
+  const steps = [["look_up", { q: "tides" }]]
+  const ready = (g: Gateway) =>
+    waitFor(
+      5000,
+      async () =>
+        (await run(g.store.runtimeCapabilitiesFor(CHAT_MODEL, primary(g.llm.d.catalog.byId(CHAT_MODEL)!)!.sha256))) !==
+        undefined
+    )
+
+  test.each<[string, object, true | undefined]>([
+    ["a call", calls('{"q":"tides"}'), true],
+    ["a streamed call", saying(`fake:steps ${JSON.stringify(steps)}`, { tools, stream: true }), true],
+    ["a call that was forced", calls('{"q":"tides"}', { tool_choice: "required" }), undefined],
+    ["a call that can't be read", calls('{"q":'), undefined],
+    ["a call of a tool nobody offered", saying("fake:call other {}", { tools }), undefined],
+    ["a call without any tools offered", saying("fake:call look_up {}"), undefined],
+    ["a call written as text", saying('fake:reply <tool_call>{"name":"look_up"}</tool_call>', { tools }), undefined]
+  ])("%s in use", async (_name, body, want) => {
+    process.env["GGML_FAKE_TOOL_CALLS"] = "1"
+    const own = await newGateway({ fake: true, noAuth: true })
+    await own.chat("hello")
+    expect(await ready(own)).toBe(true)
+    await Bun.sleep(50) // what it reported is kept a moment before it can be added to
+    expect((await own.post(CHAT, body)).status).toBe(200)
+    expect(await known(own)).toBe(want)
+  })
+
+  test("a try counts as no use, is logged as no request and leaves the gateway idle", async () => {
+    const own = await newGateway({ fake: true, noAuth: true, countUsage: true })
+    own.llm.d.spareAfterMs = 50
+    writeShape(join(own.llm.d.modelsDir, primary(own.llm.d.catalog.byId(CHAT_MODEL)!)!.filename))
+    process.env["GGML_FAKE_TOOL_CALLS"] = "1"
+    await own.chat("hello")
+    const busy: Array<boolean> = []
+    const host = async () =>
+      JSON.parse((await own.send("GET", "/_localbase/host")).body) as { host: { activity: { busy: boolean } } }
+    await waitFor(10_000, async () => {
+      busy.push((await host()).host.activity.busy)
+      return (await known(own)) !== undefined
+    })
+    expect([await known(own), busy.includes(true)]).toEqual([false, false])
+    expect((await totals(own)).requests).toBe(1)
+    expect(own.logs.events("inference.completed")).toHaveLength(1)
+    expect(own.logs.events("http.request").filter((e) => e.message.includes(CHAT))).toHaveLength(1)
+    // A request with tools still goes through, and one that works corrects the result.
+    expect((await own.post(CHAT, chat({ tools }))).status).toBe(200)
+    expect(await known(own)).toBe(false)
+    expect((await own.post(CHAT, calls('{"q":"tides"}'))).status).toBe(200)
+    expect(await known(own)).toBe(true)
   })
 })
 

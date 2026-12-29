@@ -13,13 +13,13 @@ import { contextPerSequence } from "../../memory/estimate.ts"
 import { isObject } from "../../shared/guards.ts"
 import { prepare } from "../../structuredoutput/schema.ts"
 import type { JsonObject } from "../../structuredoutput/schema.ts"
-import { can } from "../../runtime/capabilities.ts"
 import * as ApiError from "../httpx/errors.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { readJSON } from "../httpx/json.ts"
 import { CurrentRequestId, type Handler, leased } from "./handler.ts"
 import { type InferKind, relay, runtimeError } from "./relay.ts"
 import { Inference, logAdmissionRejection } from "./telemetry.ts"
+import { ToolUse } from "../../runtime/toolUse.ts"
 import { get, has, number, type Obj, validateChat, validateDecision, validateEmbeddings } from "./validate.ts"
 
 /** Names the first field that asks for tool calling, or "". */
@@ -178,7 +178,9 @@ const inferLLM = (
         slots: lease.slots,
         waiting: lease.waiting,
         streaming: o.streaming ?? false,
-        prepareMs: o.prepareMs
+        prepareMs: o.prepareMs,
+        toolUse: o.kind === "chat" ? ToolUse.of(req) : undefined,
+        onToolUse: llm.usedTools(lease.modelId)
       })
       if (o.schema !== undefined) t.schemaValidation = o.streaming ? "not_performed_streaming" : "not_performed"
       return yield* relay(
@@ -224,7 +226,7 @@ export const chat = Effect.fnUntraced(function* (h: Handler, responses = false) 
   const model = req["model"] as string // validated
   const spec = h.opts.catalog.byId(model)
   const p = toolParam(req)
-  if (p !== "" && spec !== undefined && !(yield* h.hasCapability(spec, "tool-calling"))) {
+  if (p !== "" && spec !== undefined && (yield* h.capabilities(spec)).takesTools === false) {
     return yield* ApiError.toolCallingUnsupported(spec.modelId, p)
   }
   if (spec === undefined) {
@@ -235,7 +237,7 @@ export const chat = Effect.fnUntraced(function* (h: Handler, responses = false) 
     // Refused only when it is known: a file without a chat template says nothing of tools until it runs.
     if (p !== "" && t !== "") {
       const caps = yield* h.importedCapabilities(model).pipe(Effect.mapError(() => ApiError.serviceUnavailable("LLM")))
-      if (caps !== undefined && can(caps, "tool-calling") === false) {
+      if (caps?.takesTools === false) {
         return yield* ApiError.toolCallingUnsupported(model, p)
       }
     }

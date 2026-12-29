@@ -287,7 +287,22 @@ const SECRET_STORAGE: ReadonlyArray<string> = [
   `CREATE TABLE secret_storage (id INTEGER PRIMARY KEY CHECK (id = 1), rewritten_at TEXT NOT NULL)`
 ]
 
-export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL, TOOLS, SECRET_STORAGE]
+/** Whether a model calls tools, found by trying it or using it: see src/runtime/toolCheck.ts. */
+const TOOL_CHECKS: ReadonlyArray<string> = [
+  `CREATE TABLE model_tool_checks (
+    model_id TEXT NOT NULL,
+    artifact_sha256 TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    template TEXT NOT NULL,
+    uses_tools INTEGER,
+    misses INTEGER NOT NULL,
+    tries INTEGER NOT NULL,
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (model_id, artifact_sha256)
+  )`
+]
+
+export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL, TOOLS, SECRET_STORAGE, TOOL_CHECKS]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
 

@@ -8,7 +8,7 @@
  * State changes are synchronous code, so each is atomic without a lock. Work that outlives a request
  * runs in fibers that close waits for.
  */
-import { Context, Effect, Metric, Option, Result } from "effect"
+import { Context, Deferred, Effect, Exit, Fiber, Metric, Option, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
@@ -68,6 +68,11 @@ type Spawner = ChildProcessSpawner.ChildProcessSpawner
 const DEFAULT_QUEUE_CAPACITY = 16
 const DEFAULT_QUEUE_TIMEOUT_MS = 60_000
 const UNLOAD_POLL_MS = 20
+/** How long a loaded model must have been left alone before LocalBase does work of its own on it. */
+const SPARE_AFTER_MS = 20_000
+const SPARE_POLL_MS = 1000
+/** How soon that work ends once another runtime is busy. A request to this one ends it at once. */
+const OTHERS_POLL_MS = 100
 
 export interface RuntimeDeps {
   catalog: Catalog
@@ -92,8 +97,17 @@ export interface RuntimeDeps {
   recovery?: IdleRecovery | undefined
   /** The NVIDIA GPUs here; without it, none. */
   gpus?: Effect.Effect<ReadonlyArray<GPUMemory>> | undefined
+  /** How long a model must have been left alone before SpareTime runs anything; undefined is 20 s. */
+  spareAfterMs?: number | undefined
   hooks: Hooks
 }
+
+/**
+ * Runs work that no request asked for on a loaded model, once nobody has used LocalBase for a while. A request
+ * ends it at once, without waiting for it, and the answer is then None. It is no request, so the model doesn't
+ * look busy. "stopped" means the model is gone.
+ */
+export type SpareTime = <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<Option.Option<A> | "stopped", E>
 
 export const gpus = (d: Pick<RuntimeDeps, "gpus">) => d.gpus ?? Effect.succeed([])
 
@@ -114,6 +128,10 @@ export interface Resident<D extends LoadDetails> extends Backend {
   /** The backend selection it was started with; a different one restarts it. */
   readonly key: string
   readonly load: Load<D>
+  /** Requests it has been given to. */
+  served: number
+  /** What runs beside it, until a moment after it stops. */
+  readyWork?: Fiber.Fiber<unknown, unknown> | undefined
 }
 
 /** Log attributes that place a memory refusal in a switch. */
@@ -180,7 +198,7 @@ export interface RuntimeKind<D extends LoadDetails> {
   /** The file and launch shape its memory peaks are recorded under; undefined records none. */
   readonly peakKey: (load: Load<D>) => { readonly artifactSha256: string; readonly launchShape: string } | undefined
   /** Runs beside a backend that has become ready. */
-  readonly whenReady?: ((resident: Resident<D>) => Effect.Effect<void>) | undefined
+  readonly whenReady?: ((resident: Resident<D>, spare: SpareTime) => Effect.Effect<void>) | undefined
   readonly logUnexpectedExit: Effect.Effect<void>
 }
 
@@ -281,6 +299,45 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     closed: false
   }
 
+  // ---- spare time --------------------------------------------------------------------------
+
+  let lastUsed = performance.now()
+  let disturbed = Deferred.makeUnsafe<void>()
+
+  /** Ends work done in spare time, and starts the wait for more of it again. */
+  const disturb = () => {
+    lastUsed = performance.now()
+    const ended = disturbed
+    disturbed = Deferred.makeUnsafe<void>()
+    Deferred.doneUnsafe(ended, Exit.void)
+  }
+
+  const othersBusy = () => deps.recovery?.busy() === true
+
+  const spareTimeOf =
+    (resident: Resident<D>): SpareTime =>
+    (work) =>
+      Effect.gen(function* () {
+        const after = deps.spareAfterMs ?? SPARE_AFTER_MS
+        let moment = disturbed
+        while (true) {
+          moment = disturbed
+          if (state.current !== resident || state.closed || state.stopping) return "stopped" as const
+          if (busy() || othersBusy()) lastUsed = performance.now()
+          const left = after - (performance.now() - lastUsed)
+          if (left <= 0 && !state.claimed && state.unloading === undefined) break
+          const pause = Effect.sleep(Math.min(Math.max(left, UNLOAD_POLL_MS), SPARE_POLL_MS))
+          yield* Effect.raceFirst(pause, Deferred.await(moment))
+        }
+        const needed = Effect.gen(function* () {
+          while (!othersBusy()) yield* Effect.sleep(OTHERS_POLL_MS)
+        })
+        return yield* Effect.raceFirst(
+          Effect.asSome(work),
+          Effect.as(Effect.raceFirst(Deferred.await(moment), needed), Option.none())
+        )
+      }).pipe(Effect.withTracerEnabled(false))
+
   // ---- the queue ---------------------------------------------------------------------------
 
   const refuse = (waiter: Waiter, reason: RuntimeFailure) => {
@@ -308,6 +365,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
         if (released) return
         released = true
         state.active--
+        lastUsed = performance.now()
         pump()
       },
       interrupted: () => resident.emergency,
@@ -318,6 +376,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
   const grant = (waiter: Waiter, resident: Resident<D>) => {
     removeQueued(queue, waiter)
     state.active++
+    resident.served++
     if (waiter.dispatched === 0) waiter.dispatched = Date.now()
     waiter.lease = leaseOf(waiter, resident)
     Metric.withAttributes(Metrics.queueWait, { runtime, "gen_ai.request.model": waiter.model }).updateUnsafe(
@@ -382,6 +441,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     modelId: string
   ): Effect.fn.Return<Lease<D>, RuntimeFailure> {
     const arrived = Date.now()
+    disturb()
     yield* Effect.annotateCurrentSpan({ "gen_ai.request.model": modelId })
     const requester = Option.getOrUndefined(yield* Effect.option(Effect.currentSpan))
     const key = yield* kind.selectionKey(modelId)
@@ -560,7 +620,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
       life: switchLife,
       failed
     })
-    return { ...backend, key, load }
+    return { ...backend, key, load, served: 0 }
   })
 
   /** Makes a started backend current, unless its switch was ended meanwhile. */
@@ -579,12 +639,15 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     }
     state.current = resident
     work.watches.fork(watch(resident))
-    if (kind.whenReady !== undefined) work.readyWork.fork(kind.whenReady(resident))
+    if (kind.whenReady !== undefined) {
+      resident.readyWork = work.readyWork.fork(kind.whenReady(resident, spareTimeOf(resident)))
+    }
   })
 
   const vacate = (resident: Resident<D>): boolean => {
     if (state.current !== resident) return false
     state.current = undefined
+    disturb()
     return true
   }
 
@@ -628,8 +691,10 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     if (current !== undefined) current.emergency = true
     refuseAll(reason)
     state.loading?.life.cancel(reason)
-    if (current !== undefined) yield* stopResident(current, STOP_MEMORY)
-    yield* work.readyWork.await
+    if (current === undefined) return
+    yield* stopResident(current, STOP_MEMORY)
+    // Not another model's, which can go on for as long as that model stays.
+    if (current.readyWork !== undefined) yield* Fiber.await(current.readyWork)
   })
 
   /**
@@ -638,6 +703,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
    */
   const stopLoads = (): void => {
     state.stopping = true
+    disturb()
     state.loading?.life.cancel(unavailable())
     pump()
   }
@@ -645,6 +711,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
   /** Rejects queued work and stops the backend, after a switch in flight has finished. */
   const close = Effect.fnUntraced(function* () {
     state.closed = true
+    disturb()
     refuseAll(unavailable())
     state.loading?.life.cancel(unavailable())
     life.cancel(unavailable())
@@ -683,6 +750,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
       Effect.sync(() => {
         const unloading = (state.unloading ??= { modelId, callers: 0 })
         unloading.callers++
+        disturb()
         for (const waiter of [...queue]) if (waiter.model === modelId) refuse(waiter, new UnloadingError())
         return unloading
       }),
@@ -715,9 +783,11 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
   const recoverable = {
     runtimeId: () => runtime,
     idle,
+    busy,
     claimIdle: () => {
       if (!idle()) return false
       state.claimed = true
+      disturb()
       return true
     },
     stopClaimed: () =>
@@ -759,7 +829,6 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     unload,
     stopLoads,
     close,
-    busy,
     snapshot,
     /** The running backend and its load, if any. */
     resident: () => state.current,

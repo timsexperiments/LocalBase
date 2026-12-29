@@ -16,6 +16,7 @@ import { type Device, DISCRETE, PlacementError, type Request as PlacementRequest
 import { errorText } from "../shared/errors.ts"
 import { type Config, defaultLlmList } from "../store/config.ts"
 import type { Store } from "../store/handle.ts"
+import type { ToolSubject } from "../store/records.ts"
 import { toSpec } from "../models/toSpec.ts"
 import { probeLlamaServer } from "./capabilities.ts"
 import { DefaultChooser, type DefaultChoice, NOT_INSTALLED } from "./defaultModel.ts"
@@ -38,9 +39,11 @@ import {
   type RuntimeDeps,
   type RuntimeKind,
   type Snapshot,
+  type SpareTime,
   switchPreflight
 } from "./supervisor.ts"
 import { type Target, targetTask } from "./target.ts"
+import { checkTools, heldBytes } from "./toolCheck.ts"
 
 export type { DefaultChoice } from "./defaultModel.ts"
 
@@ -230,6 +233,47 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     }
   })
 
+  /** What a running chat model's tool calls would be recorded under, while they haven't been seen. */
+  const unproven = new WeakMap<Resident<LlmDetails>, ToolSubject>()
+
+  /** Records what the engine reports, then finds out in spare time whether the model really calls tools. */
+  const examine = Effect.fnUntraced(function* (
+    store: Store,
+    resident: Resident<LlmDetails>,
+    spec: Spec,
+    spare: SpareTime
+  ) {
+    const report = yield* probe(store, resident, spec)
+    // Another file in its place is not the one the hash is of.
+    if (report === undefined || isDecision(spec) || isEmbedding(spec) || d.modelFileOverride !== "") return
+    const { target, plan } = resident.load.details
+    const subject: ToolSubject = {
+      modelId: report.modelId,
+      artifactSha256: report.artifactSha256,
+      engine: `${target?.backend.id ?? "llama-server"} ${report.buildInfo}`,
+      template: report.template
+    }
+    if (Result.isFailure(yield* Effect.result(store.forgetOtherToolChecks(subject)))) return
+    unproven.set(resident, subject)
+    // The catalog says it shouldn't be used with tools, which one call of a simple one doesn't refute.
+    if (d.catalog.effectiveUnsupported(spec).some((u) => u.id === "tool-calling")) return
+    const { geometry, kvType, promptCacheMiB } = plan
+    if (geometry === undefined) return
+    const fits = (tokens: number, tries: number) =>
+      heldBytes(geometry, kvType, { tokens, tries, requests: resident.served }) <= promptCacheMiB * 2 ** 20
+    yield* checkTools(store, resident, subject, spare, fits)
+  })
+
+  /** Notes that the running model called a tool for someone, which settles that it can. */
+  const usedTools = (modelId: string): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const resident = lifecycle.resident()
+      const subject = resident?.modelId === modelId ? unproven.get(resident) : undefined
+      if (resident === undefined || subject === undefined || d.store === undefined) return Effect.void
+      unproven.delete(resident)
+      return Effect.catch(d.store.recordToolsWork(subject), (e) => d.store!.writeFailed("tool-check", e))
+    })
+
   let restarts = 0
   let lastRestart = 0
 
@@ -286,12 +330,14 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
       const sha = spec === undefined ? "" : (primary(spec)?.sha256 ?? "")
       return sha === "" ? undefined : { artifactSha256: sha, launchShape: launchShape(plan.launch) }
     },
-    whenReady: (resident) => {
+    whenReady: (resident, spare) => {
       const { spec, target } = resident.load.details
       const llama = target === undefined || target.backend.adapter === "llama-server/v1"
       const { imported, model, variant } = target ?? {}
       const entry = imported && model !== undefined && variant !== undefined ? toSpec(model, variant) : spec
-      return entry !== undefined && d.store !== undefined && llama ? probe(d.store, resident, entry) : Effect.void
+      return entry !== undefined && d.store !== undefined && llama
+        ? examine(d.store, resident, entry, spare)
+        : Effect.void
     },
     logUnexpectedExit: Effect.logError("llama-server exited unexpectedly.")
   }
@@ -433,6 +479,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
       d.placement = source
     },
     resolve,
+    usedTools,
     plan,
     admissionDemand: planner.admissionDemand,
     previewPlacement,
@@ -473,18 +520,20 @@ const probe = (store: Store, resident: Resident<LlmDetails>, spec: Spec) =>
     Effect.matchEffect({
       onFailure: (e) =>
         Effect.logDebug("Runtime capability probe failed.").pipe(
-          Effect.annotateLogs({ runtime: "llm", model_id: resident.modelId, error: errorText(e) })
+          Effect.annotateLogs({ runtime: "llm", model_id: resident.modelId, error: errorText(e) }),
+          Effect.as(undefined)
         ),
       onSuccess: (rec) =>
         rec === undefined
-          ? Effect.void
+          ? Effect.succeed(undefined)
           : Effect.logInfo(`Recorded runtime capabilities for ${resident.modelId} (${rec.buildInfo}).`).pipe(
               Effect.annotateLogs({
                 event: "runtime.capabilities-recorded",
                 category: "runtime",
                 runtime: "llm",
                 model_id: resident.modelId
-              })
+              }),
+              Effect.as(rec)
             )
     })
   )
