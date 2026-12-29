@@ -202,4 +202,15 @@ export const verifyWith = Effect.fn("install.verify")(function* (
   return "sha256"
 })
 
+/** Whether a file is still what it was when it last verified, so an install keeps it without hashing or writing it. */
+export const isVerified = (path: string, a: Artifact, dir: string): boolean => {
+  const cached = entryOf(readCache(dir), a)
+  if (cached === undefined) return false
+  try {
+    return matches(cached.file, identityOf(fs.statSync(path, { bigint: true })), UNCHANGED)
+  } catch {
+    return false
+  }
+}
+
 export const verify = (path: string, a: Artifact, dir: string) => verifyWith(path, a, dir)

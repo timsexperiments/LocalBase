@@ -24,7 +24,7 @@
     <section class="mt-5" aria-labelledby="start-here">
       <h2 id="start-here" class="text-lg font-bold">Start here</h2>
       {{range .}}
-      <p class="mt-3 text-sm text-muted">{{template "start-words" .}}{{if not (or .Quick .Best)}}The smallest chat model.{{end}}</p>
+      <p class="mt-3 text-sm text-muted">{{template "start-words" .}}{{if not (or .Quick .Best)}}A small chat model.{{end}}</p>
       <ul class="list-group mt-2">{{template "catalog-row" .}}</ul>
       {{end}}
     </section>

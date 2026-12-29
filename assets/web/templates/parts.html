@@ -7,6 +7,7 @@
     <span class="min-w-0 flex-1">
       <span class="block font-semibold leading-snug wrap-anywhere">{{.Name}}</span>
       <span class="block text-sm text-muted">{{.Task}}{{if .Default}} · default{{end}} · {{size .DiskBytes}}{{if eq .Trust "user" "modified"}} · your entry{{end}}{{if .From}} · imported from {{.From}}{{end}}</span>
+      {{if .ReadsPictures}}<span class="block text-sm text-muted">Reads pictures</span>{{end}}
     </span>
     {{if .Busy}}<span class="pill pill-warn">Busy</span>{{else if .Loaded}}<span class="pill pill-ok"><span aria-hidden="true" class="size-1.5 rounded-full bg-current"></span>Loaded</span>{{else if .FilesMissing}}<span class="pill pill-warn">Files missing</span>{{else if not .Enabled}}<span class="pill">Off</span>{{else}}<span class="pill">Ready</span>{{end}}
     {{template "icon-chevron"}}
@@ -21,7 +22,8 @@
   <span aria-hidden="true" class="model-avatar">{{.Initial}}</span>
   <a href="/app/models/m/{{.ID}}" class="flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-lg text-ink">
     <span class="block font-semibold leading-snug wrap-anywhere">{{.Name}}</span>
-    <span class="block text-sm text-muted">{{.Task}} · {{size .DownloadBytes}}{{if not .Installed}} download{{end}}</span>
+    <span class="block text-sm text-muted">{{.Task}} · {{if .Installed}}{{size .SizeBytes}}{{else}}{{size .DownloadBytes}} download{{end}}</span>
+    {{if .ReadsPictures}}<span class="block text-sm text-muted">Reads pictures</span>{{end}}
     {{if .EditsPictures}}<span class="block text-sm text-muted">Can edit pictures</span>{{end}}
     <span class="block text-sm text-muted">{{template "fit-words" .}}</span>
   </a>
@@ -34,7 +36,7 @@
 {{define "fit-words"}}{{if .Room}} {{template "room-words" .}}.{{end}}{{if and .UsesBytes (not .MayNotFit)}} {{uses .UsesBytes}}{{end}}{{end}}
 
 {{/* Why a chat model is suggested. */}}
-{{define "start-words"}}{{if and .Quick .Best}}Quick start, and best for this computer: the largest tested model that fits.{{else if .Quick}}Quick start: {{if .Installed}}already on this computer.{{else}}the smallest download{{if ne .Room "close-others"}} that fits{{end}}.{{end}}{{else if .Best}}Best for this computer: the largest tested model that fits.{{end}}{{end}}
+{{define "start-words"}}{{if and .Quick .Best}}Quick start, and best for this computer: the largest tested model that fits.{{else if .Quick}}Quick start: {{if .Installed}}already on this computer.{{else}}a small download{{if ne .Room "close-others"}} that fits{{end}}.{{end}}{{else if .Best}}Best for this computer: the largest tested model that fits.{{end}}{{end}}
 
 {{/* A download that is running or was left unfinished. The card replaces itself; the buttons share an
      id, so focus stays when one takes the other's place. */}}

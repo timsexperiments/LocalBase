@@ -7,7 +7,7 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { BUILT_IN_FILES, builtInEntries } from "../../src/catalog/builtin.ts"
 import { builtInCatalog, type Catalog, loadLayers } from "../../src/catalog/catalog.ts"
-import { downloadUrl, installation, requiredBytes } from "../../src/catalog/download.ts"
+import { bytesToCome, downloadUrl, installation } from "../../src/catalog/download.ts"
 import * as S from "../../src/catalog/spec.ts"
 import { pipelineTemplate } from "../../src/catalog/templates.ts"
 import { writeUserEntry } from "../../src/catalog/user.ts"
@@ -250,7 +250,7 @@ test("an installation counts what is here, and what is still needed", async () =
   ]
   const spec = { ...clef, artifacts: files }
   const dir = tempDir()
-  const state = async () => ({ ...(await run(installation(spec, dir))), needed: await run(requiredBytes(spec, dir)) })
+  const state = async () => ({ ...(await run(installation(spec, dir))), needed: bytesToCome(spec, dir) })
   expect(await state()).toEqual({ complete: false, bytes: 0, needed: 150 })
   fs.writeFileSync(join(dir, "a"), Buffer.alloc(100))
   fs.writeFileSync(join(dir, "b.partial"), Buffer.alloc(20))

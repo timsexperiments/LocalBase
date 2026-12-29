@@ -6,7 +6,7 @@ import { statfsSync } from "node:fs"
 import { dirname, join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
 import { installation } from "../catalog/download.ts"
-import { hasCapability, isDecision, isEmbedding, totalArtifactBytes, type Spec } from "../catalog/spec.ts"
+import { doesMoreThan, hasCapability, isDecision, isEmbedding, totalArtifactBytes, type Spec } from "../catalog/spec.ts"
 import { ineligible } from "../conf/conf.ts"
 import { reserveBytes } from "../memory/controller.ts"
 import { type HostProvider, machineMemory } from "../memory/host.ts"
@@ -34,7 +34,7 @@ export const TASKS: Readonly<Record<string, (s: Spec) => boolean>> = {
 
 /** Two files of the same weights. The catalog lists the one to prefer first, which isn't always the larger. */
 const sameWeights = (a: Spec, b: Spec | undefined) =>
-  a.family === b?.family && a.version === b.version && a.size === b.size
+  a.family === b?.family && a.version === b.version && a.size === b.size && !doesMoreThan(a, b)
 
 /** The named model can't do the task. */
 export class UnsuitableModelError extends Data.TaggedError("UnsuitableModelError")<{ readonly message: string }> {}
@@ -184,7 +184,13 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         (a.missingWeightBytes ?? Infinity) - (b.missingWeightBytes ?? Infinity) ||
         a.modelId.localeCompare(b.modelId)
     )
-    const pick = models.find((m) => m.reasons.length === 0)
+    const candidates = models.filter((m) => m.reasons.length === 0)
+    const smallest = candidates[0]
+    const same = smallest && e.catalog.byId(smallest.modelId)
+    const pick =
+      same === undefined || smallest?.filesPresent
+        ? smallest
+        : (candidates.find((m) => doesMoreThan(e.catalog.byId(m.modelId)!, same)) ?? smallest)
     if (pick?.backendId === null) unchecked.push("backend")
     return {
       task,

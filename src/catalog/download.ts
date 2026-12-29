@@ -47,23 +47,21 @@ const sizeOf = (path: string): number | undefined => {
   }
 }
 
-/** The disk an install still needs, crediting complete files and partial downloads. */
-export const requiredBytes = Effect.fnUntraced(function* (s: SpecFields, dir: string) {
-  return yield* Effect.sync(() => {
-    let total = 0
-    for (const a of s.artifacts) {
-      const final = join(dir, a.filename)
-      const size = sizeOf(final)
-      if (size === a.expectedSizeBytes) continue
-      let remaining = a.expectedSizeBytes
-      const partial = sizeOf(final + ".partial")
-      if (partial !== undefined) remaining = Math.max(0, remaining - partial)
-      if (size !== undefined && size < a.expectedSizeBytes) remaining = Math.min(remaining, a.expectedSizeBytes - size)
-      total += remaining
-    }
-    return total
-  })
-})
+/** What an install still has to download, crediting complete files and partial downloads. */
+export const bytesToCome = (s: SpecFields, dir: string): number => {
+  let total = 0
+  for (const a of s.artifacts) {
+    const final = join(dir, a.filename)
+    const size = sizeOf(final)
+    if (size === a.expectedSizeBytes) continue
+    let remaining = a.expectedSizeBytes
+    const partial = sizeOf(final + ".partial")
+    if (partial !== undefined) remaining = Math.max(0, remaining - partial)
+    if (size !== undefined && size < a.expectedSizeBytes) remaining = Math.min(remaining, a.expectedSizeBytes - size)
+    total += remaining
+  }
+  return total
+}
 
 /** Whether every artifact is in dir at its expected size (no hashing), and the bytes found. */
 export const installation = Effect.fnUntraced(function* (s: SpecFields, dir: string) {

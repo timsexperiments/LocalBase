@@ -82,12 +82,12 @@ export const planRemoval = (c: RemovalContext, spec: Spec): Checked<Removal> => 
   }
   const files: Array<{ path: string; bytes: number }> = []
   for (const path of own) {
-    if (kept.has(pathKey(path))) continue
     for (const p of [path, path + ".partial"]) {
       if (files.some((f) => f.path === p)) continue
+      // A file that would stay is checked too: a link is why the removal is refused, whoever shares it.
       const info = safeFile(c.rootDir, p)
       if (Result.isFailure(info)) return Result.fail(info.failure)
-      if (info.success !== undefined) files.push({ path: p, bytes: info.success.size })
+      if (info.success !== undefined && !kept.has(pathKey(path))) files.push({ path: p, bytes: info.success.size })
     }
   }
   const alsoGone = off.filter(({ shared }) => shared.some((p) => !kept.has(pathKey(p)))).map(({ id }) => id)

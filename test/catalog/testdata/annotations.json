@@ -121,7 +121,7 @@
       "skipped": 4
     }
   },
-  "published": { "annotations": 78, "skipped": 0 },
+  "published": { "annotations": 79, "skipped": 0 },
   "application": [
     {
       "modelId": "qwen3.5-4b-q4_k_m",
