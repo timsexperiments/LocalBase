@@ -1,136 +1,353 @@
 // Tool calls that a model wrote as text. Its engine turns a call into one Chat can run only when the model was
 // offered tools; else the model's own markup arrives as words. split() takes it out of what is shown and says
 // which tools it named. Nothing here, or anywhere else, runs a call that was found in text.
-
-/** How calls start and end, from the chat templates of the models. Without an end, the brackets say where it is. */
-const forms = [
-  ["<|tool_call>", "<tool_call|>"], // Gemma 4
-  ["<tool_call>", "</tool_call>"], // Qwen, Hermes, GLM, Granite 4, MiniMax M3 and many more
-  ["<tool_calls>", "</tool_calls>"],
-  ["<tool_call:opensource>", "</tool_call:opensource>"],
-  ["<tool_calls:opensource>", "</tool_calls:opensource>"], // Hunyuan
-  ["<toolcalls>", "</toolcalls>"],
-  ["<TOOLCALL>", "</TOOLCALL>"], // Nemotron Nano
-  ["<seed:tool_call>", "</seed:tool_call>"],
-  ["<minimax:tool_call>", "</minimax:tool_call>"],
-  ["<ifm|tool_calls>", "</ifm|tool_calls>"],
-  ["<atem:function_calls>", "</atem:function_calls>"],
-  ["<function_calls>", "</function_calls>"],
-  ["<｜DSML｜function_calls>", "</｜DSML｜function_calls>"], // DeepSeek V3.2
-  ["<｜DSML｜tool_calls>", "</｜DSML｜tool_calls>"],
-  ["<｜tool▁calls▁begin｜>", "<｜tool▁calls▁end｜>"], // DeepSeek R1 and V3
-  ["<｜tool▁call▁begin｜>", "<｜tool▁call▁end｜>"],
-  ["[TOOL_CALLS]"], // Mistral
-  ["<|python_tag|>"], // Llama 3
-  ["<|tool_call|>", "<|/tool_call|>"], // Granite 3, Phi 4
-  ["<|tool_calls|>", "<|/tool_calls|>"],
-  ["<|function_call|>"], // GigaChat
-  ["<|tool_call_start|>", "<|tool_call_end|>"], // LFM2
-  ["<|tool_calls_section_begin|>", "<|tool_calls_section_end|>"], // Kimi K2
-  ["<|tool_call_begin|>", "<|tool_call_end|>"],
-  ["<|tool_call:begin|>", "<|tool_call:end|>"],
-  ["<|START_ACTION|>", "<|END_ACTION|>"], // Command R7B
-  ["<|tools_prefix|>", "<|tools_suffix|>"], // Apertus
-  ["<|content_invoke_tool_json|>"],
-  ["<|start|>assistant<|channel|>commentary to=", "<|call|>"], // gpt-oss
-  ["<|channel|>commentary to=", "<|call|>"],
-  ["<function=", "</function>"],
-  ["<function name=", "</function>"],
-  ["<invoke name=", "</invoke>"],
-  ["functools["], // Firefunction
-];
-/** What may be left over around a call: ends without a start, and answers the model made up for itself. */
-const stray = ['<|"|>', "<|tool_response>", "<tool_response|>", "<|tool_response|>", ...forms.flatMap(([, close]) => close ?? [])];
+//
+// Only what has the whole shape of a call is taken out: a known opening, a tool's name and its arguments in that
+// form. Neither the words around it nor what was asked decide, but code, quotes and indented blocks are left
+// alone. When in doubt the text stays: markup that shows is ugly, an answer that doesn't is worse.
+//
+// The text is read once, from its start. While it still arrives, reading goes on where all before was settled.
 
 const literal = (s) => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
-const starts = forms.map(([open]) => open);
-// Code comes first, so nothing in it is ever taken for a call.
-const scan = new RegExp([
-  "^[ \\t>]*(?:[-*+] |\\d+[.)] )?[ \\t]*(`{3,}|~{3,})[^`\\n]*$", // a fence
-  "(`+)", // code in a line
-  `(${starts.map(literal).join("|")})`,
-  "^[ \\t]*(call:[\\w.:-]+\\s*\\{)", // Gemma 4, having left out how it starts
-  `(${stray.map(literal).join("|")})`,
-].join("|"), "gm");
+const anyOf = (marks) => new RegExp(marks.toSorted((a, b) => b.length - a.length).map(literal).join("|"), "y");
+const tags = ["tool_call", "tool_calls", "tool_call:opensource", "tool_calls:opensource", "toolcalls", "TOOLCALL", "seed:tool_call",
+  "minimax:tool_call", "ifm|tool_calls", "atem:function_calls", "function_calls", "｜DSML｜function_calls", "｜DSML｜tool_calls"];
+/** How calls start and end, from the chat templates of the models. */
+const opens = [
+  ...tags.map((tag) => `<${tag}>`), // Qwen, Hermes, GLM, Granite 4, MiniMax, Hunyuan, Nemotron, DeepSeek V3.2 and many more
+  "<|tool_call>", // Gemma 4
+  "<｜tool▁calls▁begin｜>", "<｜tool▁call▁begin｜>", // DeepSeek R1 and V3
+  "[TOOL_CALLS]", // Mistral
+  "<|python_tag|>", "<|content_invoke_tool_json|>", // Llama 3
+  "<|tool_call|>", "<|tool_calls|>", "<|function_call|>", // Granite 3, Phi 4, GigaChat
+  "<|tool_call_start|>", // LFM2
+  "<|tool_calls_section_begin|>", "<|tool_call_begin|>", "<|tool_call:begin|>", // Kimi K2
+  "<|START_ACTION|>", // Command R7B
+  "<|tools_prefix|>", // Apertus
+  "<|start|>assistant<|channel|>commentary to=", "<|channel|>commentary to=", // gpt-oss
+  "functools", // Firefunction
+];
+const closes = [
+  ...tags.map((tag) => `</${tag}>`), "<tool_call|>", "<｜tool▁calls▁end｜>", "<｜tool▁call▁end｜>", "<|/tool_call|>", "<|/tool_calls|>", "<|tool_call_end|>",
+  "<|tool_calls_section_end|>", "<|tool_call:end|>", "<|END_ACTION|>", "<|tools_suffix|>", "<|call|>", "<tool_response|>",
+];
+const opening = anyOf(opens), closing = anyOf(closes);
+/** What a pattern finds at a place, or null. */
+const at = (pattern, text, i) => {
+  pattern.lastIndex = i;
+  return pattern.exec(text);
+};
+const startsAny = (marks, end) => marks.some((mark) => mark.length > end.length && mark.startsWith(end));
 
-/** A mark that no one writes by chance, unlike a tag that looks like HTML. */
-const isToken = (open) => /[|｜[]/.test(open);
+const name = "[A-Za-z_][\\w.:-]{0,127}";
+const isName = new RegExp(`^${name}$`);
+const plainName = (s) => s.replace(/^functions\.|:\d+$|\.call$/g, "");
 
-/** Where the bracket at `at` is closed again, or -1. */
-function balanced(text, at) {
-  let depth = 0, quoted = false;
-  for (let i = at; i < text.length; i++) {
-    const c = text[i];
-    if (quoted) {
-      if (c === "\\") i++;
-      else if (c === '"') quoted = false;
-    } else if (c === '"') quoted = true;
-    else if ("{[(".includes(c)) depth++;
-    else if ("}])".includes(c) && --depth <= 0) return i + 1;
-  }
-  return -1;
+// Each reader below looks at one place and answers with one of these.
+/** What is there is no call. `until` is how far that was read. */
+const no = (until) => ({ no: true, until });
+/** The text ends before that is known. `named` tells whether a tool was already named. */
+const more = (named, names = []) => ({ more: true, named, names });
+/** A call that ends at `end`. */
+const call = (end, names) => ({ end, names });
+
+const spaces = /\s*/y, words = /[\w.+-]*\w[\w.+-]*/y;
+const skip = (text, i) => i + at(spaces, text, i)[0].length;
+
+/** Where a mark is next. Asked for places further and further on, it reads the text once. */
+function finder(text) {
+  const known = new Map();
+  return (mark, from) => {
+    let place = known.get(mark);
+    if (place === undefined || (place >= 0 && place < from)) known.set(mark, (place = text.indexOf(mark, from)));
+    return place;
+  };
 }
 
-/** Whether what follows a mark can still become a call. */
-const couldBe = (body) => /^\s*(?:$|[{[<]|(?:call:)?[\w.:-]+\s*(?:$|[\n{[(<]))/.test(body);
-
-/** Where the brackets of a call without an end are closed; else where the model went on with other words. */
-function endOf(text, from) {
-  // Mistral: [TOOL_CALLS]name[CALL_ID]1[ARGS]{…}
-  from += /^[ \t]*[\w.-]+(?:\[CALL_ID\]\w*)?(?:\[ARGS\])?/.exec(text.slice(from))?.[0].length ?? 0;
-  const at = text.slice(from).search(/[{[(]/);
-  const lead = at < 0 ? "" : text.slice(from, from + at);
-  // Between tags, a bracket is part of what is said.
-  let end = at < 0 || /<|\n\s*\n/.test(lead) ? -1 : balanced(text, from + at);
-  if (end > 0) return { end, closed: true };
-  for (const gap of text.slice(from).matchAll(/\n\s*\n/g)) {
-    const rest = text.slice(from + gap.index + gap[0].length);
-    if (/</.test(lead) && text[from + gap.index - 1] !== ">") continue; // inside what a tag holds
-    if (/^[^\s}\]"'<]/.test(rest) && !/<\||\|>|｜>/.test(rest)) return { end: from + gap.index, closed: false };
+/**
+ * Reads the brackets that open at `i`, as JSON; or, when `loose`, as what models write between their marks: with bare
+ * words, other quotes and name=value too, and ending early where the call does. `watch` hears of what is in them
+ * and can say that it is no call: open(depth, key, bracket), value(depth, key, text), key(depth, key), close(depth).
+ */
+function brackets(text, i, find, loose, watch = {}) {
+  const stack = [];
+  let last = "", said = "", key; // what came last: "" for nothing yet, "v" a value, or a sign
+  const damaged = (end) => ({ end, damaged: true });
+  const tell = (what, ...given) => watch[what]?.(stack.length, ...given) === false;
+  for (; i < text.length; i++) {
+    const c = text[i], top = stack.at(-1);
+    if (c === " " || c === "\n" || c === "\t" || c === "\r") continue;
+    if (c === "{" || c === "[" || (loose && c === "(")) {
+      if (last === "v" || (top?.sign === "{" && key === undefined) || tell("open", key, c)) return no(i);
+      stack.push({ sign: c, key });
+      key = undefined;
+      last = "";
+    } else if (c === "}" || c === "]" || c === ")") {
+      if (!top || "{[(".indexOf(top.sign) !== "}])".indexOf(c) || ":=".includes(last || " ") || (last === "," && !loose)) return no(i);
+      if (c === "}" && last === "v" && key === undefined) return no(i);
+      if (tell("close")) return no(i);
+      key = stack.pop().key;
+      last = "v";
+      if (!stack.length) return { end: i + 1 };
+    } else if (c === ",") {
+      if (last !== "v" || (top.sign === "{" && key === undefined)) return no(i);
+      key = undefined;
+      last = c;
+    } else if (c === ":" || (loose && c === "=")) {
+      if (last !== "v" || key !== undefined || top.sign !== (c === ":" ? "{" : "(") || tell("key", said)) return no(i);
+      key = said;
+      last = c;
+    } else {
+      if (loose && c === "<") {
+        if (at(closing, text, i)) return damaged(i);
+        if (startsAny([...closes, '<|"|>'], text.slice(i, i + 80))) return { more: true, key };
+      }
+      if (last === "v") return no(i);
+      if (loose && text.startsWith('<|"|>', i)) {
+        const end = find('<|"|>', i + 5), close = find("<tool_call|>", i + 5);
+        if (close >= 0 && (end < 0 || close < end)) return damaged(close);
+        if (end < 0) return { more: true, key };
+        said = text.slice(i + 5, end);
+        i = end + 4;
+      } else if (c === '"' || (loose && c === "'")) {
+        const from = i++;
+        for (; text[i] !== c; i++) {
+          if (i >= text.length) return { more: true, key, said: text.slice(from + 1) };
+          if (text[i] === "\n") return no(i);
+          if (text[i] === "\\") i++;
+          // The quote was never closed, but the call was.
+          else if (loose && text[i] === "<") {
+            const close = at(closing, text, i);
+            const rest = close && text.slice(i + close[0].length, i + close[0].length + 9);
+            if (close && /^[ \t]*(?:\n|$)/.test(rest)) return rest.includes("\n") || !watch.pending ? damaged(i) : { more: true, key };
+          }
+        }
+        said = text.slice(from + 1, i);
+      } else {
+        const word = at(words, text, i)?.[0];
+        if (!word) return no(i);
+        if (i + word.length === text.length) return { more: true, key };
+        if (!loose && !/^(?:-?\d[\d.]*(?:[eE][+-]?\d+)?|true|false|null)$/.test(word)) return no(i);
+        said = word;
+        i += word.length - 1;
+      }
+      last = "v";
+      if (key !== undefined ? tell("value", key, said) : top.sign === "[" && tell("value", undefined, said)) return no(i);
+    }
   }
-  return { end: text.length, closed: false };
+  return { more: true, key };
 }
 
-const all = (text, pattern) => [...text.matchAll(pattern)].map((m) => m[1]);
+const nameKeys = ["name", "tool_name"], inputKeys = ["arguments", "parameters"];
+const otherKeys = ["type", "id", "index", "tool_call_id", "function"];
+/**
+ * A call as JSON, or a list of them: {"name": …, "arguments": {…}} and what else engines put there. Anything more,
+ * such as a description or a schema, makes it a definition or data. `marked` tells whether a mark came before it.
+ */
+function fromJson(text, i, find, pending, marked, byName) {
+  const names = [], isList = text[i] === "[";
+  const level = isList ? 2 : 1;
+  let one = {}, inner = 0;
+  const isIn = (depth) => depth === level || depth === inner;
+  const found = brackets(text, i, find, marked, {
+    pending,
+    key(depth, key) {
+      if (depth === level && byName) return isName.test(key);
+      if (isIn(depth)) return nameKeys.includes(key) || inputKeys.includes(key) || otherKeys.includes(key);
+      return !(depth === one.inputs && one.by === "parameters" && /^(?:properties|\$schema)$/.test(key));
+    },
+    open(depth, key, sign) {
+      if (depth === 0) return true;
+      if (depth === level - 1) return sign === "{";
+      if (!isIn(depth)) return true;
+      if (sign !== "{") return false;
+      if (byName) one.name = key;
+      else if (key === "function" && depth === level) return !!(inner = depth + 1);
+      else if (!inputKeys.includes(key)) return false;
+      one.by = key;
+      one.inputs = depth + 1;
+      return true;
+    },
+    value(depth, key, said) {
+      if (depth < level) return false;
+      if (!isIn(depth)) return true;
+      if (byName) return false;
+      if (nameKeys.includes(key) || key === "function") return isName.test((one.name = said));
+      if (key === "type") one.isTyped = said === "function";
+      if (!inputKeys.includes(key)) return true;
+      // An engine's own: the arguments as a string of JSON.
+      one.by = key;
+      return marked && /^\s*\{/.test(said);
+    },
+    close(depth) {
+      if (depth !== level) return true;
+      if (!one.name || !one.by) return false;
+      // {"name": …, "parameters": {…}} is also how settings and lists look.
+      if (!marked && one.by === "parameters" && (isList || !(one.isTyped || one.name.includes("__") || kindOf(one.name) !== "other"))) return false;
+      names.push(plainName(one.name));
+      one = {};
+      inner = 0;
+      return true;
+    },
+  });
+  if (found.no) return found;
+  if (found.damaged || found.more) {
+    if (one.name) names.push(plainName(one.name));
+    if (found.damaged) return one.name && one.by ? call(found.end, names) : no(found.end);
+    const isNaming = nameKeys.includes(found.key) && !!found.said;
+    return more(marked ? names.length > 0 || isNaming : names.length > (one.inputs ? 0 : 1), names);
+  }
+  return names.length ? call(found.end, names) : no(found.end);
+}
 
-function fromJson(text) {
-  const at = text.search(/[{[]/);
-  if (at < 0) return [];
-  try {
-    const value = JSON.parse(text.slice(at, balanced(text, at)));
-    return [value].flat().flatMap((v) => {
-      if (!v || typeof v !== "object") return [];
-      const name = v.name ?? v.tool_name ?? v.function?.name ?? v.function;
-      const keys = Object.keys(v);
-      return typeof name === "string" ? [name] : keys.length === 1 && v[keys[0]] && typeof v[keys[0]] === "object" ? keys : [];
-    });
-  } catch {
-    return all(text, /"(?:name|tool_name)"\s*:\s*"([^"]+)"/g).slice(0, 1);
+const prefix = "(?:｜DSML｜|[\\w-]{1,20}:)?";
+const tagged = new RegExp(`<(${prefix})(?:(function)=(${name})\\s{0,9}(?:>|(?=\\{))|(invoke|function|call)\\s{1,9}name\\s{0,9}=\\s{0,9}"(${name})"[^<>\\n]{0,99}>)`, "y");
+const parameter = new RegExp(`<(${prefix}param(?:eter)?)(?:=[^<>\\n]{1,99}|\\s[^<>\\n]{1,199})>`, "y");
+/** <function=name><parameter=key>…</parameter></function> and the like. */
+function fromTags(text, i, find, pending, marked) {
+  const [head, before, a, called, b, quoted] = at(tagged, text, i);
+  const names = [called ?? quoted], cut = () => more(marked || count > 0, names), close = `</${before}${a ?? b}>`;
+  let count = 0;
+  for (i += head.length; ; ) {
+    const from = i;
+    i = skip(text, i);
+    if (i - from > 200) return count ? call(from, names) : no(i);
+    if (text.startsWith(close, i)) return count || marked ? call(i + close.length, names) : no(i);
+    if (i === text.length) return cut();
+    if (text[i] === "{" && !count) {
+      const inputs = brackets(text, i, find, true, { pending });
+      if (!inputs.end) return inputs.more ? more(true, names) : inputs;
+      count++;
+      i = inputs.end;
+      continue;
+    }
+    const one = at(parameter, text, i);
+    if (one) {
+      const inside = i + one[0].length, end = find(`</${one[1]}>`, inside), last = find(close, inside);
+      if (end >= 0 && (last < 0 || end < last)) i = end + one[1].length + 3;
+      else if (last >= 0) i = last;
+      else return more(true, names);
+      count++;
+      continue;
+    }
+    if (/^<[^<>\n]{0,250}$/.test(text.slice(i, i + 252))) return cut();
+    return count ? call(from, names) : no(i);
   }
 }
 
-/** The names of the tools in a call, whatever form it has. */
-function namesIn(raw, open) {
-  const body = raw.startsWith(open) ? raw.slice(open.length) : raw;
-  for (const names of [
-    () => all(raw, /call:([\w.:-]*\w)/g),
-    () => all(raw, /<(?:[\w｜]*[:｜])?(?:invoke|function|call)\s+name\s*=\s*"([^"]+)"/g),
-    () => all(raw, /<function=([^>\s]+)>?/g),
-    () => all(raw, /to=(?:functions\.)?([\w.-]+)/g),
-    () => all(raw, /functions\.([\w-]+):\d+/g),
-    () => all(raw, /begin｜>\s*(?:function<｜tool▁sep｜>)?([\w.-]+)/g),
-    () => all(raw, /\[TOOL_CALLS\]\s*([\w.-]+)/g),
-    () => all(raw, /<\|tool_call(?:_begin|:begin)\|>\s*(?:id\S*<\|tool_call:name\|>)?([\w.-]+)/g),
-    () => all(body, /^\s*([\w.-]+?)\.call\(/g),
-    () => all(body, /(?:^|<tool_call>)\s*([\w.:-]+)\s*(?=[{<\n])/g),
-    () => fromJson(body),
-    () => all(body.replace(/"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?/g, '""'), /(?:^\s*\[?|,)\s*([A-Za-z_][\w.]*)\(/g),
-    () => all(body, /^\s*([\w.:-]+)\s*(?=<|$)/g),
-  ]) {
-    const found = names();
-    if (found.length) return found;
+const keyed = /\s{0,99}<arg_key>[^<\n]{1,99}<\/arg_key>\s{0,9}<arg_value>/y;
+/** GLM: name<arg_key>key</arg_key><arg_value>…</arg_value> */
+function fromPairs(text, i, find, names) {
+  for (let end = -1; ; ) {
+    const one = at(keyed, text, i);
+    if (!one) {
+      const rest = text.slice(i, i + 240).trimStart();
+      if (startsAny(["<arg_key>"], rest) || (rest.length < 240 && /^<arg_key>(?!.*<arg_value>)[^\n]{0,99}\s{0,9}[^\n]{0,11}$/.test(rest))) return more(true, names);
+      return end < 0 ? no(i) : call(end, names);
+    }
+    end = find("</arg_value>", i + one[0].length);
+    if (end < 0) return more(true, names);
+    end = i = end + 12;
   }
-  return [];
+}
+
+const invoked = new RegExp(`\\s{0,9}(${name})\\((?=\\s{0,9}(?:\\)|[A-Za-z_]\\w{0,60}\\s{0,9}=[^=]))`, "y");
+/** [name(key=value), other()] or name.call(key=value) */
+function fromPython(text, i, find, pending) {
+  const isList = text[i] === "[", names = [];
+  if (isList) i++;
+  for (;;) {
+    const one = at(invoked, text, i);
+    if (!one) return new RegExp(`^\\s{0,9}(?:${name}(?:\\(\\s{0,9}(?:[A-Za-z_]\\w{0,60}\\s{0,9}=?)?)?)?$`).test(text.slice(i, i + 220)) ? more(names.length > 0 || text.slice(i).includes("("), names) : no(i);
+    names.push(plainName(one[1]));
+    const inputs = brackets(text, i + one[0].length - 1, find, true, { pending });
+    if (inputs.more) return more(true, names);
+    if (inputs.no || inputs.damaged) return inputs.no ? inputs : call(inputs.end, names);
+    if (!isList) return call(inputs.end, names);
+    i = skip(text, inputs.end);
+    if (i === text.length) return more(true, names);
+    if (text[i] === "]") return call(i + 1, names);
+    if (text[i] !== ",") return no(i);
+    i++;
+  }
+}
+
+const led = new RegExp(`(?:to=|call:|function<｜tool▁sep｜>|id\\S{0,99}<\\|tool_call:name\\|>)?(${name})`, "y");
+const between = /(?:\[CALL_ID\]\w{0,99})?(?:\[ARGS\]|<｜tool▁sep｜>|<\|tool_call_argument_begin\|>|<\|tool_call:\w{1,20}\|>|\s{0,9}(?:<\|channel\|>\w{1,20})?\s{0,9}(?:<\|constrain\|>)?\w{0,20}<\|message\|>)?\s{0,99}(?:```(?:json)?\s{0,9})?(?=\{)/y;
+/** What may still become a name and what comes between it and its arguments. */
+const mayLead = /^(?:[\w.:=[\]<>|｜▁`-]|\s(?=[\s`<{[(]|$))*$/;
+
+/** What comes after an opening. */
+function body(text, i, find, pending, mark) {
+  const c = text[i];
+  if (c === "{" || c === "[") {
+    const json = fromJson(text, i, find, pending, true, mark === "<|tools_prefix|>");
+    if (!json.no || c === "{" || mark === "functools") return json;
+    return fromPython(text, i, find, pending);
+  }
+  if (mark === "functools") return no(i);
+  if (at(tagged, text, i)) return fromTags(text, i, find, pending, true);
+  const rest = text.slice(i, i + 400);
+  if (/^<[^<>\n]{0,250}$/.test(rest)) return more(/(?:function=|name=")[A-Za-z_]/.test(rest));
+  const lead = at(led, text, i);
+  if (lead) {
+    const after = i + lead[0].length, names = [plainName(lead[1])];
+    const gap = at(between, text, after);
+    if (gap) {
+      const inputs = brackets(text, after + gap[0].length, find, true, { pending });
+      return inputs.end ? call(inputs.end, names) : inputs.more ? more(true, names) : inputs;
+    }
+    if (mark && /^\s{0,99}<arg_key>/.test(text.slice(after, after + 108))) return fromPairs(text, after, find, names);
+    if (mark && text[after] === "(") return fromPython(text, i, find, pending);
+  }
+  if (rest.length === 400 || !mayLead.test(rest)) return no(i);
+  const isNamed = mark.endsWith("to=") || /^(?:to=|call:)|sep｜>|^[\w.:-]+[[<]/.test(rest);
+  return more(isNamed && !!lead, isNamed && lead ? [plainName(lead[1])] : []);
+}
+
+/** A call at `i`, where a mark may open. `last` is where the last mark before what is no call ends. */
+function marked(text, i, find, pending) {
+  let mark = "", last = i;
+  for (let m; (m = at(opening, text, i)); ) {
+    mark = m[0];
+    last = i + mark.length;
+    i = skip(text, last);
+    if (i - last > 200) return no(last);
+    if (mark === "functools") break;
+  }
+  if (!mark) {
+    if (at(tagged, text, i)?.[3]) return fromTags(text, i, find, pending, false);
+    const rest = text.slice(i, i + 200);
+    if (startsAny(opens, rest)) return more(false);
+    const isHalf = new RegExp(`^<${prefix}function=[\\w.:-]*\\s{0,9}$`).test(rest) || startsAny(["<function="], rest);
+    return isHalf ? more(/=\w/.test(rest)) : no(i + 1);
+  }
+  const found = i === text.length ? more(false) : body(text, i, find, pending, mark);
+  return found.end ? found : { ...found, until: last };
+}
+
+const ending = /[ \t]*(?:(;)\s{0,9}(?=\{)|\n|$)/y;
+/** A call without a mark, at the start of a line: JSON and nothing after it, as Llama writes it, or Gemma's without its start. */
+function unmarked(text, i, find, pending) {
+  if (text[i] === "c") {
+    if (!/^call:[A-Za-z_]/.test(text.slice(i, i + 6))) return "call:".startsWith(text.slice(i, i + 6)) ? more(false) : no(i);
+    const found = body(text, i, find, pending, "");
+    if (found.more) return more(false);
+    if (found.no) return found;
+    const end = skip(text, found.end);
+    return text.startsWith("<tool_call|>", end) ? found : startsAny(["<tool_call|>"], text.slice(end, end + 12)) ? more(false) : no(end);
+  }
+  const names = [];
+  for (;;) {
+    const found = fromJson(text, i, find, pending, false);
+    if (!found.end) return found.more ? more(found.named || names.length > 0, [...names, ...found.names]) : found;
+    names.push(...found.names);
+    if (pending && /^[ \t]*(?:;\s{0,9})?$/.test(text.slice(found.end, found.end + 200))) return more(true, names);
+    const end = at(ending, text, found.end);
+    if (!end) return no(found.end);
+    if (!end[1]) return call(found.end, names);
+    i = found.end + end[0].length;
+  }
 }
 
 const searches = /^(?:(?:web|google|bing|brave|duckduckgo|ddg|internet|browser|online|tavily)_)?search(?:_(?:the|web|internet|online|google|engine|query|search|retrieval))*$|^(?:google|web|browse|browser|web_browser|browse_web|browse_internet)$/;
@@ -147,164 +364,222 @@ export function kindOf(name) {
     : Object.keys(makes).find((kind) => makes[kind].test(plain)) ?? "other";
 }
 
-const topic = /\b(?:tool|function)[- _]?call|\b(?:syntax|markup|tags?|tokens?|templates?|formats?)\b/i;
-const intent = /(?:\b(?:i['’]?ll|i will|let me|i['’]m going to|i need to|i should)\b)(?! (?:show|give|explain|write|describe))/i;
-const example = /\b(?:examples?|looks? like|like this|as follows|following)\b[^.\n]{0,60}:\s*$/i;
-/** Whether the words around a call are about how calls are written. */
-const explains = (before, after) => (topic.test(before + after) && !intent.test(before)) || example.test(before);
-const near = 240;
-/** The words after a call, without another call's. */
-const after = (text, at) => text.slice(at, at + near).split(/<\/?[\w|｜]*:?(?:tool|func|invoke)|\[TOOL|call:/i)[0];
 
-/** Two parts of a text with a call gone from between them, and no more than one empty line there. */
-function joined(a, b) {
-  if (!a.trim() || !b.trim()) return a + b;
-  const gap = /\s*$/.exec(a)[0] + /^\s*/.exec(b)[0];
-  const lines = gap.split("\n").length - 1;
-  return a.trimEnd() + (lines > 1 ? "\n\n" : lines ? "\n" : gap && " ") + b.trimStart();
-}
+const events = /\n|`+|<|\[(?=T|$)|functools|(?<!\w)f(?:u(?:n(?:c(?:t(?:o(?:o(?:l)?)?)?)?)?)?)?$/g;
+const fences = /[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/y;
+const mayFence = /[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:`+|~+|[-*+]|\d{1,9}[.)]?)?$/y;
+const fenceEnds = /[ \t>]*(`{3,}|~{3,})[ \t]*(?=\n|$)/y;
+const inData = /(?:[[{]|["}\]]\s*[,:])\s*$/; // what comes before a line that goes on with JSON
+const blanks = /[ \t]*/y, extras = /[}\])`;,\s]*/y;
+const ownAnswer = new RegExp(`<\\|tool_response>\\s{0,9}(?:response:${name}\\s{0,9}(?=\\{))?`, "y");
 
-/** A reply that is nothing but the inputs of a call, as Llama writes it. */
-const wholeJson = /^\s*\[?\s*\{\s*(?:"type"\s*:\s*"function"\s*,\s*)?"name"\s*:\s*"([\w.:-]+)"/;
-const mayBecomeJson = /^\s*\[?\s*(?:\{\s*(?:"type"\s*:\s*"function"\s*,?\s*)?(?:"[a-z]{0,4}"?\s*(?::\s*(?:"[\w.:-]*)?)?)?)?$/;
+/** Reads one text, as often as more of it has arrived. */
+function reader() {
+  let seen = "", finished = false, answer, s;
+  const restart = () => {
+    s = {
+      at: 0, // all before is settled
+      from: 0, // what follows the last call starts here
+      out: "", gap: 0, // what comes before it, without its last white space, and how many lines that held; -1 for none
+      isStart: true, isShown: false, // of a line; whether the line is a quote or indented
+      fence: "", ticks: 0, // the code that is open
+      isAfter: false, isInside: false, // right after a call; within a mark that holds several
+      dataUntil: 0, // JSON that is no call was read up to here
+      calls: [], raw: [],
+    };
+  };
 
-/** How much of the end of a text may be the start of a mark. */
-function partial(text) {
-  const tail = text.slice(-60);
-  for (let i = 0; i < tail.length; i++) {
-    const end = tail.slice(i);
-    if ([...starts, ...stray].some((mark) => mark.length > end.length && mark.startsWith(end))) return end.length;
+  function keep(end) {
+    const part = s.calls.length ? withGap(text(end)) : text(end);
+    const kept = part.trimEnd();
+    if (!kept.trim()) {
+      if (!s.out) return;
+      s.gap = Math.max(s.gap, linesIn(part));
+      return;
+    }
+    s.out += kept;
+    s.gap = linesIn(part.slice(kept.length));
   }
-  return /(?:^|\n)[ \t]*(c(?:a(?:l(?:l(?::[\w.:-]*)?)?)?)?)$/.exec(tail)?.[1].length ?? 0;
+  const text = (end) => seen.slice(s.from, end);
+  const linesIn = (gap) => (gap ? gap.split("\n").length - 1 : -1);
+  /** The text after a call, joined to what came before: with no more than one empty line between them. */
+  function withGap(part) {
+    const rest = part.trimStart();
+    if (!s.out || !rest) return rest;
+    const lines = Math.max(0, s.gap) + Math.max(0, linesIn(part.slice(0, part.length - rest.length)));
+    return (lines > 1 ? "\n\n" : lines ? "\n" : s.gap === 0 || rest.length < part.length ? " " : "") + rest;
+  }
+  function take(start, end, names) {
+    keep(start);
+    s.raw.push(seen.slice(start, end));
+    s.calls.push(...(names.length ? names.map((name) => ({ name, kind: kindOf(name) })) : [{ name: "", kind: "unclear" }]));
+    s.at = s.from = end;
+    s.isAfter = s.isInside = true;
+    s.isStart = false;
+  }
+
+  function read(pending) {
+    const end = seen.length, find = finder(seen);
+    /** What to do with what was found at `i`: true when it was a call, false when not, or how the text is held back. */
+    const settle = (i, found) => {
+      if (found.end) return take(i, found.end, found.names), true;
+      if (found.more && pending) return { hold: i, open: found.named };
+      if (found.more && found.named) return take(i, end, found.names), true;
+      return false;
+    };
+    while (s.at < end || s.isAfter) {
+      if (s.isAfter) {
+        // What may be left of a call: its end, a bracket too many, and an answer the model made up for itself.
+        const i = skip(seen, s.at);
+        const j = i + at(extras, seen, i)[0].length;
+        const close = at(closing, seen, j)?.[0];
+        const past = (to) => {
+          s.raw[s.raw.length - 1] += seen.slice(s.at, to);
+          s.at = s.from = to;
+        };
+        if (close) {
+          past(j + close.length);
+          s.isInside = false;
+          continue;
+        }
+        const own = at(ownAnswer, seen, i)?.[0];
+        if (own) {
+          const inputs = own.endsWith(">") ? {} : brackets(seen, i + own.length, find, true, { pending });
+          if (inputs.end || (inputs.more && !pending)) {
+            past(inputs.end ?? end);
+            continue;
+          }
+          const isPart = inputs.more || (inputs.no ? false : mayLead.test(seen.slice(i + own.length, i + own.length + 150)));
+          if (isPart && pending) return { hold: s.at };
+          if (isPart) {
+            past(end);
+            continue;
+          }
+        }
+        const isEnd = startsAny([...closes, "<|tool_response>"], seen.slice(j, j + 80));
+        if (pending && (j === end || isEnd)) return { hold: s.at };
+        // It was stopped within its end.
+        if (!pending && (j < end ? isEnd : /[}\]`]/.test(seen.slice(i, j)))) {
+          past(end);
+          continue;
+        }
+        const next = s.isInside && (seen[i] === "{" || at(tagged, seen, i) || (seen[i] === "<" && !at(opening, seen, i))) && settle(i, body(seen, i, find, pending, ""));
+        if (next === true) continue;
+        if (next) return next;
+        s.isAfter = s.isInside = false;
+        s.isStart = seen.slice(s.at, i).includes("\n");
+        if (s.isStart) s.at = seen.lastIndexOf("\n", i - 1) + 1;
+        continue;
+      }
+      if (s.isStart) {
+        const i = s.at + at(blanks, seen, s.at)[0].length;
+        if (i === end) return {};
+        if (s.fence) {
+          const close = at(fenceEnds, seen, s.at);
+          const line = seen.indexOf("\n", i);
+          if (line < 0) return {};
+          if (close && close[1].startsWith(s.fence)) s.fence = "";
+          s.at = line + 1;
+          continue;
+        }
+        if (seen[i] === "\n") {
+          s.ticks = 0;
+          s.at = i + 1;
+          continue;
+        }
+        if (pending && !s.ticks && at(mayFence, seen, s.at)) return {};
+        const fence = !s.ticks && at(fences, seen, s.at);
+        if (fence) {
+          const line = seen.indexOf("\n", s.at + fence[0].length);
+          if (line < 0) return {};
+          s.fence = fence[1];
+          s.at = line + 1;
+          continue;
+        }
+        s.isShown = i - s.at > 3 || seen.slice(s.at, i).includes("\t") || seen[i] === ">";
+        if (!s.isShown && !s.ticks && i >= s.dataUntil && "{[c".includes(seen[i]) && !inData.test(seen.slice(Math.max(0, s.at - 20), s.at))) {
+          const found = unmarked(seen, i, find, pending);
+          const next = settle(i, found);
+          if (next === true) continue;
+          if (next) return next;
+          if (found.no && seen[i] !== "c") s.dataUntil = found.until;
+        }
+        s.isStart = false;
+      }
+      events.lastIndex = s.at;
+      const event = events.exec(seen);
+      if (!event) {
+        s.at = end;
+        break;
+      }
+      const i = event.index, what = event[0];
+      s.at = i + what.length;
+      if (what === "\n") s.isStart = true;
+      else if (what[0] === "`") {
+        if (s.at === end && pending) {
+          s.at = i;
+          return {};
+        }
+        if (!s.ticks) s.ticks = what.length;
+        else if (s.ticks === what.length) s.ticks = 0;
+      } else if (!s.isShown && !s.ticks) {
+        if (what !== "<" && what !== "[" && /\w/.test(seen[i - 1] ?? "")) continue;
+        const found = marked(seen, i, find, pending);
+        const next = settle(i, found);
+        if (next === true) continue;
+        if (next) {
+          s.at = i;
+          return next;
+        }
+        s.at = Math.max(s.at, found.until ?? 0);
+      }
+    }
+    return {};
+  }
+
+  return (text, pending) => {
+    if (answer && text === seen && finished === !pending) return answer;
+    if (!answer || finished || !text.startsWith(seen)) restart();
+    seen = text;
+    finished = !pending;
+    const { hold = text.length, open = false } = read(pending);
+    if (!s.calls.length) return (answer = { text: hold < text.length ? text.slice(0, hold) : text, calls: [], raw: [], open });
+    const rest = withGap(text.slice(s.from, hold)).trimEnd();
+    return (answer = { text: rest ? s.out + rest : s.out, calls: [...s.calls], raw: s.raw.map((r) => r.trim()), open: pending && (open || !rest) });
+  };
 }
 
 /**
  * A model's text without the calls in it: {text, calls: [{name, kind}], raw, open}. `raw` is what was taken out.
  * While the reply is `pending`, `open` says that a call is being written, and what may be the start of one is
- * held back. `asked` is the message it answers: who asks how a call is written gets to see one.
+ * held back.
  */
-export function split(text, { pending = false, asked = "" } = {}) {
-  const whole = { text, calls: [], raw: [], open: false };
-  if (/\b(?:tool|function)[- _]?call(?:s|ing)?\b|<\|?tool|markup/i.test(asked)) return whole;
-  const calls = [], raw = [], kept = [];
-  let from = 0, open = false, isCode = false;
-  const take = (start, end, names, fallback) => {
-    kept.push(text.slice(from, start));
-    from = end;
-    raw.push(text.slice(start, end).trim());
-    calls.push(...(names.length ? names.map((name) => ({ name, kind: kindOf(name) })) : [{ name: "", kind: fallback }]));
-  };
+export const split = (text, { pending = false } = {}) => reader()(text, pending);
 
-  const json = wholeJson.exec(text);
-  if (json && kindOf(json[1]) !== "other") {
-    const at = text.search(/[{[]/), end = balanced(text, at);
-    if (end < 0 ? true : !text.slice(end).trim() && /"(?:arguments|parameters)"\s*:/.test(text))
-      return { text: "", calls: pending && end < 0 ? [] : fromJson(text).map((name) => ({ name, kind: kindOf(name) })), raw: [text.trim()], open: pending && end < 0 };
-  }
-  if (pending && text.trim() && mayBecomeJson.test(text)) return { ...whole, text: "" };
-
-  scan.lastIndex = 0;
-  for (let m; (m = scan.exec(text)); ) {
-    const [mark, fence, ticks, start, bare, left] = m;
-    if (fence) {
-      const close = new RegExp(`^[ \\t>]*${fence[0]}{${fence.length},}[ \\t]*$`, "gm");
-      close.lastIndex = m.index + mark.length;
-      isCode = !close.exec(text);
-      if (isCode) break;
-      scan.lastIndex = close.lastIndex;
-      continue;
-    }
-    if (ticks) {
-      const gap = /\n[ \t]*\n/g;
-      gap.lastIndex = scan.lastIndex;
-      const rest = text.slice(scan.lastIndex, gap.exec(text)?.index);
-      const close = new RegExp(`(?<!\`)${ticks}(?!\`)`).exec(rest);
-      if (close) scan.lastIndex += close.index + ticks.length;
-      else if (pending && rest.length === text.length - scan.lastIndex) {
-        isCode = true;
-        break;
-      }
-      continue;
-    }
-    const at = m.index + (bare ? mark.length - bare.length : 0);
-    const before = text.slice(Math.max(0, at - near, from), at);
-    if (left) {
-      if (explains(before, after(text, at + left.length)) || (!isToken(left) && !calls.length)) continue;
-      kept.push(text.slice(from, at));
-      from = scan.lastIndex;
-      // An answer that the model made up for its own call.
-      if (left.startsWith("<|tool_response")) {
-        const rest = text.slice(from), close = rest.indexOf("<tool_response|>");
-        if (close >= 0) from += close;
-        else if ("response:".startsWith(rest.trim().slice(0, 9))) from = text.length;
-        scan.lastIndex = from;
-      }
-      continue;
-    }
-    const mine = start ?? "", inside = at + mine.length;
-    const close = bare ? "<tool_call|>" : forms.find(([o]) => o === start)[1];
-    let end = close ? text.indexOf(close, inside) : -1;
-    const again = mine ? text.indexOf(mine, inside) : -1;
-    if (end >= 0 && again >= 0 && again < end) end = -1;
-    let closed = end >= 0;
-    if (closed) end += close.length;
-    else ({ end, closed } = endOf(text, start?.endsWith("[") ? inside - 1 : inside));
-    const body = text.slice(inside, end);
-    const token = !!bare || isToken(mine);
-    const rest = text.slice(end).split("\n")[0].trim();
-    const line = text.slice(text.lastIndexOf("\n", at) + 1, at).trim();
-    const isCall = token || mine === "<|python_tag|>" || mine.endsWith("=")
-      || (closed ? /[{<[(]/.test(body) : couldBe(body)) || (closed && !rest && !line);
-    if (!isCall || (!token && line && rest) || explains(before, closed ? after(text, end) : "")) continue;
-    if (pending && (!closed || (close && !text.slice(0, end).endsWith(close)))) {
-      kept.push(text.slice(from, at));
-      from = text.length;
-      open = true;
-      break;
-    }
-    take(at, end, namesIn(text.slice(at, end), mine), mine === "<|python_tag|>" ? "code" : "unclear");
-    scan.lastIndex = end;
-  }
-
-  if (!open && !isCode) {
-    const held = partial(text.slice(from));
-    if (pending && held) {
-      kept.push(text.slice(from, text.length - held));
-      from = text.length;
-    } else if (held && calls.length) {
-      kept.push(text.slice(from, text.length - held));
-      from = text.length;
-    } else if (held >= 5) take(text.length - held, text.length, [], "unclear"); // it was stopped there
-  }
-  if (!kept.length) return whole;
-  kept.push(text.slice(from));
-  const clean = kept.reduce(joined);
-  return { text: calls.length || open ? clean.trimEnd() : clean, calls, raw, open };
-}
-
-const read = new WeakMap(); // by message, as it was when it was last read
+const readers = new WeakMap(); // by message
 /**
  * What a message says without the calls its model wrote as text: {text, reasoning, calls, raw, open}, as split()
- * has them. `messages` are those of its chat. Calls in its thoughts count only when it says nothing else.
+ * has them. Calls in its thoughts count only when it says nothing else.
  */
-export function partsOf(m, messages) {
-  const none = { text: m.text, reasoning: m.reasoning, calls: [], raw: [], open: false };
-  if (m.role !== "assistant") return none;
-  const asked = messages.slice(0, messages.indexOf(m)).findLast(({ role }) => role === "user")?.text ?? "";
-  const pending = !!m.pending;
-  const known = read.get(m);
-  if (known && known.text === m.text && known.reasoning === m.reasoning && known.asked === asked && known.pending === pending) return known.parts;
-  const words = split(m.text, { pending, asked });
-  const thoughts = m.reasoning ? split(m.reasoning, { pending: pending && !m.text, asked }) : none;
-  const isAll = !words.text.trim() && !words.calls.length && !words.open && !m.web && !m.artifacts?.length;
-  const parts = { ...words, reasoning: thoughts.text, ...(isAll ? { calls: thoughts.calls, raw: thoughts.raw, open: thoughts.open } : {}) };
-  if (!m.reasoning) parts.reasoning = m.reasoning;
-  read.set(m, { text: m.text, reasoning: m.reasoning, asked, pending, parts });
-  return parts;
+export function partsOf(m) {
+  if (m.role !== "assistant") return { text: m.text, reasoning: m.reasoning, calls: [], raw: [], open: false };
+  if (!readers.has(m)) readers.set(m, { words: reader(), thoughts: reader() });
+  const { words, thoughts } = readers.get(m);
+  const said = words(m.text, !!m.pending);
+  if (!m.reasoning) return { ...said, reasoning: m.reasoning };
+  const { text: reasoning, ...thought } = thoughts(m.reasoning, !!m.pending && !m.text);
+  const isAll = !said.text.trim() && !said.calls.length && !said.open && !m.web && !m.artifacts?.length;
+  return { ...said, ...(isAll ? thought : {}), reasoning };
 }
 
-/** Messages as a model is sent them: a call it wrote as text would teach it to write more. */
+/** Messages as a model is sent them: a call it wrote as text would teach it to write more. Those that ran stay. */
 export const withoutCalls = (messages) => messages.map((m) => {
-  const { text } = partsOf(m, messages);
-  return text === m.text ? m : { ...m, text, protocol: undefined };
+  const { text } = partsOf(m);
+  if (text === m.text) return m;
+  const protocol = m.protocol?.flatMap((item) => {
+    if (item.role !== "assistant" || typeof item.content !== "string") return [item];
+    const content = split(item.content).text;
+    return content.trim() || item.tool_calls ? [{ ...item, content: content.trim() ? content : null }] : [];
+  });
+  return { ...m, text, protocol: protocol?.length ? protocol : undefined };
 });

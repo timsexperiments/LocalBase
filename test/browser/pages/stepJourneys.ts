@@ -4,7 +4,18 @@
 import { MODELS } from "../gateway.ts"
 import { click, IS_SENDING, type Journey, keepChats, need, openNewChat, sendMessage } from "./journey.ts"
 import type { Tab } from "./tab.ts"
-import { ended, forget, inEachTheme, LAST, nextSteps, read, search, searchingChat, STEPS } from "./webJourneys.ts"
+import {
+  ended,
+  forget,
+  inEachTheme,
+  LAST,
+  nextSteps,
+  read,
+  search,
+  SEARCH_KEY,
+  searchingChat,
+  STEPS
+} from "./webJourneys.ts"
 
 /** What Gemma 4 wrote when it wanted to search and couldn't. */
 const WRITTEN = `<|tool_call>call:google_search:search{queries:["ferry times today", "harbor point ferry"]}<tool_call|>`
@@ -13,7 +24,7 @@ const GROUP = `${LAST}.querySelector("[data-key=group] > summary")`
 const GLOBE = `document.querySelector("[data-web-search]").getAttribute("aria-label")`
 const button = (words: string) =>
   `[...${LAST}.querySelectorAll("button")].find((b) => b.textContent === ${JSON.stringify(words)})`
-const TURN_ON = button("Turn on web search and try again")
+const TURN_ON = button("Turn on web search, asking me first, and try again")
 
 /** Notes from now on whether the page ever shows a part of a call, at any drawing of it. */
 const watchForMarkup = (tab: Tab) =>
@@ -92,7 +103,7 @@ const several = (width: number): Journey => ({
     await searchingChat(tab, "auto", search("tides trap"), read(1), read(2), search("harbor"), `${long} The end.`)
     await sendMessage(tab, "When is high water?")
     const line = `${GROUP}?.querySelector(".step-line").textContent`
-    await tab.until("the group", `(${line}) === "Searched 2 times, read 1 page, 1 failed"`, 30_000)
+    await tab.until("the group", `(${line}) === "1 failed, searched 2 times, read 1 page"`, 30_000)
     await tab.evaluate(`${GROUP}.focus()`)
     await tab.press("Enter")
     // Enough to scroll away from its end.
@@ -209,6 +220,8 @@ export const STEP_JOURNEYS: ReadonlyArray<Journey> = [
       await forget(tab)
       await nextSteps(tab, "I can’t look things up.")
       await openNewChat(tab)
+      // This chat has search off; the person's way of searching is to be asked first.
+      await tab.evaluate(`localStorage.setItem(${SEARCH_KEY}, "ask")`)
       await sendMessage(tab, "How do I search the web well?")
       await ended(tab, "look things up.")
       need(!(await tab.evaluate(`!!${NOTE}`)), "a question about searching got the switch")
@@ -219,10 +232,66 @@ export const STEP_JOURNEYS: ReadonlyArray<Journey> = [
       const from = web.searches.length
       await nextSteps(tab, search("tides"), "At 12:40 [1].")
       await tab.evaluate(`${TURN_ON}.click()`)
+      const asking = `${LAST}.querySelector("[data-web-ask]")`
+      await tab.until("the question", `!!${asking}`)
+      need(web.searches.length === from, "it searched without asking")
+      await tab.evaluate(`${asking}.requestSubmit()`)
       await ended(tab, "At 12:40")
       need(web.searches.length === from + 1, "it didn't search")
       need((await tab.evaluate(STEPS)).join() === "Searched the web for “tides”", "the step isn't shown")
       await forget(tab)
+    }
+  },
+  {
+    name: "a folded failure can be read at 320 with text at twice its size",
+    run: async ({ tab }) => {
+      await tab.setScreen(320)
+      await searchingChat(tab, "auto", search("tides trap"), read(1), read(2), search("harbor"), "The end.")
+      await sendMessage(tab, "When is high water?")
+      await ended(tab, "The end.")
+      await tab.evaluate(`document.documentElement.style.fontSize = "200%"`)
+      await tab.settle()
+      const line = `${GROUP}.querySelector(".step-line")`
+      const says: string = await tab.evaluate(`${line}.textContent`)
+      need(says.startsWith("1 failed, "), `the line says ${says}`)
+      need(await tab.evaluate(`${line}.scrollWidth <= ${line}.clientWidth + 1`), "the line is cut off")
+      need(await tab.evaluate(`!!${GROUP}.querySelector(".text-danger")`), "the line has no sign of the failure")
+      await tab.evaluate(`${GROUP}.scrollIntoView({ block: "center" })`)
+      await tab.settle()
+      await tab.capture("steps-failed-320-large")
+      await tab.evaluate(`document.documentElement.style.fontSize = ""`)
+      await forget(tab)
+      await tab.setScreen(390)
+    }
+  },
+  {
+    name: "a saved reply shows as it is while the module that reads it doesn't load, and is read once it does",
+    run: async ({ tab }) => {
+      const kept = await keepChats(tab, true)
+      await openNewChat(tab)
+      await forget(tab)
+      await nextSteps(tab, `Let me look.\n\n${WRITTEN}`)
+      await openNewChat(tab)
+      await sendMessage(tab, "Notes please")
+      await tab.until("the note", `!!${NOTE} && !(${IS_SENDING})`, 30_000)
+      await tab.send("Network.setCacheDisabled", { cacheDisabled: true })
+      const stop = await tab.intercept("*chat-reply.js*", () => ({ status: 503, body: {} }))
+      await tab.open(await tab.evaluate("location.pathname + location.search"))
+      const reply = `(${LAST}?.querySelector(".reply")?.innerText ?? "")`
+      await tab.until("the text as it is", `${reply}.includes("Let me look.") && ${reply}.includes("google_search")`)
+      await stop()
+      await Bun.sleep(3100)
+      // Whatever draws the chat again tries again: here a search in the list of chats.
+      await tab.evaluate(`{
+        const field = document.querySelector("[data-search]");
+        field.value = "n";
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }`)
+      await tab.until("the note again", `!!${NOTE} && ${reply}.trim() === "Let me look."`)
+      await tab.send("Network.setCacheDisabled", { cacheDisabled: false })
+      tab.problems.length = 0 // the load that was refused
+      await forget(tab)
+      await keepChats(tab, kept)
     }
   }
 ]

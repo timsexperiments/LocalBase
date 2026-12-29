@@ -65,15 +65,20 @@ const loadExtra = () => (coming ??= import("./chat-reply.js").then((module) => v
   coming = undefined;
   throw e;
 }));
-const marks = /<[|｜]|<[^\s<>]*(?:tool|func|invoke)|<[^\s<>]*$|\[TOOL|functools|call:|^\s*[[{]/i;
+const marks = /<[|｜]|<[^\s<>]*(?:tool|func)|\[TOOL|functools|call:|^ {0,3}(?:\[\s{0,9})?\{/im;
 /** What a message says, without such calls: {text, reasoning, open}. */
-function partsOf(m, messages = active.messages) {
+function partsOf(m) {
   if (m.role === "user" || !(m.pending || marks.test(m.text) || marks.test(m.reasoning))) return m;
-  if (extra) return extra.partsOf(m, messages);
-  late ??= loadExtra().then(() => render(follow));
-  return { text: "" };
+  if (extra) return extra.partsOf(m);
+  if (failed && Date.now() - failed < 3000) return m;
+  late ??= loadExtra().then(() => 0, () => Date.now()).then((when) => {
+    failed = when;
+    late = undefined;
+    render(follow);
+  });
+  return failed ? m : { text: "" };
 }
-let late;
+let late, failed; // when it last didn't load: until it does, a message shows as it is
 const fresh = (id = uuid()) => ({ id, title: "New chat", model: defaultModelId(), updated: Date.now(), search: webReady ? store.defaultSearch() : undefined, all: [], messages: [] });
 
 // --- state ----------------------------------------------------------------------
@@ -345,7 +350,7 @@ const oneLine = (text) => text.replace(/\s+/g, " ").trim();
 function rowLine(c, query) {
   const line = document.createElement("span");
   line.className = "chat-row-line";
-  const says = (m) => oneLine(partsOf(m, c.messages).text);
+  const says = (m) => oneLine(partsOf(m).text);
   const hit = query && c.messages.find((m) => says(m).toLowerCase().includes(query));
   if (!hit) {
     line.textContent = c.messages.length ? says(c.messages.at(-1)) : "";
@@ -364,7 +369,7 @@ function renderConversations() {
     const root = menu.closest(".sidebar, #chat-drawer");
     const query = $("[data-search]", root).value.trim().toLowerCase();
     const shown = conversations.filter((c) => c.messages.length || c === active).filter((c) =>
-      !query || c.title.toLowerCase().includes(query) || c.messages.some((m) => partsOf(m, c.messages).text.toLowerCase().includes(query)));
+      !query || c.title.toLowerCase().includes(query) || c.messages.some((m) => partsOf(m).text.toLowerCase().includes(query)));
     const row = (c) => {
       const li = document.createElement("li");
       li.className = "chat-row";

@@ -41,11 +41,13 @@ export function groupLine(steps) {
   const of = (kind, state = "done") => steps.filter((s) => (!kind || s.kind === kind) && s.state === state);
   const searches = of("search").length, pages = of("page").length, tools = of("tool");
   const names = new Set(tools.map((s) => s.text));
+  const failed = of(undefined, "failed").length;
   const parts = [
+    failed && `${failed} failed`, // first, as a narrow screen cuts the line off
     searches && (searches === 1 ? "searched the web" : `searched ${times(searches)}`),
     pages && `read ${pages} ${pages === 1 ? "page" : "pages"}`,
     tools.length && (names.size === 1 ? `used ${tools[0].text}${tools.length > 1 ? ` ${times(tools.length)}` : ""}` : `used ${names.size} tools`),
-    ...["failed", "declined", "stopped"].map((state) => {
+    ...["declined", "stopped"].map((state) => {
       const n = of(undefined, state).length;
       return n && `${n} ${state === "declined" ? "not allowed" : state}`;
     }),
@@ -122,7 +124,7 @@ export function stepsNode(steps, more) {
   if (steps.length === 1) box.append(list);
   else {
     const now = steps.findLast(isBusy);
-    const all = now ? rowOf(now) : { id: steps, kind: steps[0].kind, state: "done", line: groupLine(steps) };
+    const all = now ? rowOf(now) : { id: steps, kind: steps[0].kind, state: steps.some((s) => s.state === "failed") ? "failed" : "done", line: groupLine(steps) };
     box.append(keyed("group", make("details", "step-more", head("summary", all), make("div", "pl-7", list))));
   }
   box.append(...steps.flatMap((step) => questions.get(step) ?? []));

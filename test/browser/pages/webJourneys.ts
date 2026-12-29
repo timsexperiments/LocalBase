@@ -24,7 +24,7 @@ export const STEPS = `[...${LAST}.querySelectorAll("[aria-label='What was done']
 const SOURCES = `[...(${LAST}.querySelector("[aria-label=Sources]")?.querySelectorAll("li") ?? [])].map((li) => li.textContent)`
 const LINKS = `[...${LAST}.querySelectorAll(".reply a")].map((a) => [a.textContent, a.href, a.target, a.rel, a.getAttribute("aria-label")].join(" "))`
 const ASKING = `${LAST}.querySelector("[data-web-ask]")`
-const SEARCH_KEY = `"localbase.chat.search.v1." + document.documentElement.dataset.person`
+export const SEARCH_KEY = `"localbase.chat.search.v1." + document.documentElement.dataset.person`
 const INSTRUCTIONS_KEY = `"localbase.chat.instructions.v1." + document.documentElement.dataset.person`
 
 export type Step = string | readonly [name: string, args: object]

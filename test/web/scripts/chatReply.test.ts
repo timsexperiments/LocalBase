@@ -94,6 +94,29 @@ test.each<[string, object, object, string]>([
   expect(reply.noteOf(call, page, false).line).toBe(line)
 })
 
+test("who asked for a search in vain hears so, and only on the newest reply", () => {
+  const messages = [
+    { id: "1", role: "user", text: "Search the web for ferry times" },
+    { id: "2", role: "assistant", text: "I can’t." }
+  ]
+  const page = { chat: { model: "able", messages }, models: [ABLE], catalog: [], permissions: [], web: "ready" }
+  expect(reply.said(messages[1], page)).toBe(" Web search is off in this chat.")
+  expect(reply.said(messages[1], { ...page, web: "unset" })).toBe("")
+  expect(reply.said(messages[1], { ...page, chat: { ...page.chat, search: "ask" } })).toBe("")
+  const more = {
+    ...page.chat,
+    messages: [...messages, { id: "3", role: "user", text: "Fine." }, { id: "4", role: "assistant", text: "Good." }]
+  }
+  expect(reply.said(messages[1], { ...page, chat: more })).toBe("")
+})
+
+test("the button searches as this person's chats do, and asks first unless that is clear", () => {
+  expect(reply.usualSearch([])).toBe("ask")
+  expect(reply.usualSearch([{ search: undefined }])).toBe("ask")
+  expect(reply.usualSearch([{ search: "auto" }, {}])).toBe("auto")
+  expect(reply.usualSearch([{ search: "auto" }, { search: "ask" }])).toBe("ask")
+})
+
 test("only what turning web search on would help offers that", () => {
   const page = { chat: { model: "able" }, models: [ABLE], catalog: [], permissions: [], web: "ready" }
   expect(reply.noteOf(SEARCH, page, false).search).toBe(true)
@@ -107,7 +130,15 @@ test.each([
   "can you please search the internet for ferry times?",
   "What is the newest film of theirs? Look it up online.",
   "Ok, google it",
-  "look up the opening hours on the web"
+  "look up the opening hours on the web",
+  "Do a web search for ferry times",
+  "Please do an internet search on ferries",
+  "Find ferry times online",
+  "Search for ferry times on the internet",
+  "Can you look online for ferry times?",
+  "Turn on web search and find a ferry",
+  "What's new today? Search the web.",
+  "1. Search the web for x"
 ])("asks for a search: %s", (text) => expect(reply.wantsSearch(text)).toBe(true))
 
 test.each([
@@ -119,6 +150,30 @@ test.each([
   "Google was founded in 1998, wasn't it?",
   "Is it safe to shop online?",
   "Try now!",
+  "Check that my server is online",
+  "Check whether my friend is online",
+  "Please check if the site is online with curl",
+  "Check the web server config",
+  "Check the internet connection code",
+  "Search the web page for typos",
+  "Search the web.config for errors",
+  "Search the internet archive's history",
+  "Search my notes for the online course",
+  "Find out how people date online",
+  "Find a way to sell my bike online",
+  "Look up how to shop online safely",
+  "Look at the error I get when I go online",
+  "Look at this shop. Is online better?",
+  "Look, I met her online",
+  "Browse the web faster: tips?",
+  "Try to search the web without Google: how?",
+  "Search the web is a phrase I hate. Translate it.",
+  "Translate: search the web for cats",
+  "Fix the grammar:\nSearch the web for cats",
+  "Google it is a verb. Discuss.",
+  // Missed on purpose: "Google" is also the start of many names.
+  "Google ferry times",
+  "Google Maps is broken",
   `Summarize this: ${"word ".repeat(100)}. Search the web for more.`
 ])("doesn't ask for a search: %s", (text) => expect(reply.wantsSearch(text)).toBe(false))
 
@@ -131,7 +186,9 @@ test.each<[ReadonlyArray<object>, string]>([
   [[step("search", "done"), step("page", "done")], "Searched the web, read 1 page"],
   [[step("tool", "done", "add · Notes"), step("tool", "done", "add · Notes")], "Used add · Notes 2 times"],
   [[step("tool", "done", "add · Notes"), step("tool", "done", "list · Notes")], "Used 2 tools"],
-  [[step("search", "failed"), step("tool", "declined"), step("page", "stopped")], "1 failed, 1 not allowed, 1 stopped"]
+  [[step("search", "failed"), step("tool", "declined"), step("page", "stopped")], "1 failed, 1 not allowed, 1 stopped"],
+  // First, so that a narrow screen doesn't cut it off.
+  [[step("search", "done"), step("page", "failed"), step("page", "done")], "1 failed, searched the web, read 1 page"]
 ])("several steps in a line", (done, line) => expect(steps.groupLine(done)).toBe(line))
 
 test("the model isn't sent a call it wrote as text, nor is one exported", () => {
@@ -150,17 +207,34 @@ test("the model isn't sent a call it wrote as text, nor is one exported", () => 
   expect(file).not.toContain("tool_call")
 })
 
+test("a picture that was made stays in what the model is sent, without the call beside it", () => {
+  const made = {
+    role: "assistant",
+    content: null,
+    tool_calls: [{ id: "x", function: { name: "generate_image", arguments: "{}" } }]
+  }
+  const told = { role: "tool", tool_call_id: "x", content: "Made." }
+  const text = `Here it is.\n${CALL}`
+  const [sent] = reply.withoutCalls([
+    { id: "1", role: "assistant", text, protocol: [made, told, { role: "assistant", content: text }] }
+  ])
+  expect(sent.protocol).toEqual([made, told, { role: "assistant", content: "Here it is." }])
+  const [bare] = reply.withoutCalls([
+    { id: "1", role: "assistant", text: CALL, protocol: [made, told, { role: "assistant", content: CALL }] }
+  ])
+  expect(bare.protocol).toEqual([made, told])
+})
+
 test("calls in a reply's thoughts count only when it says nothing else", () => {
-  const asked = { id: "1", role: "user", text: "Tides?" }
   const thought = { id: "2", role: "assistant", text: "", reasoning: `I should look. ${CALL}` }
-  const alone = reply.partsOf(thought, [asked, thought])
+  const alone = reply.partsOf(thought)
   expect([alone.reasoning, alone.calls.length]).toEqual(["I should look.", 1])
   const answered = { ...thought, text: "At noon." }
-  const both = reply.partsOf(answered, [asked, answered])
+  const both = reply.partsOf(answered)
   expect([both.text, both.reasoning, both.calls]).toEqual(["At noon.", "I should look.", []])
 })
 
-test("a call from the engine that no tool was offered for doesn't run, and reads like one written as text", async () => {
+test("calls from the engine that no tool was offered for don't run, and read like those written as text", async () => {
   let requests = 0
   const answer = { id: "2", role: "assistant", text: "" }
   const kept = await turn.runChat({
@@ -173,11 +247,16 @@ test("a call from the engine that no tool was offered for doesn't run, and reads
     append: (text: string) => void (answer.text += text),
     post: async () => {
       requests++
-      const call = { index: 0, id: "a", function: { name: "search_web", arguments: '{"query":"tides"}' } }
-      return events(delta({ tool_calls: [call] }), "[DONE]")
+      const call = (index: number, given: string) => ({
+        index,
+        id: `${index}`,
+        function: { name: "search_web", arguments: given }
+      })
+      return events(delta({ tool_calls: [call(0, '{"query":"tides"}'), call(1, "tides")] }), "[DONE]")
     }
   })
   expect([requests, kept.length, kept[0].tool_calls]).toEqual([1, 1, undefined])
-  const { text, calls } = reply.partsOf(answer, [{ id: "1", role: "user", text: "Tides?" }, answer])
-  expect([text, calls]).toEqual(["", [{ name: "search_web", kind: "search" }]])
+  const { text, calls } = reply.partsOf(answer)
+  const search = { name: "search_web", kind: "search" }
+  expect([text, calls]).toEqual(["", [search, search]])
 })

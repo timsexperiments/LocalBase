@@ -37,7 +37,7 @@ Choose the globe in a chat's message box and turn on **Search the web in this ch
 
 A line above the answer says what was done, such as "Searched 2 times, read 3 pages". Open it to see each step and what it found.
 
-**If the model tries to search while search is off,** the reply says so and offers **Turn on web search and try again**. A model can write its request into the answer as text. LocalBase never runs such text. It shows what the model tried, and the text itself when you open that line. The same button appears when you plainly ask for a web search, in English, in a chat that has it off.
+**If the model tries to search while search is off,** the reply says so and offers to turn on web search and try again. The button says so when it will ask you before each search, which it does unless your other chats search by themselves. A model can write its request into the answer as text. LocalBase never runs such text. It shows what the model tried, and the text itself when you open that line. The same button appears when you plainly ask for a web search, in English, in a chat that has it off.
 
 Numbers in the answer lead to its sources, listed below it. A source shows where the model looked. It doesn't prove that the answer is right, so open the ones that matter.
 

@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test"
 import { script } from "./support.ts"
 
-const { kindOf, split } = await script("chat-markup")
+const { kindOf, partsOf, split } = await script("chat-markup")
 
 const GEMMA = `<|tool_call>call:google_search:search{queries:["most recent lighthouse film 2024", "lighthouse {new} film"]}<tool_call|>`
 const JSON_CALL = `{"name": "search_web", "arguments": {"query": "tides at \\"Harbor\\" {today}"}}`
@@ -100,30 +100,57 @@ const FORMS: ReadonlyArray<[model: string, call: string, ...names: Array<string>
   ["Firefunction", `functools[{"name": "search_web", "arguments": {"query": "tides"}}]`, "search_web"]
 ]
 /** Any piece of a call: none of these forms' prose has one. */
-const MARKUP = /<[|｜/a-z]|[|｜]>|[{}]|\[(?:TOOL|ARGS|CALL|\{)|call:|functools|search_web|google_search|"query"/i
+const MARKUP =
+  /<[|\uFF5C/a-z]|[|\uFF5C]>|[{}]|\[(?:TOOL|ARGS|CALL|\{)|call:|functools|search_web|google_search|"query"/i
 const names = (s: { calls: Array<{ name: string }> }) => s.calls.map((c) => c.name)
+const plain = (text: string) => text.replace(/\s+/g, " ").trim()
+
+/** Checks a text at every split: nothing that was shown goes again, and reading on is like reading it all. */
+const arrive = (text: string, look?: (shown: string, i: number) => void) => {
+  const message = { role: "assistant", text: "", pending: true }
+  let before = ""
+  for (let i = 1; i <= text.length; i++) {
+    message.text = text.slice(0, i)
+    const shown = partsOf(message).text
+    if (shown !== split(message.text, { pending: true }).text) throw new Error(`read otherwise at ${i}`)
+    if (!plain(shown).startsWith(before))
+      throw new Error(`\u201C${before}\u201D became \u201C${plain(shown)}\u201D at ${i}`)
+    look?.(shown, i)
+    before = plain(shown)
+  }
+  const whole = split(text)
+  expect(partsOf({ ...message, pending: false }).text).toBe(whole.text)
+  message.pending = false
+  expect(partsOf(message).text).toBe(whole.text)
+  if (!plain(whole.text).startsWith(before))
+    throw new Error(`\u201C${before}\u201D ended as \u201C${plain(whole.text)}\u201D`)
+  return whole
+}
 
 describe.each(FORMS)("%s", (_model, call, ...wanted) => {
   test("is taken out whole, and nothing else is", () => {
     const alone = split(call)
     expect([alone.text, names(alone), alone.open]).toEqual(["", wanted, false])
-    if (call.startsWith("{")) return // without a mark, only a reply that is nothing else counts
     const among = split(`I will look that up.\n\n${call}\n\nThat is all.`)
     expect([among.text, names(among)]).toEqual(["I will look that up.\n\nThat is all.", wanted])
   })
 
-  test("never shows while it arrives, nor when it is cut off", () => {
-    const lead = call.startsWith("{") ? "" : "I will look that up.\n"
-    const text = lead + call
-    const shown = []
-    for (let i = 0; i <= text.length; i++) {
-      const arriving = split(text.slice(0, i), { pending: true }).text
-      const cut = split(text.slice(0, i)).text
-      if (MARKUP.test(arriving) || !lead.startsWith(arriving.trimEnd())) shown.push(["arriving", i, arriving])
-      // Of a mark's first few letters nobody can tell what they were to be.
-      if (i > (lead === "" ? 45 : lead.length + 5) && MARKUP.test(cut)) shown.push(["cut", i, cut])
-    }
+  test("never shows while it arrives", () => {
+    const shown: Array<[number, string]> = []
+    arrive(`I will look that up.\n${call}\nThat is all.`, (text, i) => {
+      if (MARKUP.test(text)) shown.push([i, text])
+    })
     expect(shown.slice(0, 3)).toEqual([])
+  })
+
+  test("doesn't show when it is cut off within its arguments", () => {
+    const lead = "I will look that up."
+    const inputs = call.search(/tides|today|recent|"\|>a/)
+    for (let i = inputs; i <= call.length; i++) {
+      // Where a second call has only begun, its mark alone is no call yet.
+      const { text } = split(`${lead}\n${call.slice(0, i)}`)
+      expect([i, text.replace(/\s*(?:<\|tool_call>[cal:]*|\[[A-Z_]*\]?\w*)$/, "")]).toEqual([i, lead])
+    }
   })
 })
 
@@ -134,39 +161,333 @@ test.each([
   ["a quote left open", `<|tool_call>call:google_search{queries:["tides]}<tool_call|>`],
   ["no start", `call:google_search{queries:["tides"]}<tool_call|>`],
   ["its start twice", `<|tool_call><|tool_call>call:google_search{queries:["tides"]}<tool_call|>`],
-  ["JSON inside", `<|tool_call>{"name":"google_search","arguments":{"queries":["tides"]}}<tool_call|>`],
-  ["no name", `<|tool_call>{queries:["tides"]}<tool_call|>`],
-  ["nothing in it", `<|tool_call><tool_call|>`],
-  ["words in it", `<|tool_call>I want to search the web<tool_call|>`],
-  ["nothing after it", `<|tool_call>`]
+  ["JSON inside", `<|tool_call>{"name":"google_search","arguments":{"queries":["tides"]}}<tool_call|>`]
 ])("Gemma's call with %s doesn't show, and the words around it stay", (_what, call) => {
-  const text = `Let me check.\n\n${call}\n\nHere is what I know.`
-  const got = split(text)
-  expect(got.text).toBe("Let me check.\n\nHere is what I know.")
-  expect(got.calls.length).toBeGreaterThan(0)
-  for (let i = 0; i <= text.length; i++)
-    expect([i, MARKUP.test(split(text.slice(0, i), { pending: true }).text)]).toEqual([i, false])
+  const got = arrive(`Let me check.\n\n${call}\n\nHere is what I know.`, (text) => expect(text).not.toMatch(MARKUP))
+  expect([got.text, names(got)]).toEqual(["Let me check.\n\nHere is what I know.", ["google_search"]])
 })
 
+const FENCE = "```"
+const HERMES = `<tool_call>\n${JSON_CALL}\n</tool_call>`
+/** What is no call, or stands where it is meant to be read. */
 test.each([
-  ["in a fence", "```\n" + GEMMA + "\n```"],
-  ["in a fence that is still open", "Like so:\n\n```xml\n<tool_call>\n" + JSON_CALL],
-  ["in a list's fence", "- Write:\n  ~~~\n  " + GEMMA + "\n  ~~~"],
-  ["in code in a line", "Gemma writes `" + GEMMA + "`."],
-  ["in an explanation", `A tool call in Gemma's format:\n\n${GEMMA}`],
-  ["explained after it", `<tool_call>\n${JSON_CALL}\n</tool_call>\n\nThis is the syntax that Qwen uses.`],
-  ["as an example", `For example:\n\n<tool_call>\n${JSON_CALL}\n</tool_call>`],
-  ["as a tag that is named", "<tool_call> is the tag Qwen uses.\nMistral has [TOOL_CALLS] tokens."],
-  ["as other JSON", `{"name": "Ada", "parameters": {"age": 36}}`],
-  ["as other HTML", "<function>x</function> and <table><tr><td>{1}</td></tr></table>"]
-])("markup stays %s", (_where, text) => {
+  ["a call in a fence", `${FENCE}\n${GEMMA}\n${FENCE}`],
+  ["a call in a fence that is still open", `Like so:\n\n${FENCE}xml\n<tool_call>\n${JSON_CALL}`],
+  ["a call in a list's fence", `- Write:\n  ~~~\n  ${GEMMA}\n  ~~~`],
+  ["a call in a fence in a fence", `${FENCE}\`md\n${FENCE}\n${HERMES}\n${FENCE}\n${FENCE}\``],
+  ["a call in code in a line", "Gemma writes `" + GEMMA + "`."],
+  ["a call in a line's three ticks", `Text ${FENCE} ${GEMMA} ${FENCE} end`],
+  [
+    "a call in a quoted log",
+    'Your log says:\n\n> <tool_call>\n> {"name":"search_web","arguments":{}}\n> </tool_call>\n\nThat means the server never parsed it.'
+  ],
+  [
+    "a call in an indented block",
+    `Like so:\n\n    <tool_call>\n    {"name":"x","arguments":{}}\n    </tool_call>\n\nEnd.`
+  ],
+  ["a call as JSON in a fence", `${FENCE}json\n${JSON_CALL}\n${FENCE}`],
+  ["a list of records", '[{"name":"Python","year":1991},{"name":"Go","year":2009}]'],
+  ["a list of companies", '[{"name":"Google","founded":1998},{"name":"Apple","founded":1976}]'],
+  ...["Google", "Search", "Browser", "web", "search_engine"].map(
+    (name) => [`a record named ${name}, cut off`, `[{"name":"${name}","year":1991},{"na`] as const
+  ),
+  ["a record with parameters", '{"name": "Ada", "parameters": {"age": 36}}'],
+  ["settings", '{"name": "my_model", "parameters": {"rate": 0.1}}'],
+  [
+    "a tool's definition",
+    '{"name": "web_search", "description": "Search the web", "parameters": {"type":"object","properties":{"query":{"type":"string"}}}}'
+  ],
+  [
+    "a tool's definition without a description",
+    '{"name": "web_search", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}'
+  ],
+  [
+    "a tool's definition after a mark",
+    '<tool_call>{"name": "web_search", "parameters": {"type": "object", "properties": {}}}</tool_call>'
+  ],
+  ["a picture tool's definition", '{"type":"function","name":"generate_image","description":"x","parameters":{}}'],
+  ["a list of tools", '[{"name":"search","parameters":{"q":"string"}},{"name":"delete_user","parameters":{}}]'],
+  ["a call within other JSON", '{\n"method": "tools/call",\n"params":\n{"name": "search_web", "arguments": {}}\n}'],
+  ["JSON with words after it", `${JSON_CALL} is what it sent.`],
+  [
+    "Llama's mark in prose",
+    "Llama 3 writes <|python_tag|> before Python it wants run, and <|eom_id|> after it. That is how it differs from Llama 2, which had nothing like it."
+  ],
+  [
+    "Mistral's mark in prose",
+    "The parser looks for [TOOL_CALLS] and reads JSON until the end. Then it runs the thing and returns."
+  ],
+  [
+    "Mistral's marks in prose",
+    "Mistral puts [TOOL_CALLS] before the name of what it wants to run. [INST] marks what you say.\nIt is all quite simple.\n\nNext part."
+  ],
+  ["Gemma's marks in prose", "Gemma 4 begins with <|tool_call> and closes with <tool_call|>, unlike Qwen."],
+  [
+    "gpt-oss's marks in prose",
+    "In gpt-oss the header is <|start|>assistant<|channel|>commentary to=functions.x and the end is <|call|>. The final channel is for you."
+  ],
+  ["a tag in prose", "<tool_call> is the tag Qwen uses.\nMistral has [TOOL_CALLS] tokens."],
+  ["tags around a list", "<tool_calls> holds a list {a, b} and closes with </tool_calls>"],
+  ["Python's functools", "Try functools[0] and then carry on (really)."],
+  ["functools in code", 'import functools\nx = functools["a"]\nprint(x)\n\nok'],
+  ["functions in XML", '<functions>\n<function name="add">\n  <arg>a</arg>\n</function>\n</functions>'],
+  [
+    "a function in XML",
+    'Put this in the file:\n\n<function name="add" returns="int"><param>a</param></function>\n\nThen restart.'
+  ],
+  ["NAnt's invoke", 'Use NAnt:\n\n<invoke name="build">\n  <arg value="x"/>\n</invoke>\n\nDone.'],
+  ["an old dialect", "<function=main> is how that old dialect writes it.\n\nRest of the answer."],
+  ["other HTML", "<function>x</function> and <table><tr><td>{1}</td></tr></table>"],
+  ["escaped tags", '&lt;tool_call&gt;{"name":"x"}&lt;/tool_call&gt;'],
+  ["settings that say call", "call: {a}\ncall:foo {\n  bar: 1\n}\nMore text"],
+  ["a line of another language", "call:setup { x }\nThen press play."],
+  ["a mark with only a name", "<tool_call>search_web\nThe answer is 42 (really).\nMore words."],
+  ["Mistral's mark with only a name", "[TOOL_CALLS]search_web\nThe answer is 42.\nMore (yes)."],
+  ["arguments that make no sense", `<|tool_call>call:search{q:"it's 5" long"}\nThe answer is 42.\nMore`],
+  ["a mark with words in it", "<|tool_call>I want to search the web<tool_call|>"],
+  ["a mark with no name in it", `<|tool_call>{queries:["tides"]}<tool_call|>`],
+  ["a tool's answer", '<tool_response>\n{"a":1}\n</tool_response>'],
+  ...[
+    "The type is List<func",
+    "Use List<tool",
+    "Write <tool",
+    "Prefix is <minim",
+    "It ends in <|",
+    "It ends in <tool_call",
+    "It ends in <tool_call>",
+    "if a <",
+    "He dialled the last one:\ncall:",
+    "Type this:\ncall",
+    "The end of the c\nc",
+    "I like fun"
+  ].map((text) => [`\u201C${text}\u201D at the end`, text] as const)
+])("stays: %s", (_what, text) => {
   expect(split(text)).toEqual({ text, calls: [], raw: [], open: false })
+  arrive(text)
 })
 
-test("who asks how a call is written sees one", () => {
-  const asked = "What does a Gemma 4 tool call look like?"
-  expect(split(GEMMA, { asked }).text).toBe(GEMMA)
-  expect(split(GEMMA, { asked: "Try now!" }).text).toBe("")
+const ONE = '<tool_call>{"name":"search_web","arguments":{"query":"a"}}</tool_call>'
+const TWO = '<tool_call>{"name":"read_page","arguments":{"source":1}}</tool_call>'
+/** What is a call, whatever is said around it. */
+test.each<[string, string, string, ...Array<string>]>([
+  [
+    "after words on formats",
+    `Image formats change often.\n\n${GEMMA}`,
+    "Image formats change often.",
+    "google_search:search"
+  ],
+  [
+    "after words on tokens",
+    `The newest JWT token library, checking.\n${GEMMA}`,
+    "The newest JWT token library, checking.",
+    "google_search:search"
+  ],
+  ["before words on formats", `${GEMMA}\n\nThe date format is ISO.`, "The date format is ISO.", "google_search:search"],
+  [
+    "after \u201Cfollowing\u201D",
+    `Following up on ferries:\n${GEMMA}`,
+    "Following up on ferries:",
+    "google_search:search"
+  ],
+  [
+    "after \u201Cexamples\u201D",
+    `Here are examples of ferries: ${GEMMA}`,
+    "Here are examples of ferries:",
+    "google_search:search"
+  ],
+  ["two on a line", `Let me look.${ONE}${TWO}`, "Let me look.", "search_web", "read_page"],
+  ["two on a line, apart", `Let me look. ${ONE} ${TWO}`, "Let me look.", "search_web", "read_page"],
+  ["between words", `Let me look. ${ONE} One moment.`, "Let me look. One moment.", "search_web"],
+  [
+    "without an end, before an answer",
+    '<tool_call>{"name":"search_web","arguments":{"q":1}} Here is the real answer: 42.',
+    "Here is the real answer: 42.",
+    "search_web"
+  ],
+  [
+    "with a quote left open, before an answer",
+    '<|tool_call>call:search{q:"a}<tool_call|>\nThe answer is 42.',
+    "The answer is 42.",
+    "search"
+  ],
+  [
+    "with marks in its words",
+    '<tool_call><tool_call>{"name":"search_web","arguments":{"q":"how to close </tool_call> tags"}}</tool_call></tool_call>',
+    "",
+    "search_web"
+  ],
+  [
+    "several in one mark",
+    '<function_calls>\n<invoke name="search_web">\n<parameter name="query">a</parameter>\n</invoke>\n<invoke name="read_page">\n<parameter name="source">1</parameter>\n</invoke>\n</function_calls>\nDone.',
+    "Done.",
+    "search_web",
+    "read_page"
+  ],
+  ["JSON for a tool Chat doesn't know", '{"name": "get_weather", "arguments": {"city": "Rome"}}', "", "get_weather"],
+  ["JSON for a person's own tool", '{"name": "notes__add", "parameters": {"text": "Rome"}}', "", "notes__add"],
+  [
+    "JSON after other words",
+    'I will search.\n{"name": "search_web", "arguments": {"query": "Rome"}}',
+    "I will search.",
+    "search_web"
+  ],
+  ["JSON before other words", '{"name": "search_web", "arguments": {"query": "Rome"}}\nDone.', "Done.", "search_web"],
+  [
+    "JSON, two of it",
+    '{"name": "search_web", "parameters": {"query": "Rome"}}; {"name": "read_page", "parameters": {"source": 1}}',
+    "",
+    "search_web",
+    "read_page"
+  ],
+  // Nothing in its shape tells a whole call that is explained, outside of code, from one that was meant.
+  [
+    "explained, outside of code",
+    'So schreibt Qwen das:\n\n<tool_call>\n{"name":"suche","arguments":{"q":"x"}}\n</tool_call>\n\nDanach antwortet der Server.',
+    "So schreibt Qwen das:\n\nDanach antwortet der Server.",
+    "suche"
+  ]
+])("goes: a call %s", (_what, text, left, ...wanted) => {
+  const got = arrive(text)
+  expect([got.text, names(got)]).toEqual([left, wanted])
+})
+
+test("ordinary replies come through unchanged at every split", async () => {
+  const texts = await Promise.all(
+    ["README.md", "docs/web-search.md", "docs/internals/threat-model.md"].map((file) =>
+      Bun.file(`${import.meta.dir}/../../../${file}`).text()
+    )
+  )
+  for (const text of texts) {
+    const part = text.slice(0, 6000)
+    expect(arrive(part)).toEqual({ text: part, calls: [], raw: [], open: false })
+    expect(split(text).text).toBe(text)
+  }
+})
+
+test("any mix of marks reads the same however it arrives", () => {
+  const pieces = [
+    "Word and more. ",
+    "\n",
+    "\n\n",
+    "`",
+    FENCE,
+    "```js\n",
+    "~~~\n",
+    "    ",
+    "> ",
+    "- ",
+    "{",
+    "}",
+    "[",
+    "]",
+    '"',
+    "<",
+    "<tool",
+    "</tool_call>",
+    "<tool_call>",
+    "<|tool_call>",
+    "<tool_call|>",
+    "[TOOL_CALLS]",
+    "functools",
+    "fun",
+    "call:",
+    JSON_CALL,
+    ONE,
+    GEMMA,
+    "<function=a>",
+    "<parameter=b>",
+    "</parameter>",
+    "</function>",
+    ";",
+    ",",
+    ":",
+    "search_web",
+    "(",
+    '<|"|>',
+    "<function_calls>",
+    '<invoke name="a">',
+    "</invoke>",
+    "[a(b=1)]",
+    "<|tool_response>response:a{b:1}<tool_response|>",
+    "\u00E9 \u{1f642}",
+    '{"name":"x",',
+    "\r\n"
+  ]
+  let seed = 7
+  const next = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n
+  for (let i = 0; i < 1500; i++) {
+    const text = Array.from({ length: 1 + next(9) }, () => pieces[next(pieces.length)]).join("")
+    const { calls, text: left } = arrive(text)
+    if (!calls.length) expect(left).toBe(text)
+  }
+})
+
+test("the time to read a text grows as its length does", () => {
+  const units = [
+    " ",
+    "\n",
+    "\t",
+    "<",
+    "`",
+    "{",
+    "[",
+    "> \t",
+    "a `b\n",
+    "~~~x\n",
+    "<tool_call> is a tag\n\n",
+    "<tool_call>",
+    "<tool_call>\n",
+    "<|tool_call>",
+    "<|tool_call>{",
+    "[TOOL_CALLS]",
+    "call:",
+    "<function=a>",
+    "<function=a><parameter=b>",
+    '<tool_call>{"a":1}\n',
+    '<tool_call>{"name":"a","arguments":{"b":',
+    '{"name":"a","arguments":{"b":\n',
+    "<|tool_call>call:a{x:1}\n\n",
+    `${ONE}\n`,
+    '<|"|>',
+    "<|tool_response>",
+    "<tool_call> [TOOL_CALLS] {\n\n",
+    "Word and more words here.\n\n"
+  ]
+  const time = (unit: string, length: number, pending: boolean) => {
+    const text = unit.repeat(length / unit.length)
+    let best = Infinity
+    for (let i = 0; i < 3; i++) {
+      const from = performance.now()
+      split(text, { pending })
+      best = Math.min(best, performance.now() - from)
+    }
+    return best
+  }
+  for (const unit of units)
+    for (const pending of [true, false]) {
+      time(unit, 5000, pending)
+      // Eight times the text: a square would take 64 times as long. Under a millisecond, chance decides.
+      const growth = time(unit, 160_000, pending) / Math.max(1, time(unit, 20_000, pending))
+      expect([unit, pending, growth < 24 ? "fine" : growth]).toEqual([unit, pending, "fine"])
+    }
+})
+
+test("what is settled isn't read again while a reply arrives", () => {
+  const message = { role: "assistant", text: "", pending: true }
+  const line = `Words, \`code\` and [links](x).\n\n${ONE}\n\n`
+  const time = (lines: number) => {
+    message.text = line.repeat(lines)
+    partsOf(message)
+    const from = performance.now()
+    for (let i = 0; i < 200; i++) {
+      message.text += "word "
+      partsOf(message)
+    }
+    return performance.now() - from
+  }
+  time(20)
+  // A hundred times the text before it: reading that again would take a hundred times as long.
+  expect(time(2000) / Math.max(1, time(20))).toBeLessThan(40)
 })
 
 test("what a call was for is known by its name", () => {
