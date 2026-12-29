@@ -10,6 +10,7 @@ const JOB = "/v1/videos/00000000-0000-0000-0000-000000000000"
 const MODEL = `/_localbase/models/${CHAT_MODEL}`
 const VOICE = "/_localbase/voices/voice-000000000000"
 const RUNS = "/_localbase/runs"
+const TOOL_SERVER = "/_localbase/tools/x"
 
 const TAKES: Readonly<Record<string, ReadonlyArray<string>>> = {
   "GET, HEAD": ["/health", "/health/ready", "/openapi.json", "/metrics", "/", "/app"],
@@ -44,7 +45,10 @@ const TAKES: Readonly<Record<string, ReadonlyArray<string>>> = {
     `${RUNS}/v1/audio/translations`,
     "/_localbase/model-discovery",
     "/_localbase/web-search/query",
-    "/_localbase/web-search/page"
+    "/_localbase/web-search/page",
+    "/_localbase/tools/ready",
+    `${TOOL_SERVER}/refresh`,
+    `${TOOL_SERVER}/call`
   ],
   "GET, POST": [
     "/_localbase/access-management",
@@ -58,8 +62,11 @@ const TAKES: Readonly<Record<string, ReadonlyArray<string>>> = {
     "/_localbase/update",
     "/_localbase/usage",
     "/_localbase/voices",
-    "/_localbase/web-search"
+    "/_localbase/web-search",
+    "/_localbase/tools"
   ],
+  PATCH: [`${TOOL_SERVER}/tool`],
+  "PATCH, DELETE": [TOOL_SERVER],
   PUT: ["/_localbase/computer-name", "/_localbase/context-size"],
   "GET, DELETE": [JOB],
   "GET, PATCH, DELETE": [VOICE],

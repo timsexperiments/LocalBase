@@ -1896,6 +1896,238 @@ A recording of a person, so only managers can replay it. A file that no longer m
 - `501`: This modality is not enabled on this gateway (`route_disabled`).
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
 
+## Tools
+
+Tool servers that people add for their own chats.
+
+### `GET /_localbase/tools`
+
+Your tool servers.
+
+With what each offered when it was last asked. Nobody else sees them.
+
+**Needs:** `tools:manage`.
+
+**Responses:**
+
+- `200`: Your servers.
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
+### `POST /_localbase/tools`
+
+Add a tool server.
+
+A server that speaks the Model Context Protocol over Streamable HTTP. It is asked for its tools, and isn't kept when that fails. A server on the internet needs `https`. Redirects aren't followed.
+
+**Needs:** `tools:manage`.
+
+**Request:** `application/json`. At most 16 KiB.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `address` | string | yes | Its MCP endpoint, such as `https://tools.example/mcp`. |
+| `header` | string |  | The header the secret goes in. Empty: `Authorization: Bearer`. |
+| `name` | string | yes | 1 to 40 characters. |
+| `own_network` | boolean |  | It is on this computer or its network. Takes `system:manage`. |
+| `secret` | string |  | Never returned. |
+
+**Responses:**
+
+- `200`: The server, its tools on.
+- `400`: Something given is wrong (`validation_failed`), or there are 20 already.
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `422`: The address is on your own network, and `own_network` isn't set (`tool_server_own_network`). Only a caller with `system:manage` is told.
+- `429`: Too many of your tools are being used at once (`tools_busy`).
+- `502`: The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+- `504`: It took too long (`tool_server_slow`).
+
+### `POST /_localbase/tools/ready`
+
+The tools of some of your servers, up to date.
+
+A list older than ten minutes is asked for again. A server that fails comes back with an `error` in place of its tools.
+
+**Needs:** `tools:manage`.
+
+**Request:** `application/json`. At most 16 KiB.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `servers` | list of string | yes |  |
+
+**Responses:**
+
+- `200`: The servers.
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
+### `PATCH /_localbase/tools/{id}`
+
+Change a tool server.
+
+What is left out stays. Anything but the name asks the server for its tools again. At another address nothing runs without asking, and at another origin the secret has to be given again.
+
+**Needs:** `tools:manage`.
+
+**Parameters:**
+
+| Name | In | Type | Required | About |
+|---|---|---|---|---|
+| `id` | path | string | yes | The tool server's `id`. |
+
+**Request:** `application/json`. At most 16 KiB.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `address` | string |  | Its MCP endpoint, such as `https://tools.example/mcp`. |
+| `header` | string |  | The header the secret goes in. Empty: `Authorization: Bearer`. |
+| `name` | string |  | 1 to 40 characters. |
+| `own_network` | boolean |  | It is on this computer or its network. Takes `system:manage`. |
+| `secret` | string |  | Never returned. |
+
+**Responses:**
+
+- `200`: The server.
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: None of your tool servers has that id (`tool_server_not_found`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `422`: The address is on your own network, and `own_network` isn't set (`tool_server_own_network`). Only a caller with `system:manage` is told.
+- `429`: Too many of your tools are being used at once (`tools_busy`).
+- `502`: The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+- `504`: It took too long (`tool_server_slow`).
+
+### `DELETE /_localbase/tools/{id}`
+
+Remove a tool server.
+
+With its secret and what you allowed.
+
+**Needs:** `tools:manage`.
+
+**Parameters:**
+
+| Name | In | Type | Required | About |
+|---|---|---|---|---|
+| `id` | path | string | yes | The tool server's `id`. |
+
+**Responses:**
+
+- `200`: Removed.
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: None of your tool servers has that id (`tool_server_not_found`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
+### `POST /_localbase/tools/{id}/call`
+
+Call a tool.
+
+Neither the inputs nor the result is logged. A tool that fails is a 200 with `failed`.
+
+**Needs:** `tools:manage`.
+
+**Parameters:**
+
+| Name | In | Type | Required | About |
+|---|---|---|---|---|
+| `id` | path | string | yes | The tool server's `id`. |
+
+**Request:** `application/json`. At most 256 KiB.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `approved` | boolean |  | The person allowed this call. Needed unless the tool always runs. |
+| `arguments` | object | yes |  |
+| `digest` | string | yes | Of the tool as you saw it. |
+| `tool` | string | yes |  |
+
+**Responses:**
+
+- `200`: What the tool said.
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: None of your tool servers has that id (`tool_server_not_found`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `409`: It can't run now: `tool_needs_approval`, `tool_changed`, `tool_gone` or `tool_off`.
+- `429`: Too many of your tools are being used at once (`tools_busy`).
+- `502`: The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+- `504`: It took too long (`tool_server_slow`).
+
+### `POST /_localbase/tools/{id}/refresh`
+
+Ask a server for its tools again.
+
+Tools it didn't have before are off.
+
+**Needs:** `tools:manage`.
+
+**Parameters:**
+
+| Name | In | Type | Required | About |
+|---|---|---|---|---|
+| `id` | path | string | yes | The tool server's `id`. |
+
+**Responses:**
+
+- `200`: The server.
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: None of your tool servers has that id (`tool_server_not_found`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `429`: Too many of your tools are being used at once (`tools_busy`).
+- `502`: The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+- `504`: It took too long (`tool_server_slow`).
+
+### `PATCH /_localbase/tools/{id}/tool`
+
+Turn a tool on or off, or let it always run.
+
+Send either `on` or `always`.
+
+**Needs:** `tools:manage`.
+
+**Parameters:**
+
+| Name | In | Type | Required | About |
+|---|---|---|---|---|
+| `id` | path | string | yes | The tool server's `id`. |
+
+**Request:** `application/json`. At most 16 KiB.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `always` | boolean |  | Run it without asking. Not for a tool with `always_asks`. |
+| `digest` | string | yes | Of the tool as you saw it. |
+| `on` | boolean |  |  |
+| `tool` | string | yes |  |
+
+**Responses:**
+
+- `200`: The server.
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: None of your tool servers has that id (`tool_server_not_found`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `409`: The tool isn't what you saw: `tool_changed` or `tool_gone`.
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
 ## Web search
 
 The person's own search service, and the pages it finds.
