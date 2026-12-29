@@ -446,6 +446,7 @@ test("the time to read a text grows as its length does", () => {
     '<tool_call>{"a":1}\n',
     '<tool_call>{"name":"a","arguments":{"b":',
     '{"name":"a","arguments":{"b":\n',
+    '{"name":"a","arguments":{"b":[1,\n',
     "<|tool_call>call:a{x:1}\n\n",
     `${ONE}\n`,
     '<|"|>',
@@ -453,41 +454,55 @@ test("the time to read a text grows as its length does", () => {
     "<tool_call> [TOOL_CALLS] {\n\n",
     "Word and more words here.\n\n"
   ]
-  const time = (unit: string, length: number, pending: boolean) => {
-    const text = unit.repeat(length / unit.length)
-    let best = Infinity
-    for (let i = 0; i < 3; i++) {
-      const from = performance.now()
-      split(text, { pending })
-      best = Math.min(best, performance.now() - from)
-    }
-    return best
+  // The work of this process alone, not how long it had to wait for a busy machine.
+  const work = (text: string, times: number, pending: boolean) => {
+    const from = process.cpuUsage()
+    for (let i = 0; i < times; i++) split(text, { pending })
+    const { user, system } = process.cpuUsage(from)
+    return (user + system) / 1000
   }
-  for (const unit of units)
-    for (const pending of [true, false]) {
-      time(unit, 5000, pending)
-      // Eight times the text: a square would take 64 times as long. Under a millisecond, chance decides.
-      const growth = time(unit, 160_000, pending) / Math.max(1, time(unit, 20_000, pending))
-      expect([unit, pending, growth < 24 ? "fine" : growth]).toEqual([unit, pending, "fine"])
+  // Ended in two ways: some of these are only found to be no call by what comes last.
+  for (const [unit, end, pending] of units.flatMap((unit) =>
+    ["", " !"].flatMap((end) => [true, false].map((pending) => [unit, end, pending] as const))
+  )) {
+    // As much text in 32 pieces as in one: that is as much work, or 32 times as much if it grew as the square.
+    const [piece, whole] = [2000, 64_000].map((length) => unit.repeat(length / unit.length) + end) as [string, string]
+    let growth = Infinity
+    for (let i = 0; i < 5 && growth >= 8; i++) {
+      const pieces = work(piece, 32, pending)
+      growth = Math.min(growth, work(whole, 1, pending) / Math.max(1, pieces))
     }
-})
+    expect([unit, end, pending, growth < 8 ? "fine" : growth]).toEqual([unit, end, pending, "fine"])
+  }
+}, 60_000)
 
 test("what is settled isn't read again while a reply arrives", () => {
-  const message = { role: "assistant", text: "", pending: true }
-  const line = `Words, \`code\` and [links](x).\n\n${ONE}\n\n`
-  const time = (lines: number) => {
-    message.text = line.repeat(lines)
-    partsOf(message)
-    const from = performance.now()
-    for (let i = 0; i < 200; i++) {
-      message.text += "word "
-      partsOf(message)
-    }
-    return performance.now() - from
+  const message = {
+    role: "assistant",
+    text: `Words, \`code\` and [links](x).\n\n${ONE}\n\n`.repeat(200),
+    pending: true
   }
-  time(20)
-  // A hundred times the text before it: reading that again would take a hundred times as long.
-  expect(time(2000) / Math.max(1, time(20))).toBeLessThan(40)
+  partsOf(message)
+  // Where each pattern starts to read the message: never before what had arrived already, but for the last line.
+  const exec = RegExp.prototype.exec
+  const starts: Array<number> = []
+  RegExp.prototype.exec = function (text) {
+    if (text === message.text) starts.push(this.lastIndex)
+    return exec.call(this, text)
+  }
+  try {
+    for (const piece of ["More ", "words, ", "\n\nand ", ONE.slice(0, 20), ONE.slice(20), " so.\n", "- a\n", "Fine."]) {
+      const line = message.text.trimEnd().lastIndexOf("\n") + 1
+      starts.length = 0
+      message.text += piece
+      partsOf(message)
+      expect(starts.length).toBeGreaterThan(0)
+      expect(Math.min(...starts)).toBeGreaterThanOrEqual(line)
+    }
+  } finally {
+    RegExp.prototype.exec = exec
+  }
+  expect(partsOf(message).text).toBe(split(message.text, { pending: true }).text)
 })
 
 test("what a call was for is known by its name", () => {
