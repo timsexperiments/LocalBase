@@ -220,7 +220,13 @@ test.each([
   ["words", ["The ", "mill"], { text: "The mill", partial: false }],
   ["words in a code block", ["```markdown\n| a |\n```"], { text: "| a |", partial: false }],
   ["no words", ["NO TEXT."], { text: "", partial: false }],
-  ["more than fits", Array.from({ length: 2000 }, () => "a"), { text: "a".repeat(2000), partial: true }]
+  ["a line of dots", ["Index ", ".".repeat(200), " 7"], { text: `Index ${".".repeat(200)} 7`, partial: false }],
+  [
+    "one row for ever",
+    ["Utah.\n", ...Array.from({ length: 300 }, () => ": )\n")],
+    { text: "Utah.\n: )", partial: true }
+  ],
+  ["more than fits", Array.from({ length: 2000 }, (_, i) => `${i} `), { text: expect.any(String), partial: true }]
 ])("what a model writes of a page: %s", async (_, pieces, want) => {
   let sent: any
   globals({

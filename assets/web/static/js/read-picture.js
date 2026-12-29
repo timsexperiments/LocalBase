@@ -14,9 +14,24 @@ const dataUrl = (jpeg) => new Promise((resolve, reject) => {
   reader.readAsDataURL(new Blob([jpeg], { type: "image/jpeg" }));
 });
 
-/** Gives { text, partial }: partial when the model was stopped before the end of the page. */
+// A small model can get stuck on a row of marks and repeat it until it is stopped. This much of the same is
+// more than a line of dots or an empty table has.
+const SAME = 400;
+const stuck = Symbol();
+
+/** The text without the repeats it ends in, or undefined when it doesn't end in that many. */
+function unstuck(text) {
+  if (text.length < SAME) return;
+  for (let size = 1; size <= SAME / 4; size++) {
+    let at = text.length - 1;
+    while (at >= size && text[at] === text[at - size]) at--;
+    if (text.length - at > SAME) return text.slice(0, at + 1);
+  }
+}
+
+/** Gives { text, partial }: partial when the model stopped before the end of the page. */
 export async function readPicture(model, jpeg, signal) {
-  let text = "", pieces = 0;
+  let text = "", pieces = 0, read;
   const response = await api("/v1/chat/completions", jsonRequest({
     model,
     stream: true,
@@ -31,7 +46,12 @@ export async function readPicture(model, jpeg, signal) {
   await streamText(response, (piece) => {
     text += piece;
     pieces++;
+    read = unstuck(text);
+    if (read !== undefined) throw stuck; // which ends the request too
+  }).catch((e) => {
+    if (e !== stuck) throw e;
+    text = read;
   });
   text = text.trim().replace(/^```\w*\n([^]*?)\n?(```)?$/, "$1").trim(); // some models put it in a code block
-  return { text: /^\W*no text\W*$/i.test(text) ? "" : text, partial: pieces >= TOKENS - 1 };
+  return { text: /^\W*no text\W*$/i.test(text) ? "" : text, partial: read !== undefined || pieces >= TOKENS - 1 };
 }
