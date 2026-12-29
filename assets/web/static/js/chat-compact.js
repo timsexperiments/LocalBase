@@ -2,7 +2,8 @@
 // decided in chat-context.js.
 import { contextWindow, planFor } from "./chat-context.js";
 import { withoutCalls } from "./chat-markup.js";
-import { interruptedNote, phaseLabel, streamText, touch } from "./chat-core.js";
+import { interruptedNote, phaseLabel, touch } from "./chat-core.js";
+import { streamText } from "./chat-stream.js";
 
 function middle(text, limit) {
   if (text.length <= limit) return text;

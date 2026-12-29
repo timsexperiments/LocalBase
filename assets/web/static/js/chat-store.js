@@ -52,6 +52,9 @@ function parseMessage(m, seen, last) {
   if (isString(m.pick)) message.pick = m.pick;
   if (past(m.at)) message.at = past(m.at);
   if (m.interrupted === true) message.interrupted = true;
+  // While it arrives: the id of the reply it goes on from, or "". Older versions didn't say.
+  if (isString(m.arriving)) message.arriving = m.arriving;
+  if (["room", "full"].includes(m.cut)) message.cut = m.cut;
   if (m.attachmentsMissing === true) message.attachmentsMissing = true;
   if (isString(m.reasoning)) message.reasoning = m.reasoning.slice(0, reasoningLimit + 1);
   if (m.attachments !== undefined) {
@@ -100,7 +103,7 @@ function parseSettings(value) {
 }
 
 /** What changes as a whole, each with the time it last changed in `at`. */
-const FIELDS = ["title", "model", "pinned", "search", "own", "instructions", "settings", "compaction"];
+const FIELDS = ["title", "model", "pinned", "search", "own", "think", "instructions", "settings", "compaction"];
 
 /** Checks a stored chat, this version's or the one before; unknown fields go, and anything wrong throws. */
 export function parseChat(c, updated = 0) {
@@ -120,6 +123,7 @@ export function parseChat(c, updated = 0) {
   if (c.pinned === true) chat.pinned = true;
   if (isString(c.instructions) && c.instructions.trim()) chat.instructions = c.instructions.slice(0, instructionsLimit);
   if (["auto", "ask"].includes(c.search)) chat.search = c.search;
+  if (["on", "off"].includes(c.think)) chat.think = c.think;
   // The person's own tools it may use, each "server/tool".
   if (Array.isArray(c.own) && c.own.some(isString)) chat.own = c.own.filter((v) => isString(v) && v.length <= 200).slice(0, 500);
   if (isObject(c.settings)) chat.settings = parseSettings(c.settings);
@@ -132,6 +136,10 @@ export function parseChat(c, updated = 0) {
   return chat;
 }
 
+/** Thoughts of a length to keep: the start, to read, or the end when an answer is still to be made of them. */
+const keptThoughts = ({ text, reasoning, cut }) => (reasoning.length <= reasoningLimit ? reasoning
+  : cut && !text ? `…${reasoning.slice(-reasoningLimit)}` : `${reasoning.slice(0, reasoningLimit)}…`);
+
 /** The stored form: text, and which files it had. Not the files, made media or credentials. */
 export function storedChat(c) {
   return {
@@ -139,10 +147,10 @@ export function storedChat(c) {
     ...pick(c, ["id", "updated", "at", "dropped", ...FIELDS]),
     leaf: c.messages.at(-1)?.id,
     messages: c.all.map((m) => ({
-      ...pick(m, ["id", "role", "text", "parent", "pick", "at", "interrupted", "attachmentsMissing"]),
+      ...pick(m, ["id", "role", "text", "parent", "pick", "at", "interrupted", "cut", "arriving", "attachmentsMissing"]),
       ...(m.attachments?.length ? { attachments: m.attachments.map(parseFileRef) } : {}),
       ...(m.web ? { web: webOf(m.web) } : {}),
-      ...(m.reasoning ? { reasoning: m.reasoning.length > reasoningLimit ? `${m.reasoning.slice(0, reasoningLimit)}…` : m.reasoning } : {}),
+      ...(m.reasoning ? { reasoning: keptThoughts(m) } : {}),
     })),
   };
 }
@@ -188,7 +196,7 @@ export function mergeInto(chat, other, line) {
     }
     // One arriving here is its own.
     if (!mine.pending && isFurther(m, mine)) {
-      Object.assign(mine, { text: m.text, reasoning: m.reasoning, web: m.web, interrupted: m.interrupted, at: m.at });
+      Object.assign(mine, { text: m.text, reasoning: m.reasoning, web: m.web, interrupted: m.interrupted, cut: m.cut, arriving: m.arriving, at: m.at });
       changed = true;
     }
     if (m.pick && (turn || !mine.pick)) mine.pick = m.pick;

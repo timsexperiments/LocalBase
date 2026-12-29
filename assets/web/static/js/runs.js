@@ -70,6 +70,9 @@ export async function create(route, body, place, signal) {
   return run;
 }
 
+/** The run that gets an answer of Chat, among those listed. */
+export const runOf = (found, answer) => found.find(({ place }) => place?.answer === answer.id);
+
 /** Status and the output so far. */
 export async function get(id) {
   return (await api(`${ROOT}/${encodeURIComponent(id)}`)).json();
@@ -178,7 +181,7 @@ async function reconnectPause(attempt, signal) {
 
 /**
  * A run as a /v1 streaming Response, for code that reads chat-completions
- * streams (chat-core.js streamText): chunk events become `data:` lines, a
+ * streams (chat-stream.js streamText): chunk events become `data:` lines, a
  * completed run ends with [DONE], and an error, cancel or interruption
  * becomes an error event. With `create`, the run is started first
  * ({ route, body, place }); otherwise `id` is followed from `after`.
@@ -239,14 +242,14 @@ export async function response({ create: start, id, after, signal, onRun, onEnd 
 // the output as of the last checkpoint (it replaces what was
 // rendered). As a stream that only appends, it adds what this stream has
 // not delivered yet; when the stream is already ahead of the checkpoint
-// (or differs from it) it adds nothing.
+// (or differs from it) it adds no words. It also says why the model stopped, if it did.
 export function snapshotChunk(run, sent = { content: "", reasoning: "" }) {
   const out = run?.output ?? {};
   const rest = (full = "", had) => (full.startsWith(had) ? full.slice(had.length) : "");
   const content = rest(out.content, sent.content);
   const reasoning = rest(out.reasoning, sent.reasoning);
-  if (!content && !reasoning) return null;
-  return { choices: [{ index: 0, delta: { ...(content ? { content } : {}), ...(reasoning ? { reasoning } : {}) } }] };
+  if (!content && !reasoning && !out.finishReason) return null;
+  return { choices: [{ index: 0, finish_reason: out.finishReason, delta: { ...(content ? { content } : {}), ...(reasoning ? { reasoning } : {}) } }] };
 }
 
 // A request that reached a model while someone unloaded it.

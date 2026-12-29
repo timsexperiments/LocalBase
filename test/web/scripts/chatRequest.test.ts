@@ -34,11 +34,19 @@ test("a chat goes on in a new one with its messages up to a reply, and files of 
     { id: "2", role: "assistant", text: "one", pick: "3" },
     says("3", "second")
   ]
-  const from = { id: "a", title: "Talk (continued)", model: "m", instructions: "Be brief.", messages, all: messages }
+  const from = {
+    id: "a",
+    title: "Talk (continued)",
+    model: "m",
+    instructions: "Be brief.",
+    think: "on",
+    messages,
+    all: messages
+  }
   const compacted = { ...from, compaction: { through: "3", summary: "s" } }
   const empty = () => ({ id: "b", title: "New chat", all: [], messages: [] })
   const chat = continued(compacted, messages[1], empty())
-  expect(chat).toMatchObject({ id: "b", title: "Talk (continued)", model: "m", instructions: "Be brief." })
+  expect(chat).toMatchObject({ id: "b", title: "Talk (continued)", model: "m", instructions: "Be brief.", think: "on" })
   expect(chat.messages.map((m: { text: string }) => m.text)).toEqual(["first", "one"])
   expect(chat).not.toHaveProperty("compaction")
   const [file] = chat.messages[0].attachments

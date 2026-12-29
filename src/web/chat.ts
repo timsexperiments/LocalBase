@@ -29,11 +29,17 @@ interface ChatModel {
   readonly inputs: ReadonlyArray<string>
   /** undefined when it isn't known yet */
   readonly tools: boolean | undefined
+  /** It can answer with or without thinking first. */
+  readonly thinks: boolean
   readonly context: number
 }
 
 /** A model for the page's JSON; an unknown context is left out. */
-const chatModelJSON = (m: ChatModel) => ({ ...m, context: m.context === 0 ? undefined : m.context })
+const chatModelJSON = (m: ChatModel) => ({
+  ...m,
+  thinks: m.thinks || undefined,
+  context: m.context === 0 ? undefined : m.context
+})
 
 const defaultChoiceJSON = (c: DefaultChoice | undefined) => {
   return { modelId: c?.modelId ?? "", preferredModelId: c?.preferred ?? "", reason: c?.reason || undefined }
@@ -61,7 +67,8 @@ export const chatModels = Effect.fnUntraced(function* (u: UI) {
       context: (yield* replyContext(llm, c.id, c.ready)) || (s.contextWindowTokens ?? 0),
       inputs,
       vision: inputs.includes("image"),
-      tools: can(caps, "tool-calling")
+      tools: can(caps, "tool-calling"),
+      thinks: caps.switchesThinking
     })
   }
   for (const c of cands)
@@ -89,6 +96,7 @@ const importedChatModel = Effect.fnUntraced(function* (llm: LLMView, library: Li
     name: e.model.name === "" ? e.model.id : e.model.name,
     inputs,
     tools: can(caps, "tool-calling"),
+    thinks: caps.switchesThinking,
     ready,
     default: false,
     vision: inputs.includes("image"),

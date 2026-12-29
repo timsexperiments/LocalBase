@@ -68,6 +68,8 @@ import s_chat_reply from "../../assets/web/static/js/chat-reply.js" with { type:
 import s_chat_web_view from "../../assets/web/static/js/chat-web-view.js" with { type: "file" }
 import s_chat_picker from "../../assets/web/static/js/chat-picker.js" with { type: "file" }
 import s_chat_saving from "../../assets/web/static/js/chat-saving.js" with { type: "file" }
+import s_chat_replay from "../../assets/web/static/js/chat-replay.js" with { type: "file" }
+import s_chat_stream from "../../assets/web/static/js/chat-stream.js" with { type: "file" }
 import s_chat_request from "../../assets/web/static/js/chat-request.js" with { type: "file" }
 import s_chat_run from "../../assets/web/static/js/chat-run.js" with { type: "file" }
 import s_chat_compact from "../../assets/web/static/js/chat-compact.js" with { type: "file" }
@@ -193,6 +195,8 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/chat-picker.js", s_chat_picker],
   ["js/chat-saving.js", s_chat_saving],
   ["js/chat-compact.js", s_chat_compact],
+  ["js/chat-stream.js", s_chat_stream],
+  ["js/chat-replay.js", s_chat_replay],
   ["js/chat-request.js", s_chat_request],
   ["js/chat-run.js", s_chat_run],
   ["js/chat-media.js", s_chat_media],

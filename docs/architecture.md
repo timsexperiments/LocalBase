@@ -80,6 +80,8 @@ See [the memory reserve](internals/memory-reserve.md) for the figures and the op
 
 What a reply did besides writing is drawn by `chat-steps.js`: searches, pages, a person's own tools, and pictures, speech and video. Its `patch()` draws a changed reply over the one on the page, so what is open or focused stays so. `chat-markup.js` finds tool calls that a model wrote as text, in the forms of the chat templates of current models: only a known opening, a tool's name and its arguments together count, whatever the words around them say, and text that is unclear stays. `chat-reply.js` says what the model tried. A call counts only when the engine returns it as one: nothing found in text is ever run.
 
+`chat-context.js` sets how long a reply may get: the room left in the context, with at most half of it for thinking. A reply that ends for want of room is marked `cut`. "Continue" sends it again as the last message with `continue_final_message`, so the engine goes on from its last token, and the longer reply then replaces it. A tool call that was cut off is never run. The switch for thinking sends `enable_thinking`, and shows only for a model whose chat template reads it.
+
 `tools/` is the client for the tool servers people add for their own chats, over the Model Context Protocol. `gateway/tools.ts` keeps them, checks who may use which, and refuses a call that its person hasn't allowed. In the browser, `chat-own.js` offers them to the model.
 
 `auth/` covers API keys, browser sessions, OpenID Connect, Cloudflare Access, magic links, the local sign-in link and the policy that maps people to roles. Permissions are listed in `auth/auth.ts`. `audit/` records who changed what. The [threat model](internals/threat-model.md) says what this defends against.

@@ -11,17 +11,21 @@ import { chatOf, delta, events, MemoryStorage, script, useGlobals } from "./supp
 
 const core = await script("chat-core")
 const saving = await script("chat-saving")
+const { streamText } = await script("chat-stream")
+const { giveUp, replay } = await script("chat-replay")
 const globals = useGlobals()
 const DATABASE = "localbase.chats.ann"
 
 /** The parts of chat.js under test, as they are in the file. A name that is gone from it is an error. */
 const source = readFileSync(new URL("../../../assets/web/static/js/chat.js", import.meta.url), "utf8")
 const parts = [
-  ...["saidWhy", "lockName", "watched", "maxLive", "isEmpty", "collected"].map((name) => [`const ${name} =`, "\n"]),
-  ...["save", "sync", "watch", "elsewhere", "reply", "settle", "placeOf", "collect", "reattach", "fail"].map((name) => [
-    source.includes(`\nasync function ${name}(`) ? `async function ${name}(` : `function ${name}(`,
-    "\n}\n"
-  ])
+  ...["saidWhy", "lockName", "watched", "maxLive", "isEmpty", "canRetry", "collected"].map((name) => [
+    `const ${name} =`,
+    "\n"
+  ]),
+  ...["save", "sync", "watch", "elsewhere", "reply", "settle", "placeOf", "collect", "reattach", "retry", "fail"].map(
+    (name) => [source.includes(`\nasync function ${name}(`) ? `async function ${name}(` : `function ${name}(`, "\n}\n"]
+  )
 ].map(([head, end]) => {
   const from = source.indexOf(`\n${head}`)
   if (from < 0) throw new Error(`chat.js has no "${head}"`)
@@ -34,26 +38,41 @@ const startPage = new Function(
   "navigator",
   "loaded",
   "say",
+  "loadReplay",
+  "streamText",
   `"use strict";
-  const { addMessage, chatContext, dropMessage, interruptReply, phaseLabel, steerAbortReason, streamText, touch } = core;
+  const { addMessage, branchAt, chatContext, dropMessage, interruptReply, phaseLabel, steerAbortReason, touch } = core;
   const nothing = () => {}, uuid = () => crypto.randomUUID();
   const render = nothing, renderConversations = nothing, rerenderMessage = nothing, openFiles = nothing, setBusy = nothing;
   const scrollToEnd = nothing, announce = nothing, warn = nothing, loadCatalog = nothing, offerSaving = async () => {};
   const setInterval = nothing, clearInterval = nothing, requestAnimationFrame = nothing, cancelAnimationFrame = nothing;
   const CSS = { escape: String }, list = { querySelector: nothing }, storage = undefined, catalog = [], permissions = [];
-  const showError = say, showFailure = (e) => say(e.message), retry = nothing, continueReply = nothing;
+  const showError = say, showFailure = (e) => say(e.message);
+  const filesReady = undefined, tooMany = nothing, used = nothing, readyModel = () => ({ id: "m" }), errorBox = { replaceChildren: nothing };
   const post = nothing, media = undefined, mediaUrls = [], isRefusal = () => false;
   const loadExtra = async () => {}, extra = { withoutCalls: (messages) => messages, said: () => "" }, page = {};
-  const contextSizes = async () => ({ contextWindow: nothing, overflowContext: nothing, planFor: nothing });
+  const contextSizes = async () => ({ contextWindow: nothing, overflowContext: (why) => why === "Too long." && 4096, learnContext: nothing, planFor: nothing, thinks: nothing, goingOn: nothing, cutOf: () => "room" });
   const instructionsOf = nothing, canChat = true, taken = new Set(), SessionRequiredError = class {};
-  const runChat = async ({ post, signal, append, reasoning }) => streamText(await post({}, signal), append, reasoning);
+  const runChat = async ({ post, signal, append, reasoning, cut }) =>
+    streamText(await post({}, signal), append, reasoning, (why) => why === "length" && cut({}));
   const loadTurn = async () => ({ runChat });
   const live = new Map(), waiting = new Set(), problems = new Map();
   let conversations = loaded.chats, persistent = loaded.saving, active = conversations[0], follow = true;
   const select = nothing, show = nothing, liveHere = () => live.get(active.id);
   ${parts.join("\n")}
-  return { chat: active, live, save, reply, collect, sync };`
+  return { chat: active, live, save, reply, collect, sync, retry, canRetry };`
 )
+
+const loadReplay = async () => ({ giveUp, replay })
+const openPage = (
+  store: any,
+  core: any,
+  runs: any,
+  navigator: any,
+  loaded: any,
+  say: (text: string) => void,
+  load = loadReplay
+) => startPage(store, core, runs, navigator, loaded, say, load, streamText)
 
 /** A sequence of numbers below 1 that is the same for the same seed. */
 const random = (seed: number) => () => {
@@ -150,12 +169,13 @@ const lockManager = () => {
           }
           held.set(name, { tab, free })
           void Promise.resolve().then(async () => {
-            await (over || work({ name }))
+            const result = await (over || work({ name }))
+            done(result)
             free()
           })
         }
         if (!held.has(name)) take()
-        else if (options?.ifAvailable) void Promise.resolve(work(null)).then(() => done())
+        else if (options?.ifAvailable) void Promise.resolve(work(null)).then(done)
         else queue.push({ name, tab, take })
       })
   })
@@ -232,7 +252,7 @@ describe("a page says what became of a chat", () => {
     const [open, other] = ["one", "other"].map((id) =>
       chatOf([{ id: "q", role: "user", text: "hi" }], { id, title: id })
     )
-    const page = startPage(store, core, {}, {}, { chats: [open, other], saving: true }, (text: string) =>
+    const page = openPage(store, core, {}, {}, { chats: [open, other], saving: true }, (text: string) =>
       said.push(text)
     )
     return async (result: any, chat = open) => {
@@ -291,7 +311,7 @@ describe("a reply followed again", () => {
     }
     const said: Array<string> = []
     const navigator = { locks: lockManager().of({}) }
-    const page = startPage(store, core, runs, navigator, await store.loadChats(), (text: string) => said.push(text))
+    const page = openPage(store, core, runs, navigator, await store.loadChats(), (text: string) => said.push(text))
     await page.collect()
     do await turns(20)
     while (page.live.size)
@@ -339,6 +359,355 @@ describe("a reply followed again", () => {
   })
 })
 
+describe("going on from a reply that ran out of room", () => {
+  const CUT = { id: "a", role: "assistant", parent: "q", text: "one ", reasoning: "why", cut: "room", at: 7 }
+  const ended = (why: string) => ({ choices: [{ index: 0, delta: {}, finish_reason: why }] })
+  /** A page whose last reply was cut, going on from it with this stream. */
+  const goingOn = async (response: () => Response, stop = false) => {
+    databases = new FakeDatabases()
+    globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+    await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT])])
+    const { store } = scripts[0]!
+    const places: Array<any> = []
+    const page: any = openPage(
+      store,
+      core,
+      {
+        ACTIVE: new Set(),
+        supported: async () => true,
+        dismiss: async () => {},
+        response: async ({ create }: any) => {
+          places.push(create.place)
+          if (stop) {
+            page.live.get("c").controller.abort()
+            throw new DOMException("Stopped", "AbortError")
+          }
+          return response()
+        }
+      },
+      { locks: lockManager().of({}) },
+      await store.loadChats(),
+      () => {}
+    )
+    const old = page.chat.messages[1]
+    core.branchAt(page.chat, old)
+    await page.reply(page.chat, { id: "m" }, old, old)
+    await turns(20)
+    const [, last, ...more] = databases.rows(DATABASE, "chats").get("c").messages
+    const { text, reasoning, cut, interrupted } = last
+    return { kept: { text, reasoning, cut, interrupted }, more, places }
+  }
+
+  test("adds to it, and one reply is left", async () => {
+    const { kept, more, places } = await goingOn(() => events(delta({ content: "two" }), ended("stop"), "[DONE]"))
+    expect([kept, more]).toEqual([{ text: "one two", reasoning: "why" }, []] as any)
+    expect(places[0]).toMatchObject({ from: "a", had: [4, 3] })
+  })
+
+  test("can run out again", async () => {
+    const { kept, more } = await goingOn(() => events(delta({ content: "two" }), ended("length"), "[DONE]"))
+    expect([kept.text, kept.cut, more]).toEqual(["one two", "room", []])
+  })
+
+  test("keeps what came when it breaks off", async () => {
+    const { kept, more } = await goingOn(() => events(delta({ content: "two" })))
+    expect([kept.text, kept.cut, kept.interrupted, more]).toEqual(["one two", undefined, true, []])
+  })
+
+  test.each([
+    ["fails", () => events({ error: { message: "No." } }), false],
+    ["is stopped", () => events("[DONE]"), true]
+  ])("leaves it as it was when it %s before a word", async (_, response, stop) => {
+    const { kept, more } = await goingOn(response, stop)
+    expect([kept.text, kept.cut, kept.interrupted, more]).toEqual(["one ", "room", undefined, []])
+  })
+
+  test("can't be gone on from again once the model has no room for it", async () => {
+    const { kept, more } = await goingOn(() => events({ error: { message: "Too long." } }))
+    expect([kept.text, kept.cut, more]).toEqual(["one ", "full", []])
+  })
+
+  describe("whose page and run are gone", () => {
+    const PLAIN = { id: "b", role: "assistant", parent: "q", text: "one ", reasoning: "why" }
+    /** What is kept once a page has looked for the run of the last of these. */
+    const looked = async (last: object, list: () => Array<object>, locks = lockManager()) => {
+      databases = new FakeDatabases()
+      globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+      await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT, last])])
+      const { store, runs: real } = scripts[0]!
+      const runs = { ...real, supported: async () => true, list: async () => list() }
+      const page = openPage(store, core, runs, { locks: locks.of({}) }, await store.loadChats(), () => {})
+      await page.collect()
+      await turns(80)
+      const of = (all: Array<any>) => all.slice(1).map((m) => [m.id, m.text, m.cut, !!m.interrupted, m.arriving])
+      const kept = of(databases.rows(DATABASE, "chats").get("c").messages)
+      expect(of(page.chat.all)).toEqual(kept)
+      return { kept, shown: page.chat.messages.at(-1).id }
+    }
+    const old = ["a", "one ", "room", false, undefined]
+
+    test.each([
+      ["nothing", "one "],
+      ["more", "one tw"]
+    ])("is interrupted when it brought %s", async (_, text) => {
+      const { kept, shown } = await looked({ ...PLAIN, text, arriving: "a" }, () => [])
+      expect([kept, shown]).toEqual([[old, ["b", text, undefined, true, undefined]], "b"])
+    })
+
+    const textsOf = (all: Array<any>) => all.slice(1).map((m) => [m.id, m.text, !!m.interrupted])
+    const keptTexts = () => textsOf(databases.rows(DATABASE, "chats").get("c").messages)
+
+    test("keeps the whole answer of a tab that had no room to save it", async () => {
+      databases = new FakeDatabases()
+      const full = Object.assign(new MemoryStorage(), {
+        setItem: () => {
+          throw quota()
+        }
+      })
+      globals({ indexedDB: databases, localStorage: new MemoryStorage(), sessionStorage: full })
+      await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT])])
+      const goOn = Promise.withResolvers<void>()
+      const runs = {
+        ...scripts[0]!.runs,
+        supported: async () => true,
+        list: async () => [],
+        dismiss: async () => {},
+        response: async () => {
+          await goOn.promise
+          return events(delta({ content: "two" }), ended("stop"), "[DONE]")
+        }
+      }
+      const locks = lockManager()
+      const open = async ({ store }: any) => {
+        const page = openPage(store, core, runs, { locks: locks.of({}) }, await store.loadChats(), () => {})
+        store.onOtherTab(({ id }: any) => void page.sync(id).catch(() => {}))
+        return page
+      }
+      const first = await open(scripts[0]!)
+      void first.retry(first.chat, true)
+      await turns(40)
+      const second = await open(scripts[1]!)
+      databases.refuse = quota
+      goOn.resolve()
+      await turns(80)
+      const id = first.chat.messages.at(-1).id
+      expect([textsOf(first.chat.all), keptTexts()]).toEqual([
+        [[id, "one two", false]],
+        [
+          ["a", "one ", false],
+          [id, "one ", false]
+        ]
+      ])
+
+      databases.refuse = undefined
+      await second.collect()
+      await turns(80)
+      await first.save(first.chat)
+      await turns(80)
+      const whole = [[id, "one two", false]]
+      const { chats } = await scripts[1]!.store.loadChats() // as after a reload
+      expect([first.chat.all, second.chat.all, chats[0].all].map(textsOf)).toEqual([whole, whole, whole])
+    })
+
+    /** A page that opened while the last reply was arriving, and what the runs are, asked for the nth time. */
+    const opened = async (list: (asked: number) => Array<object>) => {
+      databases = new FakeDatabases()
+      globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+      const last = { ...PLAIN, arriving: "a" }
+      await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT, last])])
+      const { store, runs: real } = scripts[0]!
+      let asked = 0
+      const runs = {
+        ...real,
+        supported: async () => true,
+        list: async () => list(++asked),
+        dismiss: async () => {},
+        response: async ({ onEnd }: any) => {
+          onEnd({ id: "r", status: "completed" })
+          return events(delta({ content: "two" }), ended("stop"), "[DONE]")
+        }
+      }
+      return openPage(store, core, runs, { locks: lockManager().of({}) }, await store.loadChats(), () => {})
+    }
+
+    test("stays as it is while what is kept can't be read, and another tab's answer stays too", async () => {
+      const page = await opened((asked) => {
+        if (asked === 2) {
+          databases.shut = new Error("Can't be opened.")
+          databases.drop(true)
+        }
+        return []
+      })
+      const row = databases.rows(DATABASE, "chats").get("c")
+      Object.assign(row.messages[2], { text: "one two", at: 9, arriving: undefined })
+      await page.collect()
+      await turns(80)
+      expect(page.chat.all[2]).toMatchObject({ text: "one ", arriving: "a" })
+      databases.shut = undefined
+      await page.save(page.chat)
+      const both = [
+        ["a", "one ", false],
+        ["b", "one two", false]
+      ]
+      expect([keptTexts(), textsOf(page.chat.all)]).toEqual([both, both])
+    })
+
+    test("is whole once its run is listed after all", async () => {
+      const place = { conversation: "c", answer: "b", from: "a", began: 7, had: [4, 3] }
+      const page = await opened((asked) => (asked > 2 ? [{ id: "r", status: "completed", place }] : []))
+      for (let i = 0; i < 2; i++) {
+        await page.collect()
+        do await turns(40)
+        while (page.live.size)
+      }
+      const whole = [["b", "one two", false]]
+      expect([keptTexts(), textsOf(page.chat.all)]).toEqual([whole, whole])
+    })
+
+    test.each(["", "half"])("is interrupted also as a reply of its own, with %j", async (text) => {
+      const { kept } = await looked({ ...PLAIN, text, reasoning: undefined, arriving: "" }, () => [])
+      expect(kept[1]).toEqual(["b", text, undefined, true, undefined])
+    })
+
+    const failing = () => {
+      throw new Error("Out of order.")
+    }
+    const once = (then: () => Array<object>) => {
+      let asked = 0
+      return () => (asked++ ? then() : [])
+    }
+    test.each<[string, () => Array<object>]>([
+      ["the runs can't be listed", failing],
+      ["they can't be listed a second time", once(failing)],
+      ["its run was started meanwhile", once(() => [{ id: "r", place: { answer: "b" } }])]
+    ])("stays as it is when %s", async (_, list) => {
+      const { kept } = await looked({ ...PLAIN, arriving: "a" }, list)
+      expect(kept).toEqual([old, ["b", "one ", undefined, false, "a"]])
+    })
+
+    test("stays as it is while another tab has its lock", async () => {
+      const locks = lockManager()
+      void locks.of({}).request("localbase.reply.b", () => never)
+      const { kept } = await looked({ ...PLAIN, arriving: "a" }, () => [], locks)
+      expect(kept[1]).toEqual(["b", "one ", undefined, false, "a"])
+    })
+
+    test("an older version's reply isn't taken for one", async () => {
+      const { kept } = await looked({ ...PLAIN, text: "whole" }, () => [])
+      expect(kept[1]).toEqual(["b", "whole", undefined, false, undefined])
+    })
+  })
+
+  test("isn't touched by a second tab while the first goes on, and what either gets is kept", async () => {
+    databases = new FakeDatabases()
+    globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+    await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT])])
+    const locks = lockManager()
+    const asked = [0, 0]
+    const words = ["two", "2"]
+    const goOn = Promise.withResolvers<void>()
+    const open = async (i: number) => {
+      const { store } = scripts[i]!
+      const runs = {
+        ACTIVE: new Set(),
+        supported: async () => true,
+        list: async () => [],
+        dismiss: async () => {},
+        response: async () => {
+          asked[i]!++
+          if (i === 0) await goOn.promise
+          return events(delta({ content: words[i] }), ended("stop"), "[DONE]")
+        }
+      }
+      const page = openPage(store, core, runs, { locks: locks.of({}) }, await store.loadChats(), () => {})
+      store.onOtherTab(({ id }: any) => void page.sync(id).catch(() => {}))
+      return page
+    }
+    const first = await open(0)
+    void first.retry(first.chat, true)
+    await turns(40)
+    const second = await open(1)
+    const copy = () => second.chat.messages.at(-1)
+    expect([copy().text, copy().cut]).toEqual(["one ", undefined])
+    // Before it has looked who is getting that reply, and after.
+    for (let i = 0; i < 2; i++) await second.retry(second.chat, true)
+    expect([asked, second.canRetry(copy())]).toEqual([[1, 0], false])
+
+    // Even if it acts, as an older version of the page would, the first tab's answer stays.
+    const unfinished = copy()
+    core.branchAt(second.chat, unfinished)
+    await second.reply(second.chat, { id: "m" }, unfinished, unfinished)
+    goOn.resolve()
+    await turns(120)
+    const texts = databases
+      .rows(DATABASE, "chats")
+      .get("c")
+      .messages.slice(1)
+      .map((m: any) => m.text)
+    expect(texts.toSorted()).toEqual(["one 2", "one two"])
+    for (const { chat } of [first, second])
+      expect(chat.all.map((m: any) => m.text).toSorted()).toEqual(["hi", ...texts].toSorted())
+  })
+
+  test.each([
+    ["ran out", "length", "room"],
+    ["is whole", "stop", undefined]
+  ])("is found again after a reload, with what was there before, and %s", async (_, why, cut) => {
+    databases = new FakeDatabases()
+    globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+    const now = { ...CUT, id: "b", text: "one tw", at: undefined }
+    await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT, now])])
+    const { store } = scripts[0]!
+    const place = { conversation: "c", answer: "b", from: "a", began: 7, had: [4, 3] }
+    const runs = {
+      ACTIVE: new Set(),
+      supported: async () => true,
+      list: async () => [{ id: "r", status: "completed", place }],
+      dismiss: async () => {},
+      response: async ({ onEnd }: any) => {
+        onEnd({ id: "r", status: "completed" })
+        return events(delta({ content: "two" }), ended(why), "[DONE]")
+      }
+    }
+    const page = openPage(store, core, runs, { locks: lockManager().of({}) }, await store.loadChats(), () => {})
+    await page.collect()
+    do await turns(20)
+    while (page.live.size)
+    const [, ...left] = databases.rows(DATABASE, "chats").get("c").messages
+    expect(left.map((m: any) => [m.id, m.text, m.reasoning, m.cut])).toEqual([["b", "one two", "why", cut]])
+  })
+})
+
+test("a reply found again stays as it was while the code to replay it can't be loaded, and is got later", async () => {
+  databases = new FakeDatabases()
+  globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+  const half = { id: "a", role: "assistant", parent: "q", text: "one ", at: undefined }
+  await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, half])])
+  const { store } = scripts[0]!
+  const dismissed: Array<string> = []
+  const runs = {
+    ACTIVE: new Set(),
+    supported: async () => true,
+    list: async () => [{ id: "r", status: "completed", place: { conversation: "c", answer: "a" } }],
+    dismiss: async (id: string) => void dismissed.push(id),
+    response: async ({ onEnd }: any) => {
+      onEnd({ id: "r", status: "completed" })
+      return events(delta({ content: "one two" }), "[DONE]")
+    }
+  }
+  let offline = true
+  const load = async () => (offline ? Promise.reject(new Error("offline")) : { giveUp, replay })
+  const page = openPage(store, core, runs, { locks: lockManager().of({}) }, await store.loadChats(), () => {}, load)
+  const answer = () => page.chat.messages[1]
+  for (const text of ["one ", "one two"]) {
+    await page.collect()
+    do await turns(20)
+    while (page.live.size)
+    expect([answer().text, answer().pending, dismissed.length > 0]).toEqual([text, undefined, !offline])
+    offline = false
+  }
+})
+
 test("a tab that waits for another's reply has its turn once that is saved", async () => {
   databases = new FakeDatabases()
   globals({ indexedDB: databases, localStorage: new MemoryStorage() })
@@ -351,7 +720,7 @@ test("a tab that waits for another's reply has its turn once that is saved", asy
     response: async () => events(delta({ content: "whole" }), "[DONE]")
   }
   const locks = lockManager()
-  const page = startPage(slow, core, runs, { locks: locks.of({}) }, await store.loadChats(), () => {})
+  const page = openPage(slow, core, runs, { locks: locks.of({}) }, await store.loadChats(), () => {})
   void page.reply(page.chat, { id: "m" })
   const [name] = (await locks.of({}).query()).held.map((lock) => lock.name)
   const texts = await new Promise(
@@ -401,7 +770,7 @@ test("whichever tab follows a reply, and whatever ends it, no words of it are lo
       const here = (module: any) => until(() => tab.left, module)
       const navigator = { locks: locks.of(tab) }
       const loaded = await store.loadChats()
-      tab.page = startPage(
+      tab.page = openPage(
         here(slowly),
         core,
         here(runs),

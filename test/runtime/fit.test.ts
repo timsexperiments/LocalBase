@@ -7,7 +7,12 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { primary } from "../../src/catalog/spec.ts"
-import { analyzeChatTemplate, mismatchJson, resolveCapabilities } from "../../src/runtime/capabilities.ts"
+import {
+  analyzeChatTemplate,
+  mismatchJson,
+  readsThinkingSwitch,
+  resolveCapabilities
+} from "../../src/runtime/capabilities.ts"
 import { fitFor, modelFit, observedFit } from "../../src/runtime/fit.ts"
 import { ReadError } from "../../src/store/errors.ts"
 import { openStore, run } from "../effects.ts"
@@ -150,4 +155,12 @@ test.each([
 ])("tools and reasoning in the chat template %s: %p", (template, present) => {
   const found = analyzeChatTemplate(template)
   expect([found.get("tool-calling") === true, found.get("reasoning") === true]).toEqual([present, present])
+})
+
+test.each([
+  ["{% if enable_thinking is defined and not enable_thinking %}<think></think>{% endif %}", true],
+  ["<think>{{ message.reasoning_content }}</think>", false],
+  ["{# enable_thinking has\nno effect #}<think>", false]
+])("whether thinking can be switched by %j: %p", (template, switches) => {
+  expect(readsThinkingSwitch(template)).toBe(switches)
 })
