@@ -122,7 +122,7 @@ test("a claimed tensor count allocates nothing", () => {
   for (const bytes of grew) expect(bytes).toBeLessThan(8 * 2 ** 20)
 })
 
-test("no mutation of a header throws or keeps more than the budgets", () => {
+test.each([1, 2, 3, 4, 5, 6, 7, 8])("no mutation of a header throws or keeps more than the budgets: %d", (run) => {
   const huge = 2 ** 40
   const seeds = [
     new Uint8Array(0),
@@ -138,7 +138,7 @@ test("no mutation of a header throws or keeps more than the budgets", () => {
       "gemma4.attention.sliding_window": 4096
     })
   ]
-  let state = 0x9e3779b9
+  let state = 0x9e3779b9 * run
   const random = (n: number) => {
     state ^= state << 13
     state ^= state >>> 17
@@ -153,7 +153,7 @@ test("no mutation of a header throws or keeps more than the budgets", () => {
     for (let i = random(4); i >= 0 && data.length > 0; i--) data[random(data.length)] = random(256)
     return data
   }
-  for (const data of [...seeds, ...Array.from({ length: 2000 }, mutated)]) {
+  for (const data of [...seeds, ...Array.from({ length: 250 }, mutated)]) {
     const header = read(data)
     if (header instanceof GgufError) continue
     expect(header.tensors.length).toBeLessThanOrEqual(MAX_TENSOR_COUNT)

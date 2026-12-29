@@ -141,14 +141,18 @@ describe("an encrypted backup", () => {
     expect(Buffer.from(Bun.gunzipSync(Buffer.concat(plain))).includes("localbase.backup/v2")).toBe(true)
   })
 
-  test("costs what is written in it, so a later version can raise it", async () => {
+  test("costs at least 128 MiB to try a password on", () => {
     expect(128 * COST.N * COST.r).toBeGreaterThanOrEqual(128 << 20)
-    const { r } = await newRoot()
-    for (const cost of [COST, { N: 1 << 11, r: 8, p: 2 }]) {
+  })
+
+  test.each([COST, { N: 1 << 11, r: 8, p: 2 }])(
+    "costs what is written in it, so a later version can raise it: %j",
+    async (cost) => {
+      const { r } = await newRoot()
       const s = await ok(open((await encrypted(r, PASSWORD, cost)).output))
       s.discard()
     }
-  })
+  )
 
   test("two of the same root share nothing", async () => {
     const { r } = await newRoot()

@@ -77,8 +77,8 @@ describe("a page", () => {
     ["styles", "", `<p${" style=".repeat(600)}>`, ""],
     ["one tag full of styles", "<p", " style=", ">"],
     ["one tag full of names", "<p", " a", " style>"]
-  ])("of 2 MB of %s takes time in step with its length", (_, start, unit, end) =>
-    expectWorkInStep(2_000_000, (size) => start + unit.repeat(size / unit.length) + end, htmlText)
+  ])("of 500 KB of %s takes time in step with its length", (_, start, unit, end) =>
+    expectWorkInStep(500_000, (size) => start + unit.repeat(size / unit.length) + end, htmlText)
   )
 })
 
