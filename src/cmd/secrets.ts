@@ -4,7 +4,14 @@
 import { Effect } from "effect"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import { withOperation } from "../lease/lease.ts"
-import { forgetUnreadable, secretsJson, secretsNotices, type SecretsStatus, secretsStatus } from "../secrets/status.ts"
+import {
+  checkLost,
+  forgetLost,
+  secretsJson,
+  secretsNotices,
+  type SecretsStatus,
+  secretsStatus
+} from "../secrets/status.ts"
 import { type Cmd, withEnv } from "./common.ts"
 import { type Env, storeOf } from "./env.ts"
 import { refreshGateway } from "./gateway.ts"
@@ -33,14 +40,19 @@ const forget = (c: Ctx, e: Env) =>
       return { forgotten: [] }
     }
     const names = before.unreadable.map((u) => u.name)
+    yield* checkLost(e.root.dir, storeOf(e))
+    // Said before anything goes, since a missing key may only be somewhere else.
+    for (const line of secretsNotices(before)) c.info`${line}`
     if (!c.bool("yes")) {
-      for (const line of secretsNotices(before)) c.info`${line}`
       return yield* inputf(
         `This deletes ${names.join(", ")} for good, even if the key turns up. Re-run with --yes to confirm.`
       )
     }
-    yield* withOperation(e.root.dir, "forget unreadable secrets", forgetUnreadable(e.root.dir, storeOf(e)))
-    yield* e.audit.change("config", "forget", "secrets", "")
+    yield* withOperation(
+      e.root.dir,
+      "forget unreadable secrets",
+      forgetLost(e.root.dir, storeOf(e), Effect.ignore(e.audit.change("config", "forget", "secrets", "")))
+    )
     c.info`Forgot ${names.join(", ")}.`
     sayHowToRestore(c, before)
     yield* refreshGateway(c, e.root)

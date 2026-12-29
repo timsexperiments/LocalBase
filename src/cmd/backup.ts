@@ -162,7 +162,13 @@ const runRestore = (c: Ctx) =>
                 })
               }
               for (const line of nextLines(rep, done, file)) c.info`${line}`
-              return { report: reportJSON(rep), beforeDir: done.beforeDir }
+              if (done.notEncrypted !== undefined)
+                c.error`The restored secrets are stored as text, not encrypted. ${done.notEncrypted}`
+              return {
+                report: reportJSON(rep),
+                beforeDir: done.beforeDir,
+                ...(done.notEncrypted === undefined ? {} : { notEncrypted: done.notEncrypted })
+              }
             })
           )
         }),

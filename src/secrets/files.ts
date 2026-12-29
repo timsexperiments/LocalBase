@@ -90,9 +90,6 @@ export const secretsInFiles = Effect.fnUntraced(function* (rootDir: string) {
   return found
 })
 
-export const sealedInFiles = (rootDir: string) =>
-  Effect.map(secretsInFiles(rootDir), (all) => all.flatMap(({ value }) => (isSealed(value) ? [value] : [])))
-
 const write = (rootDir: string, file: SecretFile, doc: unknown) =>
   writePrivateChecked(join(rootDir, file), marshalIndent(doc) + "\n")
 
@@ -112,7 +109,7 @@ export const removeFromFiles = Effect.fnUntraced(function* (rootDir: string, vau
     const doc = yield* readSecretFile(rootDir, file)
     const gone = new Set<Fields | undefined>()
     for (const s of SECRET_FILES[file](doc))
-      if ((yield* vault.problem(s.value, s.context)) !== undefined) gone.add(s.owner)
+      if ((yield* vault.problem(s.value, s.context))?.lost !== undefined) gone.add(s.owner)
     if (gone.size === 0 || !isObject(doc)) continue
     const stays = (v: unknown) => objects(v).filter((x) => !gone.has(x))
     const providers = stays(get(doc["provider"], "registrations"))

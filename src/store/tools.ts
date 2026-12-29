@@ -87,7 +87,7 @@ export const toolServers = Effect.fnUntraced(function* ({ sql, secrets }: Secret
   const servers = yield* sql<ServerRow>`SELECT * FROM tool_servers WHERE ${mine} ORDER BY created_at, id`
   const tools = yield* sql<ToolRow>`SELECT * FROM tools
     WHERE server_id IN (SELECT id FROM tool_servers WHERE ${mine}) ORDER BY position`
-  const opened = yield* Effect.forEach(servers, (s) => secrets.open(s.secret, toolSecret(owner, s.id)))
+  const opened = yield* Effect.forEach(servers, (s) => secrets.open(s.secret, toolSecret(owner, s.id, s.address)))
   return servers.map((s, i): StoredServer => ({
     id: s.id,
     email: s.email,
@@ -159,7 +159,7 @@ export const addToolServer = (
   transaction(
     sql,
     Effect.gen(function* () {
-      const secret = yield* secrets.seal(f.secret, toolSecret(owner.id, id))
+      const secret = yield* secrets.seal(f.secret, toolSecret(owner.id, id, f.address))
       yield* sql`INSERT INTO tool_servers
         (id, owner, issuer, subject, email, name, address, own_network, header, secret, left_out, checked_at, created_at)
         VALUES (${id}, ${owner.id}, ${owner.issuer}, ${owner.subject}, ${owner.email}, ${f.name}, ${f.address}, ${f.ownNetwork ? 1 : 0}, ${f.header}, ${secret}, 0, '', ${now()})`
@@ -190,10 +190,14 @@ export const editToolServer = (
   transaction(
     sql,
     Effect.gen(function* () {
-      const [before] = yield* sql<{ secret: string }>`
-        SELECT secret FROM tool_servers WHERE owner = ${owner} AND id = ${id}`
+      const [before] = yield* sql<{ address: string; secret: string }>`
+        SELECT address, secret FROM tool_servers WHERE owner = ${owner} AND id = ${id}`
       if (before === undefined) return
-      const secret = yield* sealChanged(secrets, f.secret, before.secret, toolSecret(owner, id))
+      const [was, is] = [before.address, f.address].map((address) => toolSecret(owner, id, address))
+      const secret =
+        was!.at(-1) === is!.at(-1)
+          ? yield* sealChanged(secrets, f.secret, before.secret, is!)
+          : yield* secrets.seal(f.secret, is!)
       yield* sql`UPDATE tools SET allowed = '' WHERE server_id IN
         (SELECT id FROM tool_servers WHERE owner = ${owner} AND id = ${id} AND address <> ${f.address})`
       const changed = yield* sql<{ id: string }>`UPDATE tool_servers SET name = ${f.name}, address = ${f.address},

@@ -70,7 +70,7 @@ See [the memory reserve](internals/memory-reserve.md) for the figures and the op
 
 `store/` is SQLite. The schema is in `store/schema.ts`, and a change appends to `MIGRATIONS`. A database another program or an unsupported version made is refused and left as it was.
 
-`secrets/` encrypts stored secrets with AES-256-GCM. Each stored value names its key and is bound to where it belongs (`envelope.ts`), so one can't be moved to another place, and a later version can change the key while old values still open. A saved secret goes in `store/secrets.ts` if it is a column, or `secrets/files.ts` if it is in a JSON file.
+`secrets/` encrypts stored secrets with AES-256-GCM. Each stored value names its key and is bound to where it belongs (`envelope.ts`), so one can't be moved to another place, and a later version can change the key while old values still open. `vault.ts` alone decides which key is used and whether one may be made. A saved secret goes in `store/secrets.ts` if it is a column, or `secrets/files.ts` if it is in a JSON file.
 
 `root/` owns the data directory: its marker, lock, permissions and paths. `conf/` turns saved settings, environment variables and flags into the configuration in force, and reads and writes the [declarative file](declarative-config.md). `backup/` copies settings out and restores them.
 

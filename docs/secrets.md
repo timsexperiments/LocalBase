@@ -9,6 +9,7 @@ LocalBase encrypts the secrets it stores, with a key it keeps outside the data d
 | Hugging Face token | `local-base.db` | Encrypted |
 | OTLP headers | `local-base.db` | Encrypted |
 | Secrets for people's [tool servers](tools.md) | `local-base.db` | Encrypted. A key written into a server's address counts as part of the address, not as a secret |
+| A key written into the address of the OTLP endpoint | `local-base.db` | Plain text. Put it in the headers instead, if the collector takes it there |
 | OIDC client secret | `ui-access.json` | Encrypted |
 | SMTP password | `email-delivery.json` | Encrypted |
 | Auth-profile header values, for private downloads | `credentials/auth-profiles.json` | Encrypted |
@@ -30,7 +31,7 @@ The files are also private to the account that runs LocalBase: directories at 07
 | Linux | `~/.local/state/local-base/keys/` |
 | Windows | `%LOCALAPPDATA%\LocalBase\keys\` |
 
-Each data directory gets a key of its own the first time it stores a secret. `encryption.json` in the data directory says which, by an id that gives nothing away. LocalBase never replaces or deletes a key, and `uninstall` says where it left one.
+Each data directory gets a key of its own the first time it stores a secret. `encryption.json` in the data directory says which, by an id that gives nothing away, and where its file was. LocalBase never replaces or deletes a key, and `uninstall` says where it left one.
 
 **A copy of your whole home folder or disk holds both the key and the data.** To keep them apart, leave the key's folder out of one of the copies.
 
@@ -45,31 +46,37 @@ docker run -v localbase-data:/data -v localbase-key:/keys \
   -e LOCALBASE_ROOT=/data -e LOCALBASE_SECRETS_KEY_FILE=/keys/localbase.key …
 ```
 
-LocalBase makes the file if it isn't there. It can also be one you made, such as a Docker or Kubernetes secret: 32 random bytes in base64, from `openssl rand -base64 32`. Several data directories may share it.
+LocalBase makes the file if it isn't there. It can also be one you made, such as a Docker or Kubernetes secret: 32 random bytes in base64, from `openssl rand -base64 32`. Several data directories may share it, but then each can open the others' secrets if one is copied into it, so give each its own file unless you trust them alike.
 
 Without that, a container whose data is on a volume would lose its key when it is replaced. LocalBase then makes no key, keeps what it had as it was, and refuses new secrets with a message that says what to do.
 
 ## If the key is lost
 
-Everything else keeps working. Secrets that can't be decrypted aren't used, and new ones are refused, so nothing is overwritten.
+Everything else keeps working. Secrets that can't be decrypted aren't used, and new ones are refused, so nothing is overwritten. LocalBase makes a new key only when nothing in the data directory is encrypted.
 
 ```sh
 local-base secrets status    # what is wrong, and which secrets it affects
 local-base secrets forget    # give up those that can't be read
 ```
 
-**If you can, put the key back** where the message says, and restart the gateway. If it is gone for good, `secrets forget --yes` deletes what can't be read, and lists how to enter each again. It removes a sign-in provider, email delivery or download profile whole, because none works without its secret. Restoring a [backup](backup.md) also brings the secrets back.
+**Look for the key first.** LocalBase looks in the home folder that `HOME` names, so another user, `sudo` or a changed `HOME` looks in the wrong place. The message says where the key should be, and where it was if that is somewhere else. Put it back there, or fix its permissions, and restart the gateway.
+
+If it is gone for good, `secrets forget --yes` deletes what can't be read, and lists how to enter each again. It deletes nothing while a key is there that only can't be used, or is still where it last was. It removes a sign-in provider, email delivery or download profile whole, because none works without its secret. Restoring a [backup](backup.md) also brings the secrets back.
 
 ## Data from before secrets were encrypted
 
 The first start of this version, or its first command that changes something, encrypts the secrets in the database and rewrites the file, so its unused parts don't keep the old text. If it is interrupted, the next one goes on from there.
 
-The three JSON files are encrypted once a gateway has run for 10 minutes, or when you save one. Until then an [updater can still go back](upgrade.md#after-a-database-change) to the version before.
+The three JSON files are encrypted 10 minutes after the gateway's first start with this version, or when you save one. If that fails, the log says why, and the gateway tries again every hour. Until then an [updater can still go back](upgrade.md#after-a-database-change) to the version before.
 
-**Old copies stay as they were:** backups, `.before-restore-…` folders, disk snapshots, and blocks the disk hasn't reused. If one of them may have been read, replace the secrets themselves.
+**If a gateway from before is still running,** nothing is encrypted and new secrets are refused until it restarts, because it couldn't read them. Run `local-base restart`.
+
+**If no key can be made,** the secrets stay as text and keep working. The gateway's log, `doctor` and `secrets status` say why.
+
+**Old copies stay as they were:** backups, `.before-restore-…` folders, copies of the database that an interrupted read left in the cache folder (`doctor` names them), disk snapshots, and blocks the disk hasn't reused. If one of them may have been read, replace the secrets themselves.
 
 ## If the permissions are loosened
 
-`serve` makes the files private again when it starts, except under `models/` and `bin/`, which hold no secrets. If it can't, it logs `root.permissions-failed`. A key that other accounts can reach isn't used until you fix that, and the message gives the command.
+`serve` makes the files private again when it starts, except under `models/` and `bin/`, which hold no secrets. If it can't, it logs `root.permissions-failed`. A key that other accounts can reach isn't used until you fix that, and the message gives the command. On macOS and Linux that means its owner and mode: access lists, such as one set with `chmod +a`, aren't looked at.
 
 It won't start if another account could have changed something that decides who can sign in or what runs, such as the database or `ui-access.json`. The message gives the command that fixes it.

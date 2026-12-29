@@ -18,11 +18,14 @@ import { importKey, type Key, KEY_BYTES } from "./envelope.ts"
 /** Why secrets can't be encrypted or opened, and what to do. It never holds a key or a secret. */
 export class SecretKeyError extends Data.TaggedError("SecretKeyError")<{
   readonly message: string
-  /** The key was here once and isn't now, or another is in its place. */
-  readonly lost?: boolean
+  /**
+   * Set only when putting something right can't bring the secret back from what is here: its key is gone, another is in
+   * the key's place, or the stored value is damaged. Without it, the key may be all right and only out of reach.
+   */
+  readonly lost?: "missing" | "wrong" | "damaged"
 }> {}
 
-const problem = (message: string, lost = false) => new SecretKeyError({ message, lost })
+const problem = (message: string, lost?: "wrong") => new SecretKeyError({ message, ...(lost && { lost }) })
 
 /** Where this process looks for keys. */
 export interface Place {
@@ -104,8 +107,26 @@ export const unsuitable = (place: Place, rootDir: string): SecretKeyError | unde
       `This container would lose the key to stored secrets when it is replaced. Mount a folder for it, apart from the data, and set ${name} to a file in it: LocalBase makes the file.`
     )
   }
+  const folder = existing(dirname(place.mounted || join(place.folder, "key")))
+  try {
+    if (!fs.statSync(folder).isDirectory()) return cantMake(at, "ENOTDIR")
+    if (process.platform !== "win32") fs.accessSync(folder, fs.constants.W_OK | fs.constants.X_OK)
+  } catch (e) {
+    return cantMake(at, codeOf(e))
+  }
   return undefined
 }
+
+/** The part of a path that is there. */
+const existing = (path: string): string => {
+  const parent = dirname(path)
+  return parent === path || fs.existsSync(path) ? path : existing(parent)
+}
+
+const cantMake = (path: string, why: string) =>
+  problem(
+    `A key to encrypt secrets with can't be made at ${path} (${why}). Make that folder writable, or set ${environment.secretsKeyFile.name} to a file that can be.`
+  )
 
 const decode = (text: string): Uint8Array<ArrayBuffer> | undefined => {
   const s = text.trim()
@@ -184,7 +205,10 @@ const readFile = (path: string, mounted: boolean): Effect.Effect<Key | undefined
       if (raw !== undefined) return yield* Effect.promise(() => importKey(raw))
       if (read.new && read.text.length < 44 && Date.now() < deadline) yield* Effect.sleep(50)
       else
-        return yield* problem(`${path} doesn't hold a key to stored secrets. It should be 32 random bytes in base64.`)
+        return yield* problem(
+          `${path} doesn't hold a key to stored secrets. It should be 32 random bytes in base64.`,
+          "wrong"
+        )
     }
   })
 
@@ -255,7 +279,7 @@ export const readKey = Effect.fnUntraced(function* (place: Place, id: string | u
     place.mounted !== ""
       ? `${path} is not the key that this root's secrets were encrypted with. Put the right key there.`
       : `The key to stored secrets at ${path} was changed. Put the right one back.`,
-    true
+    "wrong"
   )
 })
 
@@ -266,20 +290,30 @@ export const createKey = Effect.fnUntraced(function* (place: Place, rootDir: str
   const raw = crypto.getRandomValues(new Uint8Array(KEY_BYTES))
   const made = yield* Effect.promise(() => importKey(raw))
   const path = keyPath(place, made.id)
+  const text = Buffer.from(raw).toString("base64") + "\n"
   yield* Effect.try({
     try: () => {
       if (place.mounted === "") makeFolder(place.folder)
-      publishOnce(path, Buffer.from(raw).toString("base64") + "\n")
+      publishOnce(path, text)
       removeAbandonedWrites(path)
     },
-    catch: (e) =>
-      problem(
-        `A key to encrypt secrets with can't be made at ${path} (${codeOf(e) || errorText(e)}). Make that folder writable, or set ${environment.secretsKeyFile.name} to a file that can be.`
-      )
+    catch: (e) => cantMake(path, codeOf(e) || errorText(e))
   })
-  const key = yield* readFile(path, place.mounted !== "")
+  // A file that isn't trusted where it was made is no use to anyone, and each open would leave another.
+  const key = yield* readFile(path, place.mounted !== "").pipe(
+    Effect.tapError(() => Effect.sync(() => remove(path, text)))
+  )
   return key ?? (yield* problem(`The key to stored secrets at ${path} went as soon as it was made.`))
 })
+
+/** Removes a key file, if it is the one with this text. */
+const remove = (path: string, text: string): void => {
+  try {
+    if (fs.readFileSync(path, "utf8") === text) fs.rmSync(path)
+  } catch {
+    // left where it is
+  }
+}
 
 /** Removes a key that this process made and nothing was encrypted with. */
 export const discardKey = (place: Place, key: Key): void => {

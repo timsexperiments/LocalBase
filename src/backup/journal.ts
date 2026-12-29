@@ -14,6 +14,7 @@ import { clearStale, lock, ownerState } from "../root/lock.ts"
 import { init as initRoot, openForUndo } from "../root/root.ts"
 import { readOwnedRegular, removeAbandonedWrites, writePrivateAtomic } from "../safefile/safefile.ts"
 import { encryptFiles } from "../secrets/files.ts"
+import { vaultOf } from "../secrets/vault.ts"
 import { RECORD_NAME } from "../secrets/record.ts"
 import * as Store from "../store/store.ts"
 import { BackupError, failure, messageOf, Refused, refuse } from "./errors.ts"
@@ -52,6 +53,8 @@ export const exists = (p: string): boolean => {
 export interface Done {
   /** Holds the old files, which hold secrets too. "" for a new root. */
   readonly beforeDir: string
+  /** Why the restored secrets are still stored as text, if they are. */
+  readonly notEncrypted?: string
 }
 
 const sys = <A>(f: () => A): Effect.Effect<A, BackupError> =>
@@ -125,15 +128,18 @@ export const commitStaged = (s: Staged) =>
     // It has finished. If this removal is lost in a power cut the journal comes back, the root refuses to
     // open, and the person is told to run the undo. Nothing is damaged.
     syncDirSync(s.opts, r.dir)
-    // The database's secrets were encrypted when it was opened. Without a key, doctor says that these aren't.
-    yield* Effect.ignore(encryptFiles(r.dir))
+    // The database's secrets were encrypted when it was opened, if there is a key for them.
+    const files = yield* Effect.result(encryptFiles(r.dir))
+    const why =
+      files._tag === "Failure" ? files.failure : s.report.secrets.length > 0 ? yield* vaultOf(r.dir).check : undefined
+    const left = why === undefined ? {} : { notEncrypted: messageOf(why) }
     const before = join(r.dir, j.before)
     try {
       fs.rmdirSync(before)
-      return { beforeDir: "" } as Done
+      return { beforeDir: "", ...left } as Done
     } catch {
       // it holds the old files, or removing an empty one failed
-      return { beforeDir: before } as Done
+      return { beforeDir: before, ...left } as Done
     }
   }).pipe(Effect.scoped)
 

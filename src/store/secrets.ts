@@ -14,11 +14,17 @@ type Sql = SqlClient.SqlClient
 export interface SecretDatabase {
   readonly sql: Sql
   readonly secrets: Vault
+  /** Why its secrets couldn't be encrypted when it was opened, or "". */
+  readonly unprotected?: string
 }
 
 export const HF_TOKEN: Context = ["config", "hf_token"]
 export const OTEL_HEADERS: Context = ["config", "otel_headers"]
-export const toolSecret = (owner: string, id: string): Context => ["tool_servers", "secret", owner, id]
+/** A tool server's secret belongs to the site it is sent to as well, so that another address in its row doesn't get it. */
+export const toolSecret = (owner: string, id: string, address: string): Context => [
+  ...["tool_servers", "secret", owner, id],
+  URL.parse(address)?.origin ?? address
+]
 
 /** A stored secret and where it is. */
 export interface SecretColumn {
@@ -43,10 +49,16 @@ export const secretColumns = Effect.fnUntraced(function* (sql: Sql) {
     found.push({ table: "config", column: "otel_headers", id: row.id, context: OTEL_HEADERS, value: row.otel_headers })
   }
   if (yield* hasTable(sql, "tool_servers")) {
-    const servers = yield* sql<{ id: string; owner: string; secret: string }>`
-      SELECT id, owner, secret FROM tool_servers ORDER BY id`
-    for (const { id, owner, secret } of servers)
-      found.push({ table: "tool_servers", column: "secret", id, context: toolSecret(owner, id), value: secret })
+    const servers = yield* sql<{ id: string; owner: string; address: string; secret: string }>`
+      SELECT id, owner, address, secret FROM tool_servers ORDER BY id`
+    for (const { id, owner, address, secret } of servers)
+      found.push({
+        table: "tool_servers",
+        column: "secret",
+        id,
+        context: toolSecret(owner, id, address),
+        value: secret
+      })
   }
   return found.filter((s) => typeof s.value === "string" && s.value !== "")
 })
@@ -57,17 +69,11 @@ export const setSecretColumn = (sql: Sql, { table, column, id }: SecretColumn, v
 /**
  * Encrypts the secrets a database still holds as text, then rewrites its file, whose free pages and -wal would
  * keep the old text. The rewrite is recorded once it is done, so whatever interrupts this, the next open goes on
- * from there. `filed` holds the encrypted secrets in the root's files. Without a key the secrets stay as they were.
+ * from there. Without a key the secrets stay as they were.
  */
-export const protectSecrets = Effect.fnUntraced(function* (
-  { sql, secrets }: SecretDatabase,
-  filed: ReadonlyArray<string>
-) {
-  const all = yield* secretColumns(sql)
-  const text = all.filter((s) => !isSealed(s.value))
-  const sealed = all.filter((s) => isSealed(s.value)).map((s) => s.value)
-  yield* secrets.prepare([...sealed, ...filed], text.length > 0)
-  if (text.length > 0) {
+export const protectSecrets = Effect.fnUntraced(function* ({ sql, secrets }: SecretDatabase) {
+  if ((yield* secretColumns(sql)).some((s) => !isSealed(s.value))) {
+    yield* secrets.ready
     yield* transaction(
       sql,
       Effect.gen(function* () {
@@ -77,6 +83,14 @@ export const protectSecrets = Effect.fnUntraced(function* (
       })
     )
   }
+})
+
+/** Whether its secrets are encrypted, and its file may still hold what they were before. */
+export const oldTextLeft = Effect.fnUntraced(function* (sql: Sql) {
+  const values = (yield* secretColumns(sql)).map((s) => s.value)
+  return values.length > 0 && values.every(isSealed) && (yield* hasTable(sql, "secret_storage"))
+    ? !(yield* rewritten(sql))
+    : false
 })
 
 /** Whether the database's file holds nothing from before its secrets were encrypted. */

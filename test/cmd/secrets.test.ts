@@ -33,7 +33,13 @@ const token = (cli: Cli) => cli.store((st) => st.loadConfig()).then((c) => c?.hf
 
 test("status and doctor say all is well, or which secrets to enter again and how", async () => {
   const { cli, key } = await withSecrets()
-  expect(await cli.json("secrets status")).toEqual({ encrypted: 2, asText: [], problem: "", unreadable: [] })
+  expect(await cli.json("secrets status")).toEqual({
+    encrypted: 2,
+    asText: [],
+    oldText: false,
+    problem: "",
+    unreadable: []
+  })
   expect((await cli.json("doctor")).storedSecrets).toMatchObject({ encrypted: 2, problem: "" })
   const raw = fs.readFileSync(key, "utf8").trim()
   loseKey(key)
@@ -54,7 +60,8 @@ test("without the right key other settings still save, a new secret is refused, 
   await cli.fails("is not the key", "configure --hf-token", "hf_NEW")
   await cli.fails("is not the key", "auth-profiles add --id two --origin https://b.example --header-env X=PLANTED")
   await cli.refused("Re-run with --yes", "secrets forget")
-  await cli.ok("secrets forget --yes")
+  expect(await cli.ok("secrets forget --yes")).toContain("is not the key")
+  expect(cli.audit().at(-1)?.attributes).toMatchObject({ action: "forget", target_kind: "secrets" })
   expect(await token(cli)).toBe("")
   expect(await cli.json("auth-profiles list")).toMatchObject({ profiles: [] })
   await cli.ok("configure --hf-token", "hf_NEW")
@@ -104,6 +111,44 @@ test("a backup leaves out what can't be read and says so, and restoring an older
   await cli.ok("restore --yes --replace", join(dir, "good.tar.gz"))
   expect(await token(cli)).toBe(HF)
   expect(await cli.json("secrets status")).toMatchObject({ encrypted: 2, problem: "", unreadable: [] })
+})
+
+test("forget doesn't touch secrets whose key is there but not usable, and says what to fix", async () => {
+  const { cli, key } = await withSecrets()
+  const env = process.env["LOCALBASE_SECRETS_KEY_FILE"]
+  fs.chmodSync(key, 0o666)
+  await cli.fails("Nothing was deleted. Any user can change", "secrets forget --yes")
+  fs.chmodSync(key, 0o600)
+  // Another place to look, as another HOME gives.
+  box.env({ LOCALBASE_SECRETS_KEY_FILE: `${key}-elsewhere` })
+  await cli.fails(`Nothing was deleted. The key to this root's stored secrets is at ${key}`, "secrets forget --yes")
+  box.env({ LOCALBASE_SECRETS_KEY_FILE: env! })
+  expect(await token(cli)).toBe(HF)
+  expect(cli.audit().filter((r) => r.attributes["action"] === "forget")).toEqual([])
+  fs.rmSync(key)
+  expect(await cli.ok("secrets forget --yes")).toContain(`it should be at ${key}`)
+})
+
+test("a forget that fails half way is in the audit log all the same", async () => {
+  const { cli, key } = await withSecrets()
+  loseKey(key)
+  fs.chmodSync(join(cli.dir, "credentials"), 0o500)
+  expect((await cli.run("secrets forget --yes")).code).toBe(1)
+  fs.chmodSync(join(cli.dir, "credentials"), 0o700)
+  expect(cli.audit().at(-1)?.attributes).toMatchObject({ action: "forget", target_kind: "secrets" })
+  await cli.ok("secrets forget --yes")
+})
+
+test("a restore that can't encrypt says so and why", async () => {
+  const { cli } = await withSecrets()
+  const file = join(box.path("out"), "..", "b.tar.gz")
+  await cli.ok("backup --output", file)
+  const there = box.noRoot()
+  box.env({ LOCALBASE_SECRETS_KEY_FILE: join(there.dir, "key") })
+  const said = await there.run("restore --yes", file)
+  expect([said.code, said.stderr]).toEqual([0, expect.stringContaining("stored as text, not encrypted. The key")])
+  expect(said.stderr).toContain("inside the data directory")
+  expect(await token(there)).toBe(HF)
 })
 
 test("uninstall leaves the key and says where it is", async () => {

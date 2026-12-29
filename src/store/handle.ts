@@ -14,7 +14,7 @@ import * as keys from "./keys.ts"
 import * as records from "./records.ts"
 import { migrate, schemaVersion } from "./schema.ts"
 import { plain, type Vault, vaultOf } from "../secrets/vault.ts"
-import { sealedInFiles } from "../secrets/files.ts"
+import { errorText } from "../shared/errors.ts"
 import { protectSecrets, rewriteFile } from "./secrets.ts"
 import * as settings from "./settings.ts"
 import {
@@ -130,6 +130,8 @@ const useWAL = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
 
 export class Store {
   private closed = false
+  /** Why its secrets couldn't be encrypted when it was opened, or "". */
+  unprotected = ""
 
   constructor(
     /** The Effect SQL client over the store's one connection. */
@@ -365,7 +367,7 @@ export const openReadOnlyQuiet = (path: string) => openReadOnlyWith(path, () => 
  */
 const protect = (store: Store, fresh: boolean) =>
   Effect.gen(function* () {
-    yield* Effect.ignore(protectSecrets(store, yield* sealedInFiles(dirname(store.path))))
+    yield* protectSecrets(store).pipe(Effect.catch((e) => Effect.sync(() => (store.unprotected = errorText(e)))))
     yield* Effect.ignore(rewriteFile(store.sql, fresh))
   })
 

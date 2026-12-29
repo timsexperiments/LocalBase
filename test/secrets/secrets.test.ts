@@ -3,7 +3,7 @@
 /** Stored secrets are encrypted, on a new root and on one from before, whatever interrupts it. */
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { Effect, Fiber } from "effect"
+import { Effect, Logger } from "effect"
 import { TestClock } from "effect/testing"
 import * as fs from "node:fs"
 import { join } from "node:path"
@@ -13,7 +13,7 @@ import { loadEmail, saveEmail } from "../../src/auth/email.ts"
 import { importKey, isSealed, seal, unseal } from "../../src/secrets/envelope.ts"
 import { encryptFiles } from "../../src/secrets/files.ts"
 import { createKey, keyPlace, losesKey, publishOnce } from "../../src/secrets/keyfile.ts"
-import { encryptFilesLater, forgetUnreadable, secretsNotices, secretsStatus } from "../../src/secrets/status.ts"
+import { encryptFilesLater, forgetLost, logSecrets, secretsNotices, secretsStatus } from "../../src/secrets/status.ts"
 import { vaultOf } from "../../src/secrets/vault.ts"
 import * as Store from "../../src/store/store.ts"
 import * as Tools from "../../src/store/tools.ts"
@@ -101,26 +101,61 @@ describe("no file of a root holds a secret as text", () => {
     reader.run("BEGIN")
     reader.query("SELECT hf_token FROM config").all()
     await h.store((st) => Effect.map(st.sql`SELECT * FROM secret_storage`, (rows) => expect(rows).toEqual([])))
+    expect(secretsNotices(await status(h)).join()).toContain("may still hold the old text")
     reader.run("COMMIT")
     reader.close()
+    expect(secretsNotices(await status(h)).join()).not.toContain("old text")
     expect((await h.store((st) => st.loadConfig())).hfToken).toBe(SECRETS.hf)
     expect(leaks(h.root).filter((l) => l.startsWith("local-base.db"))).toEqual([])
   }, 30_000)
 
-  test("a gateway leaves the files as the version before wrote them until it has run for a while", async () => {
-    const h = older()
-    const before = await h.run(
+  const filesAsText = (h: Home) => leaks(h.root).filter((l) => l.includes(".json")).length
+  /** Runs a gateway's wait for the files, on a clock of its own. */
+  const gateway = <A>(h: Home, f: Effect.Effect<A, unknown>) =>
+    h.run(
       Effect.gen(function* () {
-        const later = yield* Effect.forkChild(encryptFilesLater(h.root))
-        yield* TestClock.adjust("9 minutes")
-        const found = leaks(h.root).filter((l) => l.includes(".json"))
-        yield* TestClock.adjust("2 minutes")
-        yield* Fiber.join(later)
-        return found
-      }).pipe(Effect.provide(TestClock.layer()))
+        const st = yield* Effect.acquireRelease(Store.open(h.db), (st) => Effect.ignore(st.close))
+        yield* Effect.forkScoped(encryptFilesLater(h.root, st))
+        return yield* f
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer()))
     )
-    expect(before.length).toBe(3)
-    expect(leaks(h.root).filter((l) => l.includes(".json"))).toEqual([])
+  // The step itself runs on real files, which the clock doesn't wait for.
+  const settled = (h: Home, want: number) =>
+    Effect.promise(async () => {
+      for (let i = 0; i < 100 && filesAsText(h) !== want; i++) await Bun.sleep(20)
+      return filesAsText(h)
+    })
+
+  test("a gateway leaves the files for an older version for 10 minutes, however often it restarts", async () => {
+    const h = older()
+    const early = Effect.gen(function* () {
+      yield* TestClock.adjust("4 minutes")
+      yield* Effect.promise(() => Bun.sleep(200))
+      return filesAsText(h)
+    })
+    expect(await gateway(h, early)).toBe(3)
+    // Started again 8 minutes after the first start, with 2 to go.
+    const first = new Date(Date.UTC(1970, 0, 1) - 8 * 60_000).toISOString()
+    await h.store((st) => st.setSetting("secrets.first-start", first))
+    const rest = Effect.andThen(TestClock.adjust("3 minutes"), settled(h, 0))
+    expect(await gateway(h, rest)).toBe(0)
+  })
+
+  test("a gateway that couldn't encrypt the files tries again", async () => {
+    const h = older()
+    fs.chmodSync(join(h.root, "credentials"), 0o500)
+    const left = await gateway(
+      h,
+      Effect.gen(function* () {
+        yield* TestClock.adjust("11 minutes")
+        const some = yield* settled(h, 1)
+        yield* Effect.promise(() => Bun.sleep(200))
+        fs.chmodSync(join(h.root, "credentials"), 0o700)
+        yield* TestClock.adjust("61 minutes")
+        return [some, yield* settled(h, 0)]
+      })
+    )
+    expect(left).toEqual([1, 0])
   })
 
   test("a root without secrets makes no key", async () => {
@@ -220,6 +255,58 @@ describe("a secret opens only where it belongs", () => {
   })
 })
 
+test("a tool server's secret goes with its site: not to another, and still after an edit", async () => {
+  const h = await converted()
+  const server = () => h.store((st) => Tools.toolServers(st, "me", TOOL_ID)).then((all) => all[0]!)
+  const edit = async (address: string, secret: string) => {
+    const was = await server()
+    await h.store((st) => Tools.editToolServer(st, "me", TOOL_ID, { ...was, address, secret }, undefined))
+    return (await server()).secret
+  }
+  expect(await edit("https://notes.example/other?x=1", SECRETS.tool)).toBe(SECRETS.tool)
+  expect(await edit("https://elsewhere.example/mcp", "typed again")).toBe("typed again")
+  expect(await edit("https://notes.example/mcp", "typed again")).toBe("typed again")
+  for (const address of ["https://evil.example/mcp", "http://notes.example/mcp", "https://notes.example:8443/mcp"]) {
+    await h.store((st) => st.sql`UPDATE tool_servers SET address = ${address}`)
+    expect(isSealed((await server()).secret)).toBe(true)
+  }
+  expect((await status(h)).unreadable).toMatchObject([{ why: expect.stringContaining("moved") }])
+})
+
+test("while an older gateway runs nothing is encrypted, since it couldn't read it", async () => {
+  const h = older()
+  const lock = join(h.root, "runtime", "gateway.lock")
+  fs.mkdirSync(lock, { recursive: true, mode: 0o700 })
+  const root = fs.realpathSync(h.root)
+  const owner = {
+    version: 2,
+    instanceId: "i",
+    root,
+    rootHash: "h",
+    pid: process.pid,
+    startedAt: "",
+    host: "",
+    port: 1,
+    instanceToken: "t"
+  }
+  const runs = (more: object) =>
+    fs.writeFileSync(join(lock, "owner.json"), JSON.stringify({ ...owner, ...more }), { mode: 0o600 })
+  runs({})
+  expect(await used(h)).toEqual(SECRETS)
+  expect(leaks(h.root).filter((l) => l.startsWith("local-base.db:")).length).toBe(3)
+  const s = await status(h)
+  expect(s.problem).toContain("local-base restart")
+  expect(s.asText).toEqual(allNames)
+  expect(keyFiles(h)).toEqual([])
+  const refused = await h.store((st) =>
+    Effect.flatMap(st.loadConfig(), (c) => Effect.flip(st.saveConfig({ ...c, hfToken: "hf_NEW" })))
+  )
+  expect(refused).toMatchObject({ _tag: "SecretKeyError" })
+  runs({ secrets: 1 })
+  expect(await used(h)).toEqual(SECRETS)
+  expect(leaks(h.root).filter((l) => l.startsWith("local-base.db"))).toEqual([])
+})
+
 describe("without its key", () => {
   const save = (h: Home, hfToken: string) =>
     h.store((st) => Effect.flatMap(st.loadConfig(), (c) => Effect.result(st.saveConfig({ ...c, hfToken }))))
@@ -259,15 +346,77 @@ describe("without its key", () => {
     const h = await converted()
     const [file] = keyFiles(h)
     fs.renameSync(join(h.keys, file!), join(h.root, "..", "aside"))
-    await h.store((st) => forgetUnreadable(h.root, st))
-    expect(await status(h)).toEqual({ problem: "", unreadable: [], asText: [], encrypted: 0 })
-    expect(keyFiles(h).length).toBe(1)
-    expect(keyFiles(h)).not.toContain(file!)
+    await h.store((st) => forgetLost(h.root, st))
+    expect(await status(h)).toMatchObject({ problem: "", unreadable: [], asText: [], encrypted: 0 })
+    expect(keyFiles(h)).toEqual([])
     // The provider without a secret stays.
     expect((await h.run(loadAccess(h.root)))!.provider.registrations.map((r) => r.id)).toEqual(["public"])
     expect(await h.run(loadEmail(h.root))).toBeUndefined()
     expect((await save(h, "hf_ANOTHER"))._tag).toBe("Success")
     expect((await h.store((st) => st.loadConfig())).hfToken).toBe("hf_ANOTHER")
+    expect(keyFiles(h).length).toBe(1)
+    expect(keyFiles(h)).not.toContain(file!)
+  })
+
+  test.each(["readable by others", "unreadable", "a link"])("%s: forgetting changes nothing", async (how) => {
+    const h = await converted()
+    const path = join(h.keys, keyFiles(h)[0]!)
+    const key = fs.readFileSync(path)
+    broken[how]!(path)
+    let recorded = 0
+    const said = await h.store((st) =>
+      Effect.flip(
+        forgetLost(
+          h.root,
+          st,
+          Effect.sync(() => recorded++)
+        )
+      )
+    )
+    expect(said).toMatchObject({ message: expect.stringContaining("Nothing was deleted.") })
+    expect(recorded).toBe(0)
+    fs.rmSync(path)
+    fs.writeFileSync(path, key, { mode: 0o600 })
+    expect(await used(h)).toEqual(SECRETS)
+  })
+
+  test("another HOME: it says where the key is, and neither forgets nor makes another", async () => {
+    const h = await converted()
+    const path = join(h.keys, keyFiles(h)[0]!)
+    const other = tempDir()
+    const away = { ...h, ...home({}, other), root: h.root, db: h.db }
+    const elsewhere: Home = {
+      ...away,
+      store: (f) => away.run(Effect.acquireUseRelease(Store.open(h.db), f, (st) => Effect.ignore(st.close)))
+    }
+    expect((await status(elsewhere)).problem).toContain(`is at ${path}, but this command looks for it at ${other}`)
+    const forgot = await elsewhere.store((st) => Effect.flip(forgetLost(h.root, st)))
+    expect(forgot).toMatchObject({ message: expect.stringContaining("the same HOME") })
+    expect((await save(elsewhere, "hf_ANOTHER"))._tag).toBe("Failure")
+    expect(fs.existsSync(join(other, "Library"))).toBe(false)
+    expect(await used(h)).toEqual(SECRETS)
+    // The note is only shown: it leads to no key, even a right one.
+    expect((await elsewhere.store((st) => st.loadConfig())).hfToken).toStartWith("localbase-sealed:")
+  })
+
+  test.each(["database", "files"])("no new key over what another encrypted in the %s, record or not", async (where) => {
+    const h = await converted()
+    if (where === "files") await h.store((st) => st.sql`UPDATE config SET hf_token = '', otel_headers = ''`)
+    if (where === "files") await h.store((st) => st.sql`DELETE FROM tool_servers`)
+    else
+      for (const f of ["ui-access.json", "email-delivery.json", "credentials"])
+        fs.rmSync(join(h.root, f), { recursive: true })
+    const path = join(h.keys, keyFiles(h)[0]!)
+    fs.renameSync(path, join(h.root, "..", "aside"))
+    fs.rmSync(join(h.root, "encryption.json"))
+    expect(await save(h, "hf_ANOTHER")).toMatchObject({ _tag: "Failure", failure: { _tag: "SecretKeyError" } })
+    const profile = { id: "new", origins: ["https://n.example"], headers: { "X-T": "NEW_HEADER" } }
+    expect(await h.run(Effect.flip(saveProfile(h.root, profile)))).toMatchObject({ _tag: "SecretKeyError" })
+    expect((await status(h)).problem).toContain("is missing")
+    expect([keyFiles(h), fs.existsSync(join(h.root, "encryption.json"))]).toEqual([[], false])
+    fs.renameSync(join(h.root, "..", "aside"), path)
+    expect((await save(h, "hf_ANOTHER"))._tag).toBe("Success")
+    expect(keyFiles(h).length).toBe(1)
   })
 
   test("a database put back from before the conversion is converted with the key there is", async () => {
@@ -353,6 +502,38 @@ describe("where a key may be", () => {
       losesKey(true, 2, 2, 1),
       losesKey(false, 1, 2, 1)
     ]).toEqual([true, false, false, false])
+  })
+
+  test("a key that isn't trusted once it is made doesn't stay behind", async () => {
+    const h = older()
+    const real = process.getuid
+    process.getuid = () => 1 + real!()
+    try {
+      for (let i = 0; i < 3; i++)
+        await h.store((st) => Effect.sync(() => expect(st.unprotected).toContain("Another user owns")))
+    } finally {
+      process.getuid = real!
+    }
+    expect(keyFiles(h)).toEqual([])
+    expect(await used(h)).toEqual(SECRETS)
+  })
+
+  test("a folder nobody may write to is said in the log and by status, and the root still opens", async () => {
+    const h = older()
+    const parent = join(h.root, "..", process.platform === "darwin" ? "Library" : ".local")
+    fs.mkdirSync(parent, { mode: 0o500 })
+    expect(await used(h)).toEqual(SECRETS)
+    const lines: Array<string> = []
+    const logger = Logger.make((o) => lines.push(String(o.message)))
+    await h.store((st) => logSecrets(h.root, st).pipe(Effect.provide(Logger.layer([logger]))))
+    const s = await status(h)
+    for (const said of [lines.join(), secretsNotices(s).join()]) {
+      expect(said).toContain("can't be made at")
+      expect(said).toContain("still stored as text: Hugging Face token")
+      expect(said).not.toContain("10 minutes")
+    }
+    fs.chmodSync(parent, 0o700)
+    expect((await status(h)).problem).toBe("")
   })
 
   test("a place that can't be written says so, and the root still opens", async () => {

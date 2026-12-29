@@ -6,15 +6,19 @@
  */
 import { Effect, Result, Schema } from "effect"
 import * as fs from "node:fs"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { environment } from "../conf/environment.ts"
 import { writePrivateAtomicSync } from "../safefile/safefile.ts"
 import { errorText } from "../shared/errors.ts"
 import { marshal } from "../shared/json.ts"
 import { jsonReader, text, whole } from "../shared/schema.ts"
-import { type Context, isSealed, type Key, keyIdOf, seal, unseal } from "./envelope.ts"
+import { olderGatewayRuns } from "../root/lock.ts"
+import { printable } from "../termsafe/termsafe.ts"
+import { sealedInRoot } from "./found.ts"
+import { type Context, isSealed, type Key, keyIdOf, seal, SEALED_NOW, unseal } from "./envelope.ts"
 import { RECORD_NAME } from "./record.ts"
 import {
+  type Place,
   createKey,
   discardKey,
   keyPath,
@@ -25,10 +29,17 @@ import {
   unsuitable
 } from "./keyfile.ts"
 
-const readRecord = jsonReader(Schema.Struct({ version: whole, key: text }))
+const readRecord = jsonReader(Schema.Struct({ version: whole, key: text, path: text }))
 
-/** The id of the key that encrypts this root's secrets, or undefined before there is one. */
-const recorded = (rootDir: string): Effect.Effect<string | undefined, SecretKeyError> =>
+interface Recorded {
+  /** The id of the key that encrypts new secrets. */
+  readonly id: string
+  /** Where its file was. It is only ever shown: whoever can write the root could name any file. */
+  readonly path: string
+}
+
+/** What encryption.json says, or undefined before a root has a key. */
+const recorded = (rootDir: string): Effect.Effect<Recorded | undefined, SecretKeyError> =>
   Effect.try({
     try: () => {
       let body: string
@@ -42,13 +53,23 @@ const recorded = (rootDir: string): Effect.Effect<string | undefined, SecretKeyE
       if (Result.isFailure(r) || r.success.version !== 1 || !/^[0-9a-f]{16}$/.test(r.success.key)) {
         throw new Error("it isn't in a form this version knows")
       }
-      return r.success.key
+      return { id: r.success.key, path: r.success.path }
     },
     catch: (e) =>
-      new SecretKeyError({ message: `${join(rootDir, RECORD_NAME)} can't be read: ${errorText(e)}.`, lost: true })
+      new SecretKeyError({ message: `${join(rootDir, RECORD_NAME)} can't be read: ${errorText(e)}.`, lost: "wrong" })
   })
 
-const recordText = (id: string) => marshal({ version: 1, key: id }) + "\n"
+const recordText = ({ id, path }: Recorded) => marshal({ version: 1, key: id, path }) + "\n"
+
+/** Whether a file is there: "unknown" when this user may not look. */
+const presence = (path: string): "there" | "gone" | "unknown" => {
+  try {
+    fs.statSync(path)
+    return "there"
+  } catch (e) {
+    return e instanceof Error && "code" in e && (e.code === "ENOENT" || e.code === "ENOTDIR") ? "gone" : "unknown"
+  }
+}
 
 const record = <A>(rootDir: string, write: () => A) =>
   Effect.try({
@@ -66,11 +87,8 @@ export interface Vault {
   readonly problem: (stored: string, context: Context) => Effect.Effect<SecretKeyError | undefined>
   /** Why nothing can be encrypted, or undefined. It makes nothing. */
   readonly check: Effect.Effect<SecretKeyError | undefined>
-  /**
-   * Checks that the root's key is here, given everything encrypted in the root, and makes one if that is nothing
-   * and there is something to encrypt. A key that anything still needs is never replaced.
-   */
-  readonly prepare: (sealed: ReadonlyArray<string>, needed: boolean) => Effect.Effect<void, SecretKeyError>
+  /** Makes sure there is a key for new secrets. */
+  readonly ready: Effect.Effect<void, SecretKeyError>
 }
 
 /** For a database that is being backed up or restored: secrets stay as they are in it. */
@@ -79,7 +97,7 @@ export const plain: Vault = {
   seal: Effect.succeed,
   problem: () => Effect.succeed(undefined),
   check: Effect.succeed(undefined),
-  prepare: () => Effect.void
+  ready: Effect.void
 }
 
 class RootVault implements Vault {
@@ -94,50 +112,103 @@ class RootVault implements Vault {
   }
 
   private keyFrom(id: string): Effect.Effect<Key, SecretKeyError> {
-    const { keys } = this
-    return Effect.gen(function* () {
+    return Effect.gen({ self: this }, function* () {
       const place = yield* keyPlace
-      const key = yield* readKey(place, id)
-      if (key === undefined) {
-        const own =
-          place.mounted === "" ? ` If you keep it in a file of your own, set ${environment.secretsKeyFile.name}.` : ""
-        return yield* new SecretKeyError({
-          message: `The key to this root's stored secrets is missing: it should be at ${keyPath(place, id)}. Put it back.${own} If it is gone for good, run \`local-base secrets forget\`.`,
-          lost: true
+      const read = yield* Effect.result(readKey(place, id))
+      if (Result.isSuccess(read) && read.success !== undefined) {
+        this.keys.set(id, read.success)
+        return read.success
+      }
+      const wrong = Result.isFailure(read) ? read.failure : undefined
+      if (wrong !== undefined && wrong.lost === undefined) return yield* wrong
+      return yield* yield* this.notHere(place, id, wrong)
+    })
+  }
+
+  /** Why a key isn't where this process looks. It is lost only if it isn't where it was last seen either. */
+  private notHere(place: Place, id: string, wrong: SecretKeyError | undefined): Effect.Effect<SecretKeyError> {
+    return Effect.gen({ self: this }, function* () {
+      const variable = environment.secretsKeyFile.name
+      const expected = keyPath(place, id)
+      const record = yield* Effect.orElseSucceed(recorded(this.rootDir), () => undefined)
+      const last = record?.id === id && isAbsolute(record.path) && record.path !== expected ? record.path : ""
+      const seen = last === "" ? "gone" : presence(last)
+      if (seen !== "gone") {
+        return new SecretKeyError({
+          message: `The key to this root's stored secrets ${seen === "there" ? "is" : "may still be"} at ${printable(last)}, but this command looks for it at ${expected}. Run it as the same user with the same HOME, or set ${variable} to the key's file.`
         })
       }
-      keys.set(id, key)
-      return key
+      if (wrong !== undefined) return wrong
+      const was = last === "" ? "" : ` It was at ${printable(last)}, and isn't there now either.`
+      const elsewhere =
+        place.mounted === ""
+          ? ` With a different HOME, or as another user, LocalBase looks in another place, so check that first. If you keep it in a file of your own, set ${variable}.`
+          : ""
+      return new SecretKeyError({
+        message: `The key to this root's stored secrets is missing: it should be at ${expected}.${was}${elsewhere} If it is gone for good, run \`local-base secrets forget\`.`,
+        lost: "missing"
+      })
     })
   }
 
-  /** The key for new secrets, read again each time, since what it encrypts is no use without its file. */
-  private current(): Effect.Effect<Key, SecretKeyError> {
-    return Effect.flatMap(recorded(this.rootDir), (id) => (id === undefined ? this.first() : this.keyFrom(id)))
+  /**
+   * The key for new secrets, or undefined if the root may have a new one. That is only when nothing in the database
+   * or the files is encrypted: this is the one place that decides it. The key is read again each time, since what it
+   * encrypts is no use without its file.
+   */
+  private pick(): Effect.Effect<Key | undefined, SecretKeyError> {
+    return Effect.gen({ self: this }, function* () {
+      if (olderGatewayRuns(this.rootDir)) {
+        return yield* new SecretKeyError({
+          message:
+            "The gateway running here is an older version, which can't read encrypted secrets, so none are encrypted or saved until it restarts. Run: local-base restart"
+        })
+      }
+      const record = yield* Effect.result(recorded(this.rootDir))
+      let problem: SecretKeyError | undefined
+      if (Result.isFailure(record)) problem = record.failure
+      else if (record.success !== undefined) {
+        const key = yield* Effect.result(this.keyFrom(record.success.id))
+        if (Result.isSuccess(key)) return key.success
+        problem = key.failure
+        if (problem.lost === undefined) return yield* problem
+      }
+      // The record or its key went, or the database came from elsewhere: go on with a key its secrets already have.
+      const sealed = yield* sealedInRoot(this.rootDir)
+      for (const id of new Set(sealed.flatMap((value) => keyIdOf(value) ?? []))) {
+        const key = yield* Effect.result(this.keyFrom(id))
+        if (Result.isSuccess(key)) return key.success
+        problem ??= key.failure
+      }
+      if (sealed.length === 0) return undefined
+      return yield* problem ?? new SecretKeyError({ message: "A newer LocalBase encrypted the stored secrets." })
+    })
   }
 
-  /** A root's first key: the mounted one, or a new one. */
-  private first(): Effect.Effect<Key, SecretKeyError> {
+  /** The key for new secrets, made if the root may have a new one. */
+  private current(): Effect.Effect<Key, SecretKeyError> {
     return Effect.gen({ self: this }, function* () {
       const place = yield* keyPlace
-      const key = yield* this.unrecorded()
+      const had = yield* Effect.orElseSucceed(recorded(this.rootDir), () => ({ id: "", path: "" }))
+      const known = yield* this.pick()
+      const key = known ?? (yield* readKey(place, undefined)) ?? (yield* createKey(place, this.rootDir))
+      const next = { id: key.id, path: keyPath(place, key.id) }
+      if (had?.id === next.id && had.path === next.path) return key
+      const path = join(this.rootDir, RECORD_NAME)
+      const discard = Effect.gen({ self: this }, function* () {
+        const now = yield* recorded(this.rootDir)
+        if (known === undefined && now?.id !== key.id) discardKey(place, key)
+      })
       // The key is on the disk before anything names it. The first process to write the record wins.
-      if (yield* record(this.rootDir, () => publishOnce(this.path, recordText(key.id)))) return key
-      const winner = yield* recorded(this.rootDir)
-      if (winner !== key.id) discardKey(place, key)
+      const written = record(this.rootDir, () => {
+        if (had === undefined) return publishOnce(path, recordText(next))
+        writePrivateAtomicSync(path, recordText(next))
+        return true
+      }).pipe(Effect.tapError(() => Effect.ignore(discard)))
+      if (yield* written) return key
+      yield* discard
       return yield* this.current()
     })
-  }
-
-  private unrecorded(): Effect.Effect<Key, SecretKeyError> {
-    return Effect.gen({ self: this }, function* () {
-      const place = yield* keyPlace
-      return (yield* readKey(place, undefined)) ?? (yield* createKey(place, this.rootDir))
-    })
-  }
-
-  private get path(): string {
-    return join(this.rootDir, RECORD_NAME)
   }
 
   open(stored: string, context: Context): Effect.Effect<string> {
@@ -152,12 +223,19 @@ class RootVault implements Vault {
     if (!isSealed(stored)) return Effect.succeed(stored)
     const id = keyIdOf(stored)
     if (id === undefined) {
-      return Effect.fail(new SecretKeyError({ message: "It was encrypted by a newer LocalBase, or is damaged." }))
+      return Effect.fail(
+        stored.startsWith(SEALED_NOW)
+          ? new SecretKeyError({ message: "It is damaged.", lost: "damaged" })
+          : new SecretKeyError({ message: "It was encrypted by a newer LocalBase." })
+      )
     }
     return Effect.gen({ self: this }, function* () {
       const key = yield* this.keyWith(id)
       const opened = yield* Effect.promise(() => unseal(key, stored, context))
-      return opened ?? (yield* new SecretKeyError({ message: "It was changed, or moved from another place." }))
+      return (
+        opened ??
+        (yield* new SecretKeyError({ message: "It was changed, or moved from another place.", lost: "damaged" }))
+      )
     })
   }
 
@@ -167,45 +245,14 @@ class RootVault implements Vault {
   }
 
   readonly check: Effect.Effect<SecretKeyError | undefined> = Effect.gen({ self: this }, function* () {
-    const id = yield* recorded(this.rootDir)
-    if (id !== undefined) return yield* Effect.asVoid(this.keyFrom(id))
+    if ((yield* this.pick()) !== undefined) return
     const place = yield* keyPlace
     if ((yield* readKey(place, undefined)) !== undefined) return
     const bad = unsuitable(place, this.rootDir)
     if (bad !== undefined) return yield* bad
   }).pipe(Effect.match({ onFailure: (e) => e, onSuccess: () => undefined }))
 
-  prepare(sealed: ReadonlyArray<string>, needed: boolean): Effect.Effect<void, SecretKeyError> {
-    return Effect.gen({ self: this }, function* () {
-      const had = yield* Effect.result(recorded(this.rootDir))
-      if (sealed.length === 0 && !needed && Result.isSuccess(had) && had.success === undefined) return
-      let problem: SecretKeyError | undefined
-      if (Result.isFailure(had)) problem = had.failure
-      else if (had.success !== undefined) {
-        const key = yield* Effect.result(this.keyFrom(had.success))
-        if (Result.isSuccess(key)) return
-        problem = key.failure
-        if (problem.lost !== true) return yield* problem
-      } else if (sealed.length === 0) {
-        yield* this.first()
-        return
-      }
-      // The record or its key went, or the database came from elsewhere: go on with a key its secrets already have.
-      for (const id of new Set(sealed.flatMap((value) => keyIdOf(value) ?? []))) {
-        const key = yield* Effect.result(this.keyFrom(id))
-        if (Result.isFailure(key)) problem ??= key.failure
-        else return yield* this.replaceRecord(id)
-      }
-      if (sealed.length > 0)
-        return yield* problem ?? new SecretKeyError({ message: "A newer LocalBase encrypted the stored secrets." })
-      // Nothing is encrypted, so the key that is gone has nothing left to open, and another takes its place.
-      yield* this.replaceRecord((yield* this.unrecorded()).id)
-    })
-  }
-
-  private replaceRecord(id: string) {
-    return record(this.rootDir, () => writePrivateAtomicSync(this.path, recordText(id)))
-  }
+  readonly ready: Effect.Effect<void, SecretKeyError> = Effect.suspend(() => Effect.asVoid(this.current()))
 }
 
 /** What to store for a secret. One that didn't change stays as it is, which needs no key. */
@@ -225,8 +272,8 @@ const canonical = (dir: string): string => {
 /** The file of the key that encrypts a root's secrets, or "" if there is none. */
 export const keyFileOf = (rootDir: string): Effect.Effect<string> =>
   Effect.gen(function* () {
-    const id = yield* recorded(rootDir)
-    const path = id === undefined ? "" : keyPath(yield* keyPlace, id)
+    const record = yield* recorded(rootDir)
+    const path = record === undefined ? "" : keyPath(yield* keyPlace, record.id)
     return fs.existsSync(path) ? path : ""
   }).pipe(Effect.orElseSucceed(() => ""))
 

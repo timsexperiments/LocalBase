@@ -58,7 +58,7 @@ A failed install prints a reason. See [install failures](install-failures.md).
 
 ## Stored secrets can't be decrypted
 
-The message names the key's file and what is wrong with it. Put the key back, or run `local-base secrets forget` and enter the secrets again. See [if the key is lost](secrets.md#if-the-key-is-lost).
+The message names the key's file and what is wrong with it. Another `HOME` or user looks for it in another place. Put the key back, or, if it is gone for good, run `local-base secrets forget` and enter the secrets again. See [if the key is lost](secrets.md#if-the-key-is-lost).
 
 ## The database was refused
 

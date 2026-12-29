@@ -135,7 +135,7 @@ const serve = (options: ServeOptions, hooks: StopHooks) =>
     options.reporter?.started(baseURL, enabled, loginLink)
 
     yield* logSecrets(root.dir, store)
-    yield* Effect.forkScoped(encryptFilesLater(root.dir))
+    yield* Effect.forkScoped(encryptFilesLater(root.dir, store))
 
     const listenerFailed = yield* watchListener(listening)
     yield* Effect.addFinalizer(() =>

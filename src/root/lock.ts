@@ -30,6 +30,8 @@ export interface Owner {
   readonly instanceToken: string
   readonly serviceId: string
   readonly serviceToken: string
+  /** 1 if the gateway can read encrypted secrets. A version from before leaves it out. */
+  readonly secrets: number
 }
 
 const decodeOwner = recordDecoder(
@@ -44,7 +46,8 @@ const decodeOwner = recordDecoder(
     port: integer,
     instanceToken: text,
     serviceId: text,
-    serviceToken: text
+    serviceToken: text,
+    secrets: integer
   })
 )
 
@@ -59,6 +62,7 @@ const ownerJSON = (o: Owner) => ({
   host: o.host,
   port: o.port,
   instanceToken: o.instanceToken,
+  secrets: o.secrets,
   ...(o.serviceId === "" ? {} : { serviceId: o.serviceId }),
   ...(o.serviceToken === "" ? {} : { serviceToken: o.serviceToken })
 })
@@ -133,7 +137,8 @@ export const lockAs = Effect.fnUntraced(function* (
         port,
         instanceToken: randomUUID(),
         serviceId,
-        serviceToken
+        serviceToken,
+        secrets: 1
       }
       yield* sys(ownerPath, () => fs.writeFileSync(ownerPath, marshal(ownerJSON(owner)), { mode: 0o600 })).pipe(
         Effect.tapError(() => Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true })))
@@ -208,6 +213,12 @@ export const ownerStateOf = (rootDir: string): OwnerState => {
     return { state: "invalid", owner: undefined, detail: "gateway owner record is invalid" }
   }
   return { state: processAlive(owner.pid) ? "active" : "stale", owner, detail: "" }
+}
+
+/** Whether a gateway from before secrets were encrypted runs on the root at a canonical path. */
+export const olderGatewayRuns = (rootDir: string): boolean => {
+  const { state, owner } = ownerStateOf(rootDir)
+  return state === "active" && owner?.secrets === 0
 }
 
 /** Removes a lock left by a dead owner. */

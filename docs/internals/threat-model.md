@@ -139,7 +139,9 @@ Voices belong to the gateway, not to a key or a person. Anyone with `models:read
 
 - **A flood through a tunnel can fill the connection limit,** since it all arrives from one address. Rate limit at the edge.
 - **Encrypted secrets don't stop software running as the same account,** which can read the key as the gateway does. [Encryption](../secrets.md) protects copies of the data directory. Backups hold the secrets as plain text.
-- **Whoever can write the database can put a tool server's address in place of another's** and have its secret sent there. A secret is bound to its row and owner, not to the address. They could also change who is an administrator.
+- **Whoever can write the database can change who is an administrator,** and put back an older encrypted value in its own place. They can't have a tool server's secret sent to another site: it is bound to its row, its owner and the origin of its address, so it doesn't open with another.
+- **Installs that share one mounted key can open each other's secrets,** if one is copied into the same place in the other.
+- **Access lists on the key aren't checked on macOS and Linux,** only its owner and mode.
 - **A writable parent directory can swap the whole data directory.** The checks above can't see that.
 - **Some backends can be used without the gateway,** by a web page or another account on this computer. See [backend ports](#backend-ports).
 - **Telemetry, sign-in providers, email and runtime downloads bypass the download guard.** They are set on this computer or need powerful permissions, and a collector or provider on the local network is normal.
