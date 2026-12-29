@@ -20,6 +20,7 @@ const PERMISSION_GROUPS: ReadonlyArray<{ readonly Label: string; readonly Prefix
   { Label: "Inference", Prefix: "inference:" },
   { Label: "Models", Prefix: "models:" },
   { Label: "The web", Prefix: "web:" },
+  { Label: "Tools", Prefix: "tools:" },
   { Label: "API keys", Prefix: "keys:" },
   { Label: "Browser access", Prefix: "access:" },
   { Label: "Sessions", Prefix: "sessions:" },

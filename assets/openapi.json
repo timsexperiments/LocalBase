@@ -50,6 +50,10 @@
       "description": "Custom speech voices, each from a consented recording."
     },
     {
+      "name": "Tools",
+      "description": "Tool servers that people add for their own chats."
+    },
+    {
       "name": "Web search",
       "description": "The person's own search service, and the pages it finds."
     }
@@ -3191,6 +3195,778 @@
         }
       }
     },
+    "/_localbase/tools": {
+      "get": {
+        "operationId": "listToolServers",
+        "summary": "Your tool servers",
+        "tags": [
+          "Tools"
+        ],
+        "x-localbase-permission": "tools:manage",
+        "x-localbase-stability": "unstable",
+        "description": "With what each offered when it was last asked. Nobody else sees them.",
+        "responses": {
+          "200": {
+            "description": "Your servers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "servers": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ToolServer"
+                      }
+                    },
+                    "own_network": {
+                      "type": "boolean",
+                      "description": "Whether you may add servers on this network."
+                    },
+                    "most_servers": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "servers",
+                    "own_network",
+                    "most_servers"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "addToolServer",
+        "summary": "Add a tool server",
+        "tags": [
+          "Tools"
+        ],
+        "x-localbase-permission": "tools:manage",
+        "x-localbase-stability": "unstable",
+        "description": "A server that speaks the Model Context Protocol over Streamable HTTP. It is asked for its tools, and isn't kept when that fails. A server on the internet needs `https`. Redirects aren't followed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "1 to 40 characters."
+                  },
+                  "address": {
+                    "type": "string",
+                    "description": "Its MCP endpoint, such as `https://tools.example/mcp`."
+                  },
+                  "own_network": {
+                    "type": "boolean",
+                    "description": "It is on this computer or its network. Takes `system:manage`."
+                  },
+                  "header": {
+                    "type": "string",
+                    "description": "The header the secret goes in. Empty: `Authorization: Bearer`."
+                  },
+                  "secret": {
+                    "type": "string",
+                    "description": "Never returned."
+                  }
+                },
+                "required": [
+                  "name",
+                  "address"
+                ]
+              }
+            }
+          },
+          "description": "At most 16 KiB."
+        },
+        "responses": {
+          "200": {
+            "description": "The server, its tools on.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolServer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Something given is wrong (`validation_failed`), or there are 20 already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "422": {
+            "description": "The address is on your own network, and that wasn't chosen (`tool_server_own_network`). Only a caller with `system:manage` is told.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many of your tools are being used at once (`tools_busy`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "description": "It took too long (`tool_server_slow`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/_localbase/tools/ready": {
+      "post": {
+        "operationId": "readyTools",
+        "summary": "The tools of some of your servers, up to date",
+        "tags": [
+          "Tools"
+        ],
+        "x-localbase-permission": "tools:manage",
+        "x-localbase-stability": "unstable",
+        "description": "A list older than ten minutes is asked for again. A server that fails comes back with an `error` in place of its tools.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "servers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "servers"
+                ]
+              }
+            }
+          },
+          "description": "At most 16 KiB."
+        },
+        "responses": {
+          "200": {
+            "description": "The servers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "servers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "servers"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/_localbase/tools/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The tool server's `id`.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "changeToolServer",
+        "summary": "Change a tool server",
+        "tags": [
+          "Tools"
+        ],
+        "x-localbase-permission": "tools:manage",
+        "x-localbase-stability": "unstable",
+        "description": "What is left out stays. Anything but the name asks the server for its tools again. At another address nothing runs without asking, and at another origin the secret has to be given again.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "1 to 40 characters."
+                  },
+                  "address": {
+                    "type": "string",
+                    "description": "Its MCP endpoint, such as `https://tools.example/mcp`."
+                  },
+                  "own_network": {
+                    "type": "boolean",
+                    "description": "It is on this computer or its network. Takes `system:manage`."
+                  },
+                  "header": {
+                    "type": "string",
+                    "description": "The header the secret goes in. Empty: `Authorization: Bearer`."
+                  },
+                  "secret": {
+                    "type": "string",
+                    "description": "Never returned."
+                  }
+                }
+              }
+            }
+          },
+          "description": "At most 16 KiB."
+        },
+        "responses": {
+          "200": {
+            "description": "The server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolServer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "None of your tool servers has that id (`tool_server_not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "422": {
+            "description": "The address is on your own network, and that wasn't chosen (`tool_server_own_network`). Only a caller with `system:manage` is told.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many of your tools are being used at once (`tools_busy`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "description": "It took too long (`tool_server_slow`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeToolServer",
+        "summary": "Remove a tool server",
+        "tags": [
+          "Tools"
+        ],
+        "x-localbase-permission": "tools:manage",
+        "x-localbase-stability": "unstable",
+        "description": "With its secret and what you allowed.",
+        "responses": {
+          "200": {
+            "description": "Removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "removed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "removed"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "None of your tool servers has that id (`tool_server_not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/_localbase/tools/{id}/refresh": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The tool server's `id`.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "refreshToolServer",
+        "summary": "Ask a server for its tools again",
+        "tags": [
+          "Tools"
+        ],
+        "x-localbase-permission": "tools:manage",
+        "x-localbase-stability": "unstable",
+        "description": "Tools it didn't have before are off.",
+        "responses": {
+          "200": {
+            "description": "The server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolServer"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "None of your tool servers has that id (`tool_server_not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "429": {
+            "description": "Too many of your tools are being used at once (`tools_busy`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "description": "It took too long (`tool_server_slow`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/_localbase/tools/{id}/tool": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The tool server's `id`.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "chooseTool",
+        "summary": "Turn a tool on or off, or let it always run",
+        "tags": [
+          "Tools"
+        ],
+        "x-localbase-permission": "tools:manage",
+        "x-localbase-stability": "unstable",
+        "description": "Send either `on` or `always`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tool": {
+                    "type": "string"
+                  },
+                  "digest": {
+                    "type": "string",
+                    "description": "Of the tool as you saw it."
+                  },
+                  "on": {
+                    "type": "boolean"
+                  },
+                  "always": {
+                    "type": "boolean",
+                    "description": "Run it without asking. Not for a tool with `always_asks`."
+                  }
+                },
+                "required": [
+                  "tool",
+                  "digest"
+                ]
+              }
+            }
+          },
+          "description": "At most 16 KiB."
+        },
+        "responses": {
+          "200": {
+            "description": "The server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolServer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "None of your tool servers has that id (`tool_server_not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "description": "The tool isn't what you saw: `tool_changed` or `tool_gone`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/_localbase/tools/{id}/call": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The tool server's `id`.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "callTool",
+        "summary": "Call a tool",
+        "tags": [
+          "Tools"
+        ],
+        "x-localbase-permission": "tools:manage",
+        "x-localbase-stability": "unstable",
+        "description": "Neither the inputs nor the result is logged. A tool that fails is a 200 with `failed`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tool": {
+                    "type": "string"
+                  },
+                  "digest": {
+                    "type": "string",
+                    "description": "Of the tool as you saw it."
+                  },
+                  "arguments": {
+                    "type": "object"
+                  },
+                  "approved": {
+                    "type": "boolean",
+                    "description": "The person allowed this call. Needed unless the tool always runs."
+                  }
+                },
+                "required": [
+                  "tool",
+                  "digest",
+                  "arguments"
+                ]
+              }
+            }
+          },
+          "description": "At most 256 KiB."
+        },
+        "responses": {
+          "200": {
+            "description": "What the tool said.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "Up to 60,000 characters. Written by the server: treat it as data."
+                    },
+                    "failed": {
+                      "type": "boolean"
+                    },
+                    "cut": {
+                      "type": "boolean",
+                      "description": "Only its start is here."
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "failed",
+                    "cut"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "None of your tool servers has that id (`tool_server_not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "description": "It can't run now: `tool_needs_approval`, `tool_changed`, `tool_gone` or `tool_off`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many of your tools are being used at once (`tools_busy`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The server can't be used: `tool_server_unreachable`, `tool_server_sign_in`, `tool_server_refused` or `tool_server_failed`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "504": {
+            "description": "It took too long (`tool_server_slow`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/_localbase/web-search": {
       "get": {
         "operationId": "getWebSearch",
@@ -5498,6 +6274,19 @@
           "voice_not_supported",
           "web_page_blocked",
           "web_page_failed",
+          "tool_changed",
+          "tool_gone",
+          "tool_needs_approval",
+          "tool_off",
+          "tool_server_busy",
+          "tool_server_failed",
+          "tool_server_not_found",
+          "tool_server_own_network",
+          "tool_server_refused",
+          "tool_server_sign_in",
+          "tool_server_slow",
+          "tool_server_unreachable",
+          "tools_busy",
           "web_page_not_a_result",
           "web_page_not_text",
           "web_search_busy",
@@ -6228,6 +7017,7 @@
           "models:read",
           "models:manage",
           "web:search",
+          "tools:manage",
           "keys:read",
           "keys:manage",
           "access:read",
@@ -6236,6 +7026,116 @@
           "sessions:revoke",
           "system:read",
           "system:manage"
+        ]
+      },
+      "Tool": {
+        "type": "object",
+        "description": "A tool as its server describes it.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "Up to 1,000 characters."
+          },
+          "inputs": {
+            "type": "object",
+            "description": "A JSON Schema."
+          },
+          "marked": {
+            "type": "string",
+            "enum": [
+              "changes",
+              "reads",
+              "unknown"
+            ],
+            "description": "What the server says it does. A hint, not a proof."
+          },
+          "digest": {
+            "type": "string",
+            "description": "Stands for all of the above."
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "known",
+              "new",
+              "changed"
+            ]
+          },
+          "always_asks": {
+            "type": "boolean"
+          },
+          "allowed": {
+            "type": "boolean",
+            "description": "It runs without asking."
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "description",
+          "inputs",
+          "marked",
+          "digest",
+          "on",
+          "state",
+          "always_asks",
+          "allowed"
+        ]
+      },
+      "ToolServer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string"
+          },
+          "own_network": {
+            "type": "boolean"
+          },
+          "header": {
+            "type": "string"
+          },
+          "has_secret": {
+            "type": "boolean"
+          },
+          "checked_at": {
+            "type": "string"
+          },
+          "left_out": {
+            "type": "integer",
+            "description": "Tools that can't be used, or are more than LocalBase keeps for one server: 100, and 512 KiB of descriptions and inputs."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Tool"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "address",
+          "own_network",
+          "header",
+          "has_secret",
+          "checked_at",
+          "left_out",
+          "tools"
         ]
       },
       "PlacementPlan": {

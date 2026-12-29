@@ -82,6 +82,10 @@ DELETE /_localbase/runs/ID
 GET /_localbase/runs/ID/events
 POST /_localbase/runs/ID/cancel
 GET /_localbase/runs/ID/result
+GET /_localbase/tools
+POST /_localbase/tools/ready
+PATCH /_localbase/tools/ID/tool
+POST /_localbase/tools/ID/call
 POST /_localbase/web-search/query
 POST /_localbase/web-search/page
 POST /_localbase/runs/v1/chat/completions

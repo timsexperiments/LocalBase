@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | Hugging Face token | `local-base.db` | Plain text |
 | OTLP headers | `local-base.db` | Plain text |
+| Secrets for people's [tool servers](tools.md) | `local-base.db` | Plain text. A key written into a server's address counts as part of the address, not as a secret |
 | API keys | `local-base.db` | SHA-256 only. The key is shown once and can't be recovered |
 | Browser sessions, magic links | `local-base.db` | SHA-256 of the token only |
 | OIDC client secret | `ui-access.json` | Plain text |

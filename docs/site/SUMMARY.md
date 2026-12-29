@@ -22,6 +22,7 @@
 - [Model licenses](model-licenses.md)
 - [Speech marking](speech-marking.md)
 - [Web search in Chat](web-search.md)
+- [Your own tools in Chat](tools.md)
 
 # Memory
 

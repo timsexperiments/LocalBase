@@ -11,6 +11,8 @@ const messageOverhead = 8;
 const imageTokens = 1024;
 /** Tool schemas and the tool system prompt Chat adds. */
 export const toolOverhead = 1500;
+/** The most the definitions of a person's own tools may take of a context. */
+export const ownRoom = (context) => Math.min(4000, Math.floor(context / 4));
 export const contextKey = "localbase.playground.context.v1";
 
 /** Rough token count: ~3.5 ASCII characters per token, one per other char. */
@@ -83,7 +85,7 @@ export function promptBudget(context, maxTokens) {
 /** What to fold of a chat before its next message. Room is always kept for the tools and the system message. */
 export const planFor = ({ chat, model, instructions, context, ...given }) => planCompaction({
   ...given,
-  overhead: toolOverhead + estimateTextTokens(instructions),
+  overhead: toolOverhead + estimateTextTokens(instructions) + (chat.own ? ownRoom(context) : 0),
   budget: promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens),
 });
 

@@ -11,7 +11,7 @@ import { isObject } from "../shared/guards.ts"
 import { isNotExist, readOwnedRegular } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
 import { dsn } from "../store/handle.ts"
-import { count, exec, isBusy, isUnfinishedWrite, openConn, retryBusy, withConn, withReadOnly } from "./db.ts"
+import { count, exec, isBusy, isUnfinishedWrite, openConn, retryBusy, rows, withConn, withReadOnly } from "./db.ts"
 import { BackupError, failure, messageOf, wrap } from "./errors.ts"
 import { type Options } from "./options.ts"
 import {
@@ -20,6 +20,7 @@ import {
   KIND_OIDC,
   KIND_OTLP_HEADERS,
   KIND_SMTP,
+  KIND_TOOL,
   putBackCommand,
   secretName
 } from "./putback.ts"
@@ -160,6 +161,7 @@ export const readSecrets = (rootDir: string, dbPath: string, exclude: boolean, o
     const { hf, otel } = yield* configSecrets(dbPath, o)
     if (hf) found(s, removedSecret({ kind: KIND_HF_TOKEN }), exclude)
     if (otel) found(s, removedSecret({ kind: KIND_OTLP_HEADERS }), exclude)
+    for (const id of yield* toolSecrets(dbPath, o)) found(s, removedSecret({ kind: KIND_TOOL, id }), exclude)
     yield* readAccess(s, rootDir, exclude)
     yield* readEmail(s, rootDir, exclude)
     yield* readProfiles(s, rootDir, exclude)
@@ -167,11 +169,11 @@ export const readSecrets = (rootDir: string, dbPath: string, exclude: boolean, o
     return s
   })
 
-/** Succeeds when the database can be read, without changing it, and has this version's schema. */
+/** Succeeds when the database can be read, without changing it, whichever version of LocalBase set it up. */
 export const readableDatabase = (path: string, o: Options) =>
   withReadOnly(path, o, ({ sql }) =>
     Effect.gen(function* () {
-      if ((yield* Store.schemaVersion(sql)) !== Store.SCHEMA_VERSION) {
+      if ((yield* Store.schemaVersion(sql)) === 0) {
         return yield* new Store.StoreError({ message: "The database is not set up." })
       }
     })
@@ -238,6 +240,26 @@ export const configSecrets = (dbPath: string, o: Options) =>
       const otel = yield* read("otel_headers")
       return { hf, otel }
     })
+  )
+
+/** The version of a root's database. */
+export const databaseVersion = (dbPath: string, o: Options) =>
+  withReadOnly(dbPath, o, ({ sql }) => Store.schemaVersion(sql)).pipe(Effect.mapError(wrap("reading the database")))
+
+/** Whether a database has tool servers at all: one that an older version made doesn't. */
+export const hasTools = (sql: SqlClient.SqlClient) =>
+  Effect.map(
+    count(sql, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'tool_servers'`),
+    (n) => n > 0
+  )
+
+/** The ids of the tool servers that have a secret. */
+const toolSecrets = (dbPath: string, o: Options) =>
+  withReadOnly(dbPath, o, ({ sql }) =>
+    Effect.gen(function* () {
+      if (!(yield* hasTools(sql))) return []
+      return (yield* rows(sql, `SELECT id FROM tool_servers WHERE secret <> '' ORDER BY id`)).map((r) => String(r[0]))
+    }).pipe(Effect.mapError(wrap("reading the tool servers")))
   )
 
 /** Rows that are not settings. They are dropped when a backup is written and again on restore. */
@@ -342,6 +364,7 @@ export const copyDatabase = (from: string, to: string, stage: string, exclude: b
               for (const column of ["hf_token", "otel_headers"]) {
                 yield* exec(sql, `UPDATE config SET ${column} = ''`)
               }
+              if (yield* hasTools(sql)) yield* exec(sql, `UPDATE tool_servers SET secret = ''`)
             }
           })
           yield* clean.pipe(Effect.mapError(wrap("cleaning the copy")))

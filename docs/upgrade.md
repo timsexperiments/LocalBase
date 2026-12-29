@@ -3,12 +3,12 @@
 ```sh
 local-base upgrade --check      # is there a newer version? Installs nothing
 local-base upgrade              # download it, verify it and install it
-local-base upgrade rollback     # go back to the version before
+local-base upgrade rollback     # go back to the version before, unless the database changed
 ```
 
 On Windows, use `.\local-base.exe` in place of `local-base`. Only a command you run installs an update.
 
-Make a [backup](backup.md) before an upgrade you can't afford to redo.
+**Make a [backup](backup.md) first.** Some versions change the database, and the [changelog](../CHANGELOG.md) says which. After one of those, a backup made before it is the only way back.
 
 ## What an upgrade does
 
@@ -20,7 +20,7 @@ Make a [backup](backup.md) before an upgrade you can't afford to redo.
 6. **It keeps the old executable** beside the new one, as `local-base.previous` (`local-base.exe.previous.exe` on Windows).
 7. **It restarts the service and runs `local-base smoke`,** which sends one real request. It skips the request if the default chat model isn't installed.
 
-If the new version doesn't start, the old one comes back by itself. That can take 90 seconds, which is how long a restarted gateway gets to answer. The version that failed becomes the previous one, so don't run `rollback` after that. If it starts but the smoke test fails, it stays, because that can fail for its own reasons, such as too little free memory. It prints what failed and how to go back.
+If the new version doesn't start, the old one comes back by itself. That can take 90 seconds, which is how long a restarted gateway gets to answer. The version that failed becomes the previous one, so don't run `rollback` after that. If it starts but the smoke test fails, it stays, because that can fail for its own reasons, such as too little free memory. It prints what failed and how to go back. The old one can't come back by itself once the new one has changed the database, so then you need the backup.
 
 Without a gateway, it only replaces the executable. For use in a script, add `--yes`.
 
@@ -49,7 +49,18 @@ mv ~/.local/bin/local-base.previous ~/.local/bin/local-base
 local-base restart
 ```
 
-A rollback can't undo a database change. An older version refuses a database a newer one wrote, so the [changelog](../CHANGELOG.md) names releases that change it. If the older version won't start, `rollback` brings the newer one back and says so.
+### After a database change
+
+An older version refuses a database that a newer one has changed. `rollback` can't undo the change: the older version doesn't start, so it brings the newer one back and says so. To go back, use the older version to restore a backup made before the upgrade. **Everything set since that backup is lost,** and a key revoked or a person removed since then comes back, so check both afterwards.
+
+```sh
+local-base stop
+mv ~/.local/bin/local-base.previous ~/.local/bin/local-base
+local-base restore --replace <backup>
+local-base start
+```
+
+Restore with the older version, not the newer one, which would change the database again.
 
 Runs in progress stop when the gateway does.
 

@@ -17,6 +17,7 @@ import type { UI } from "./core.ts"
 import type { Req, Res } from "./http.ts"
 import { installedBytes } from "./models.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
+import { hasToolServers } from "../store/tools.ts"
 import { downloading } from "./welcome.ts"
 
 interface ChatModel {
@@ -120,6 +121,14 @@ const webState = Effect.fnUntraced(function* (u: UI, r: Req) {
   return Auth.can(p, "system:manage") ? "manage" : "unset" + role
 })
 
+/** Whether this person has tools of their own here: "ready", "none" yet, or "denied". */
+const ownToolsState = Effect.fnUntraced(function* (u: UI, r: Req) {
+  const p = u.caller(r)
+  if (!Auth.can(p, "tools:manage") || p === undefined || u.d.store === undefined) return "denied"
+  const has = yield* hasToolServers(u.d.store.sql, Auth.ownerId(p)).pipe(Effect.orElseSucceed(() => false))
+  return has ? "ready" : "none"
+})
+
 export const chat = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const p = u.caller(r)
   const got = yield* Effect.result(chatModels(u))
@@ -131,6 +140,7 @@ export const chat = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     PermissionsJSON: perms,
     DefaultJSON: defaultChoiceJSON(def),
     Web: yield* webState(u, r),
+    OwnTools: yield* ownToolsState(u, r),
     ModelsJSON: models.map(chatModelJSON),
     Ready: ready,
     FirstChat: r.queryGet("ready") === "1",

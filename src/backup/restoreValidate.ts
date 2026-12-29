@@ -29,13 +29,14 @@ import { bindingsOf, checkBindingRows, unboundNote } from "./issuers.ts"
 import { backendProblem, describe } from "./layout.ts"
 import type { Manifest } from "./manifest.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
+import { dropOrphans } from "../store/tools.ts"
 import { OWN_SETTINGS, backupOwnSettings, liveOwnSettings, ownSettingsReport } from "./ownSettings.ts"
-import { putBack } from "./putback.ts"
+import { bounded, putBack } from "./putback.ts"
 import { catalogEntries, downloadCredentials } from "./reports.ts"
 import { activeKeys, compareWithTarget, holdBackKeys, sortKeys } from "./restoreCompare.ts"
 import { checkDatabase, ModeStayedError, settleJournalMode } from "./restoreDatabase.ts"
 import type { TargetState } from "./restoreTarget.ts"
-import { dropRows, readSecrets } from "./secrets.ts"
+import { dropRows, hasTools, readSecrets } from "./secrets.ts"
 import { liveSignIn, readSignIn, signInReport, type SignInValues } from "./signin.ts"
 import { emptyReport, manifestToShow, type ModelSource, type Program, type Report, type Setting } from "./report.ts"
 
@@ -186,6 +187,8 @@ const validateOpen = (
         "Any key revoked or rotated since this backup was made works again here. Check them afterwards: local-base keys list"
       )
     }
+    // Nor does it bring back what went with a key or a person who stays out.
+    if (yield* hasTools(sql)) yield* dropOrphans(sql)
     for (const list of [rep.keysKept, rep.keysLeftOut, rep.keysBroughtBack, rep.keysLost, rep.keysHeldBack]) {
       sortKeys(list)
     }
@@ -354,5 +357,17 @@ const exposureSettings = (sql: SqlClient.SqlClient) =>
        ORDER BY key`,
       [WEB_SEARCH_KEY]
     )
-    return r.map((x): Setting => ({ name: text(x[0]), value: text(x[1]) }))
+    const settings = r.map((x): Setting => ({ name: text(x[0]), value: text(x[1]) }))
+    // Only a person's own chats ask these, but what a file says is asked from this computer.
+    const servers = (yield* hasTools(sql))
+      ? yield* rows(sql, `SELECT address, own_network, secret <> '' FROM tool_servers ORDER BY address`)
+      : []
+    for (const [address, own, secret] of servers) {
+      const where = Number(own) === 1 ? "on this network" : "on the internet"
+      settings.push({
+        name: `tool server ${where}${Number(secret) === 1 ? ", sent a secret" : ""}`,
+        value: bounded(text(address), 200)
+      })
+    }
+    return settings
   })
