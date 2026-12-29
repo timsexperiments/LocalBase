@@ -51,7 +51,10 @@ const CHANGES = [
     "case Fr:flushTextContentItem();",
     "case 38:_.undrawn=3===y[0]||7===y[0];break;case 65:globalThis.sawPicture(()=>y[0],a.state.ctm);break;case Fr:flushTextContentItem();"
   ],
-  ["if(k&&x.getByName(j))break;next(", "globalThis.sawPicture(()=>A.get(j),a.state.ctm);if(k&&x.getByName(j))break;next("],
+  [
+    "if(k&&x.getByName(j))break;next(",
+    "globalThis.sawPicture(()=>A.get(j),a.state.ctm);if(k&&x.getByName(j))break;next("
+  ],
   [
     `util_shadow(this,"annotations",Array.isArray(e)?e:[])`,
     `util_shadow(this,"annotations",globalThis.readAnnotations(e,this.xref,stringToPDFString))`
