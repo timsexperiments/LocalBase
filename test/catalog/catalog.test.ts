@@ -202,6 +202,8 @@ describe("decoding an entry", () => {
     ...{ modelId: "x", kind: "llm", artifacts: [primary], inputModalities: ["text"], outputModalities: ["text"] }
   }
 
+  const video = { qualification: { generation: {}, launchOptions: {} } }
+
   test.each<[Record<string, unknown>, string]>([
     [{ artifacts: [{ expectedSizeBytes: 1.5 }] }, "artifacts.0.expectedSizeBytes:"],
     [{ capabilities: [1] }, "capabilities.0:"],
@@ -214,7 +216,16 @@ describe("decoding an entry", () => {
     [{ artifacts: [] }, "artifacts must not be empty"],
     [{ inputModalities: [] }, "modalities must not be empty"],
     [{ artifacts: [{ ...primary, filename: "../a" }] }, 'artifact filename "../a" is unsafe'],
+    [{ artifacts: [{ ...primary, filename: "a:b" }] }, 'artifact filename "a:b" is unsafe'],
+    [{ ttsRuntime: { voices: [{ name: "v", artifactFilename: "../v" }] } }, 'artifact filename "../v" is unsafe'],
+    [{ imageLaunchOptions: { lora: { artifactFilename: "..\\l" } } }, 'artifact filename "..\\\\l" is unsafe'],
+    [{ imageRuntime: { artifacts: { vae: "/v" }, generation: {} } }, 'artifact filename "/v" is unsafe'],
+    [
+      { videoRuntime: { ...video, artifacts: { decoder: { artifactFilename: "../d" } } } },
+      'artifact filename "../d" is unsafe'
+    ],
     [{ artifacts: [primary, supplementary] }, "artifact filenames must be unique"],
+    [{ artifacts: [primary, { ...supplementary, filename: "A" }] }, "artifact filenames must be unique"],
     [{ artifacts: [supplementary] }, "exactly one primary artifact is required"]
   ])("with %j says what is wrong", (fields, problem) => {
     const read = S.decodeSpec(json({ ...minimal, ...fields }))

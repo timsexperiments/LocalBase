@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The records an import is planned and reported in. */
-import type { Effect } from "effect"
+import { Effect } from "effect"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { type Source, source, sourceValue, type Variant, variant, variantValue } from "../models/model.ts"
+import { badName } from "../shared/fileName.ts"
 import { marshal, omitEmpty } from "../shared/json.ts"
-import type { Profile } from "./profiles.ts"
+import { quoted } from "../termsafe/termsafe.ts"
+import { AcquireError, type Profile } from "./profiles.ts"
 
 /** Warning codes shown before a download. */
 export const WARN_CUSTOM_SOURCE = "custom-source"
@@ -123,6 +125,17 @@ export const plannedFile = (f: Partial<PlannedFile> = {}): PlannedFile => ({
   local: "",
   ...f
 })
+
+/**
+ * Refuses a plan with a file whose name could be a path, or two that a disk may take for one. A plan is
+ * checked when it is made, and again before its names are used.
+ */
+export const checkNames = (p: Plan): Effect.Effect<void, AcquireError> => {
+  const bad = badName(p.files.map((f) => f.filename))
+  if (bad === undefined) return Effect.void
+  const message = `this has a file named ${quoted(bad)}, which LocalBase can't save safely: the name isn't a plain file name, or another file here has the same one`
+  return Effect.fail(new AcquireError({ message }))
+}
 
 /** The plan as a JSON value: what is shown, never a credential or the URL to fetch. */
 export const planValue = (p: Plan) =>

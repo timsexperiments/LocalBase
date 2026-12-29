@@ -5888,7 +5888,7 @@
       },
       "ChatRequest": {
         "type": "object",
-        "description": "Fields not listed here are forwarded to the backend.",
+        "description": "Fields not listed here are forwarded to the backend, but for `lora`, which is refused, and `id_slot`, `cache_prompt`, `n_cache_reuse` and `backend_sampling`, which are left out.",
         "properties": {
           "model": {
             "type": "string",
@@ -5907,6 +5907,20 @@
             "description": "Defaults to 4096 when neither limit is sent, capped at the context available."
           },
           "max_completion_tokens": {"type": "number", "exclusiveMinimum": 0},
+          "n_predict": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "llama.cpp's name for `max_tokens`. It wins when both are sent."
+          },
+          "grammar": {
+            "type": ["string", "null"],
+            "description": "A GBNF grammar for llama.cpp: at most 64 KiB, with groups at most 64 deep."
+          },
+          "json_schema": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "description": "A schema for llama.cpp, without the strict rules of `response_format`: at most 256 KiB, 64 levels and 500 properties in one object."
+          },
           "presence_penalty": {"type": "number", "minimum": -2, "maximum": 2},
           "frequency_penalty": {"type": "number", "minimum": -2, "maximum": 2},
           "logit_bias": {"type": ["object", "null"], "additionalProperties": {"type": "number"}},
@@ -5946,6 +5960,7 @@
           },
           "tools": {
             "type": "array",
+            "description": "The `parameters` of all tools can be 256 KiB together, each at most 64 levels deep with 500 properties in one object.",
             "items": {
               "type": "object",
               "properties": {

@@ -41,15 +41,6 @@ const chatModelJSON = (m: ChatModel) => ({
   context: m.context === 0 ? undefined : m.context
 })
 
-/** The context a reply gets: its share of what the engine is started with, which can be far less than the model allows. */
-const plannedContext = Effect.fnUntraced(function* (llm: LLMView, id: string, ready: boolean) {
-  const running = llm.running()
-  if (running.modelId === id && running.plan !== undefined) return running.plan.budget.effective_context
-  if (!ready || llm.plan === undefined) return 0
-  const planned = yield* Effect.result(llm.plan(id))
-  return Result.isSuccess(planned) ? planned.success.budget.effective_context : 0
-})
-
 const defaultChoiceJSON = (c: DefaultChoice | undefined) => {
   return { modelId: c?.modelId ?? "", preferredModelId: c?.preferred ?? "", reason: c?.reason || undefined }
 }
@@ -73,7 +64,7 @@ export const chatModels = Effect.fnUntraced(function* (u: UI) {
       name: CatalogSpec.name(s),
       ready: c.ready,
       default: c.id === def.modelId,
-      context: (yield* plannedContext(llm, c.id, c.ready)) || (s.contextWindowTokens ?? 0),
+      context: (yield* replyContext(llm, c.id, c.ready)) || (s.contextWindowTokens ?? 0),
       inputs,
       vision: inputs.includes("image"),
       tools: can(caps, "tool-calling"),
@@ -84,6 +75,17 @@ export const chatModels = Effect.fnUntraced(function* (u: UI) {
     if (c.entry !== undefined) out.push(yield* importedChatModel(llm, u.d.library!, c.entry, c.ready))
   const rank = (m: ChatModel) => (m.ready && m.default ? 0 : m.ready ? 1 : 2)
   return out.sort((a, b) => rank(a) - rank(b))
+})
+
+/** A reply's share of the context the engine is started with, which can be far less than the model allows, or 0. */
+const replyContext = Effect.fnUntraced(function* (llm: LLMView, id: string, ready: boolean) {
+  const running = llm.running()
+  let plan = running.modelId === id ? running.plan : undefined
+  if (plan === undefined && ready && llm.plan !== undefined) {
+    const planned = yield* Effect.result(llm.plan(id))
+    if (Result.isSuccess(planned)) plan = planned.success
+  }
+  return plan?.budget.effective_context ?? 0
 })
 
 const importedChatModel = Effect.fnUntraced(function* (llm: LLMView, library: Library, e: Entry, ready: boolean) {
@@ -98,7 +100,7 @@ const importedChatModel = Effect.fnUntraced(function* (llm: LLMView, library: Li
     ready,
     default: false,
     vision: inputs.includes("image"),
-    context: yield* plannedContext(llm, e.model.id, ready)
+    context: yield* replyContext(llm, e.model.id, ready)
   }
   return model
 })

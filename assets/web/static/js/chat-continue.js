@@ -1,8 +1,8 @@
-// A new chat that begins as another one did. Loaded when a chat is continued in a new one.
+// The copy of a chat that "Continue in a new chat" makes. Loaded when it is chosen.
 import { addMessage } from "./chat-core.js";
 
-/** Puts what `from` holds up to a message, with its files and what was set for it, in `chat`, a new one. */
-export function copyUpTo(last, from, chat) {
+/** Puts `from`'s settings and messages up to `last` into the empty `chat`. Files get ids of their own. */
+export function continued(from, last, chat) {
   const kept = from.messages.slice(0, from.messages.indexOf(last) + 1);
   const { model, instructions, settings, search, think, compaction } = from;
   const title = `${from.title.replace(/ \(continued\)$/, "").slice(0, 48)} (continued)`;

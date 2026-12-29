@@ -38,6 +38,7 @@ import {
 } from "./client.ts"
 import { CODE_TOO_MANY, MAX_PLAN_FILES } from "./limits.ts"
 import {
+  checkNames,
   CUSTOM_SOURCE_WARNING,
   INSECURE_HTTP_WARNING,
   plan,
@@ -588,6 +589,7 @@ export const resolve = Effect.fnUntraced(function* (rootDir: string, request: Re
     )
   }
   if (req.task !== "") p.task = req.task
+  yield* checkNames(p)
   const maxFiles = req.maxFiles > 0 ? req.maxFiles : MAX_PLAN_FILES
   if (p.files.length > maxFiles) {
     return yield* new RefusedError({

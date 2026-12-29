@@ -36,7 +36,6 @@ test.each([
   ["an archive", [file("a.zip")], textOnly, "Choose a PDF, a Word, Excel or PowerPoint file"],
   ["an empty file", [file("a.txt", "")], textOnly, "nonempty"],
   ["a text file over 128 KiB", [file("a.txt", "x".repeat(128 * 1024 + 1))], textOnly, "nonempty file under"],
-  ["over 256 KiB of text", ["a", "b", "c"].map((n) => file(`${n}.txt`, "x".repeat(100_000))), textOnly, "256 KiB"],
   ["bytes that are not UTF-8", [file("a.txt", new Uint8Array([0xff, 0xfe, 0x41]))], textOnly, "UTF-8"],
   ["a NUL byte", [file("a.txt", "a\0b")], textOnly, "binary"],
   ["five files", [1, 2, 3, 4, 5].map((n) => file(`${n}.txt`)), textOnly, "up to 4"]
@@ -54,4 +53,11 @@ test("the file picker offers what the model reads", () => {
   expect(attachmentAccept(textOnly)).not.toContain("image/")
   expect(attachmentAccept(vision)).toContain("image/png")
   expect(attachmentAccept({ inputs: [] })).toBe("")
+})
+
+test("of files over 256 KiB of text together, those that fit are attached and the rest named", async () => {
+  const files = ["a", "b", "c"].map((n) => file(`${n}.txt`, "x".repeat(100_000)))
+  const { added, notes } = await readAttachments(files, textOnly, [])
+  expect(added.map((a: { name: string }) => a.name)).toEqual(["a.txt", "b.txt"])
+  expect(notes).toEqual(["c.txt wasn’t attached. Text attachments must total 256 KiB or less."])
 })

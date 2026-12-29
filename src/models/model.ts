@@ -7,6 +7,7 @@
  * backend runs a model is decided per device by the backends.
  */
 import { Result, Schema } from "effect"
+import { badName, NEW_NAMES, type NameRules } from "../shared/fileName.ts"
 import { isObject } from "../shared/guards.ts"
 import { marshal, marshalIndent } from "../shared/json.ts"
 import {
@@ -196,32 +197,29 @@ export const TASKS: ReadonlyArray<string> = [
 
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/
 
-/** Whether s is a valid model or variant id. */
-export const validId = (s: string): boolean => ID_RE.test(s)
+/** Whether s is a valid model or variant id. A model's is also the name of its directory. */
+export const validId = (s: string, rules: NameRules = NEW_NAMES): boolean => ID_RE.test(s) && rules.allows(s)
 
-/** Checks the structure, not the facts: the problem, or undefined when the model is valid. */
-export const validate = (m: Model): string | undefined => {
-  if (!validId(m.id)) return `model id ${quoted(m.id)} must be lowercase letters, digits, '.', '_' or '-'`
+/**
+ * Checks the structure, not the facts: the problem, or undefined when the model is valid. A model that is
+ * already here is held to NAMES_HERE.
+ */
+export const validate = (m: Model, rules: NameRules = NEW_NAMES): string | undefined => {
+  if (!validId(m.id, rules)) return `model id ${quoted(m.id)} must be lowercase letters, digits, '.', '_' or '-'`
   if (m.tasks.length === 0) return "a model needs at least one task"
   for (const t of m.tasks) if (!TASKS.includes(t)) return `unknown task ${quoted(t)}`
   if (m.variants.length === 0) return "a model needs at least one variant"
   const seen = new Set<string>()
   for (const v of m.variants) {
-    if (!validId(v.id) || seen.has(v.id)) return `variant id ${quoted(v.id)} is invalid or repeated`
+    if (!validId(v.id, rules) || seen.has(v.id)) return `variant id ${quoted(v.id)} is invalid or repeated`
     seen.add(v.id)
     if (v.artifacts.length === 0) return `variant ${v.id} has no artifacts`
-    const names = new Set<string>()
+    const bad = badName(
+      v.artifacts.map((a) => a.filename),
+      rules
+    )
+    if (bad !== undefined) return `variant ${v.id}: artifact filename ${quoted(bad)} is invalid or repeated`
     for (const a of v.artifacts) {
-      if (
-        a.filename === "" ||
-        /[/\\]/.test(a.filename) ||
-        a.filename === "." ||
-        a.filename === ".." ||
-        names.has(a.filename)
-      ) {
-        return `variant ${v.id}: artifact filename ${quoted(a.filename)} is invalid or repeated`
-      }
-      names.add(a.filename)
       if (a.source.url !== "" && a.source.url.includes("@")) {
         return `variant ${v.id}: URLs must not embed credentials; use an auth profile`
       }

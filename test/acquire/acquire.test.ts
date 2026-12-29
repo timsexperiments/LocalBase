@@ -232,6 +232,41 @@ describe.each<[string, string, Uint8Array]>([
   })
 })
 
+describe("a file name that could be a path", () => {
+  const STARTUP = "a\\..\\..\\..\\..\\..\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\x.gguf"
+
+  test.each<[string, ReadonlyArray<string>]>([
+    ["leads elsewhere on Windows", ["model.safetensors", STARTUP]],
+    ["is a device there", ["model.safetensors", "nul.json"]],
+    ["is another's in another case", ["model.safetensors", "sub/Model.safetensors"]],
+    ["is one of a split set's", ["x\\y-00001-of-00002.gguf", "x\\y-00002-of-00002.gguf"]]
+  ])("is refused before anything is fetched when it %s", async (_, names) => {
+    const siblings = names.map((rfilename) => ({ rfilename, size: 4 }))
+    const hub = serve(() => Response.json({ sha: "1".repeat(40), pipeline_tag: "text-generation", siblings }))
+    setEnv({ HF_ENDPOINT: hub.url })
+    const root = tempDir()
+    expect((await failureOf(resolve(root, { source: "hf:org/m" })))?.message).toContain("can't save safely")
+    expect([hub.requests.length, filesUnder(root)]).toEqual([1, []])
+  })
+
+  test("is refused again before a plan is carried out: nothing is written, and no file there is deleted", async () => {
+    const source = serveFile(WEIGHTS)
+    const root = tempDir()
+    const plan = await run(resolve(root, from(`${source.url}/m.gguf`)))
+    const asked = source.requests.length
+    const beside = join(root, "models", ".staging", "kept.gguf")
+    fs.mkdirSync(join(root, "models", ".staging"), { recursive: true })
+    fs.writeFileSync(beside, "someone else's")
+    const before = filesUnder(root)
+    for (const filename of ["../kept.gguf", STARTUP, "..", "kept.gguf:x"]) {
+      plan.files[0]!.filename = filename
+      expect((await failureOf(importPlan(root, plan)))?.message).toContain("can't save safely")
+    }
+    expect([filesUnder(root), source.requests.length]).toEqual([before, asked])
+    expect(fs.readFileSync(beside, "utf8")).toBe("someone else's")
+  })
+})
+
 describe("imports keep to public addresses", () => {
   test("whatever the address is written as, confirmed or not", async () => {
     const local = serveFile(WEIGHTS)

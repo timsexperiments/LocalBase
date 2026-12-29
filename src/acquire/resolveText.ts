@@ -11,7 +11,11 @@ export const SHARD_RE = /^([^\n]*)-(\d{5})-of-(\d{5})\.gguf$/
 export const SHA256_RE = /^[0-9a-f]{64}$/
 const FILENAME_CLEAN = /[^A-Za-z0-9._-]+/g
 
-/** Never fetched: repository code and pickled weights, which execute code when loaded by some tools. */
+/**
+ * Never fetched: repository code, pickled weights, which execute code when loaded by some tools, and what
+ * Windows runs when it is opened. It isn't a list of what is allowed, because weights come under any name:
+ * ONNX tensors kept outside their graph often have no extension at all.
+ */
 const REFUSED_EXT = [
   ".py",
   ".pyc",
@@ -25,7 +29,9 @@ const REFUSED_EXT = [
   ".so",
   ".dylib",
   ".dll",
-  ".ipynb"
+  ".ipynb",
+  ...[".com", ".scr", ".pif", ".cpl", ".msi", ".msp", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse"],
+  ...[".wsf", ".wsh", ".hta", ".lnk", ".url", ".reg", ".jar"]
 ]
 
 /** The suffix from the final dot of the last element, or "". */
@@ -57,8 +63,8 @@ export const lowerCase = (s: string): string => {
 export const deriveId = (raw: string): string => {
   let s = lowerCase(raw)
   if (s.endsWith(".gguf")) s = s.slice(0, -5)
-  s = s.replace(FILENAME_CLEAN, "-").replace(/^[-._]+|[-._]+$/g, "")
-  return s.length > 100 ? s.slice(0, 100) : s
+  s = s.replace(FILENAME_CLEAN, "-").replace(/^[-._]+/, "")
+  return s.slice(0, 100).replace(/[-._]+$/, "")
 }
 
 export const base = (p: string): string => {

@@ -70,7 +70,7 @@ import s_chat_picker from "../../assets/web/static/js/chat-picker.js" with { typ
 import s_chat_saving from "../../assets/web/static/js/chat-saving.js" with { type: "file" }
 import s_chat_replay from "../../assets/web/static/js/chat-replay.js" with { type: "file" }
 import s_chat_stream from "../../assets/web/static/js/chat-stream.js" with { type: "file" }
-import s_chat_copy from "../../assets/web/static/js/chat-copy.js" with { type: "file" }
+import s_chat_request from "../../assets/web/static/js/chat-request.js" with { type: "file" }
 import s_chat_run from "../../assets/web/static/js/chat-run.js" with { type: "file" }
 import s_chat_compact from "../../assets/web/static/js/chat-compact.js" with { type: "file" }
 import s_chat_media from "../../assets/web/static/js/chat-media.js" with { type: "file" }
@@ -99,6 +99,7 @@ import s_pdfjs_cmaps from "../../assets/web/static/vendor/pdfjs-cmaps-6.5.438.gz
 import s_pdfjs_jbig2 from "../../assets/web/static/vendor/pdfjs-6.5.438/jbig2_nowasm_fallback.js" with { type: "file" }
 import s_pdfjs_openjpeg from "../../assets/web/static/vendor/pdfjs-6.5.438/openjpeg_nowasm_fallback.js" with { type: "file" }
 import s_pdfjs_scans_license from "../../assets/web/static/vendor/pdfjs-scans-LICENSE" with { type: "file" }
+import s_read_recording from "../../assets/web/static/js/read-recording.js" with { type: "file" }
 import s_read_picture from "../../assets/web/static/js/read-picture.js" with { type: "file" }
 import s_pdfjs_license from "../../assets/web/static/vendor/pdfjs-LICENSE" with { type: "file" }
 import s_pdfjs_cmaps_license from "../../assets/web/static/vendor/pdfjs-cmaps-LICENSE" with { type: "file" }
@@ -106,6 +107,7 @@ import s_chat_refusal from "../../assets/web/static/js/chat-refusal.js" with { t
 import s_chat_tools from "../../assets/web/static/js/chat-tools.js" with { type: "file" }
 import s46 from "../../assets/web/static/js/picture.js" with { type: "file" }
 import s47 from "../../assets/web/static/js/record.js" with { type: "file" }
+import s_chat_continue from "../../assets/web/static/js/chat-continue.js" with { type: "file" }
 import s_chat_context from "../../assets/web/static/js/chat-context.js" with { type: "file" }
 import t_admin from "../../assets/web/templates/admin.html" with { type: "text" }
 import t_backends from "../../assets/web/templates/backends.html" with { type: "text" }
@@ -193,9 +195,9 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/chat-picker.js", s_chat_picker],
   ["js/chat-saving.js", s_chat_saving],
   ["js/chat-compact.js", s_chat_compact],
-  ["js/chat-copy.js", s_chat_copy],
   ["js/chat-stream.js", s_chat_stream],
   ["js/chat-replay.js", s_chat_replay],
+  ["js/chat-request.js", s_chat_request],
   ["js/chat-run.js", s_chat_run],
   ["js/chat-media.js", s_chat_media],
   ["js/chat-backup.js", s_chat_backup],
@@ -215,12 +217,14 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/office-powerpoint.js", s_office_powerpoint],
   ["js/document-pdf.js", s_document_pdf],
   ["js/read-picture.js", s_read_picture],
+  ["js/read-recording.js", s_read_recording],
   ["js/document-pdf-worker.js", s_document_pdf_worker],
   ["js/promise-with-resolvers.js", s_promise_with_resolvers],
   ["js/document-password.js", s_document_password],
   ["js/chat-refusal.js", s_chat_refusal],
   ["js/chat-tools.js", s_chat_tools],
   ["js/chat-context.js", s_chat_context],
+  ["js/chat-continue.js", s_chat_continue],
   ["vendor/PINS", s43],
   ["vendor/htmx-2.0.10.min.js", s44],
   ["vendor/htmx-LICENSE", s45],

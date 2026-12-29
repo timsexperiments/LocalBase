@@ -126,13 +126,22 @@ export function goingOn({ text, reasoning = "", rest }, context) {
   return { messages: whole.messages, last: { role: "assistant", content: whole.text, ...(thoughts ? { reasoning_content: thoughts } : {}) } };
 }
 
+const fixedOverhead = (chat, instructions, context) => toolOverhead + estimateTextTokens(instructions) + (chat.own ? ownRoom(context) : 0);
+
+/** How much of a message one file may take: what fits beside the instructions and tools, less some for the questions after it. */
+export const roomForFile = ({ chat, model, instructions, storage }) => {
+  const context = contextWindow(storage, model);
+  const budget = promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens);
+  return Math.floor((budget - fixedOverhead(chat, instructions, context)) * 0.8);
+};
+
 /**
  * What to fold of a chat before its next message. Room is always kept for the tools and the system message, and
  * for `from`, a reply that is gone on with.
  */
 export const planFor = ({ chat, model, instructions, context, from, ...given }) => planCompaction({
   ...given,
-  overhead: toolOverhead + estimateTextTokens(instructions) + (chat.own ? ownRoom(context) : 0) + (from ? estimateTextTokens(from.text) : 0),
+  overhead: fixedOverhead(chat, instructions, context) + (from ? estimateTextTokens(from.text) : 0),
   budget: promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens),
 });
 

@@ -6,8 +6,8 @@ import {
   phaseLabel, showVersion, steerAbortReason, titleFrom, touch, versionsOf, visibleMessages,
 } from "./chat-core.js";
 import * as store from "./chat-store.js";
-import { attachmentAccept, chatRequestError } from "./attachments.js";
-import { build, parse } from "./markdown.js";
+import { attachmentAccept } from "./attachments.js";
+import { showMarkdown } from "./markdown.js";
 import { SessionRequiredError, api, jsonRequest, modelGenerationSettings } from "./tools.js";
 import * as runs from "./runs.js";
 
@@ -519,7 +519,7 @@ function chips(attachments, remove) {
     info.className = "grid min-w-0";
     const name = document.createElement("span");
     name.className = "truncate font-semibold";
-    const [, file, how] = /^(.*?)(?: \((read from a scan)\))?$/s.exec(a.name); // chat-files.js adds it
+    const [, file, how] = /^(.*?)(?: \((read from a scan|transcript)\))?$/s.exec(a.name); // chat-files.js adds it
     name.textContent = file;
     name.title = a.name;
     const size = document.createElement("span");
@@ -534,7 +534,20 @@ function chips(attachments, remove) {
 }
 
 let media; // chat-media.js, once a tool has made something
+/** A message, or only its words if it can't be shown: one must never cost the chat, or the list of chats. */
 function messageNode(m) {
+  try {
+    return drawMessage(m);
+  } catch (e) {
+    console.warn(e);
+    const article = document.createElement("article");
+    article.dataset.id = m.id;
+    article.className = "whitespace-pre-wrap wrap-anywhere";
+    article.append(heading(m.role === "user" ? "You" : "Reply"), m.text ?? "");
+    return article;
+  }
+}
+function drawMessage(m) {
   const article = document.createElement("article");
   article.dataset.id = m.id;
   if (m.role === "user") {
@@ -581,7 +594,7 @@ function messageNode(m) {
   }
   const body = document.createElement("div");
   body.dataset.key = body.className = "reply";
-  body.append(...build(parse(text), codeBlock));
+  showMarkdown(body, text, codeBlock);
   article.append(body);
   for (const a of m.artifacts ?? []) article.append(media.artifactNode(a));
   if (m.pending) {
@@ -922,7 +935,7 @@ function tooMany() {
 
 async function send(text) {
   const chat = active;
-  await filesReady;
+  const [request] = await Promise.all([import("./chat-request.js").catch(() => {}), filesReady]);
   if (chat !== active) return false;
   const work = liveHere();
   if (work && !work.answer) return false;
@@ -935,7 +948,8 @@ async function send(text) {
   const replaced = editing ? conversation.messages.indexOf(editing) : -1;
   let problem;
   try {
-    problem = chatRequestError([...(replaced < 0 ? conversation.messages : conversation.messages.slice(0, replaced)), user], model);
+    if (!request) throw new Error("LocalBase can’t be reached. Send the message again in a moment.");
+    problem = request.chatRequestError([...(replaced < 0 ? conversation.messages : conversation.messages.slice(0, replaced)), user], model);
   } catch (e) {
     problem = e.message;
   }
@@ -1080,11 +1094,16 @@ async function attach(files) {
       mine.abort();
       input.focus();
     });
-    const { added, notes } = await readAttachments(files, model, draft, { retained, models, signal: mine.signal, onProgress });
+    const { added, notes } = await readAttachments(files, model, draft, {
+      retained, models, signal: mine.signal, onProgress,
+      hears: dictateButton?.dataset.model,
+      chat: { chat: active, storage, instructions: instructionsOf(active) },
+    });
     if (mine !== reading) return;
     draft = [...draft, ...added];
-    announce(`Attached ${added.map((a) => a.name).join(", ")}`);
     for (const note of notes) warn(note);
+    // Last and as one, because an announcement takes the place of the one before.
+    announce([`Attached ${added.map((a) => a.name).join(", ")}.`, ...notes].join(" "));
   } catch (e) {
     if (!mine.signal.aborted) showError(e instanceof Error ? e.message : "Could not read the files. Choose them again.");
   } finally {
@@ -1448,9 +1467,9 @@ async function reattach(run, conversation, answer) {
 
 /** A new chat with this one's words and files up to a reply, so another direction leaves it as it is. */
 async function continueInNew(last) {
-  await filesReady;
   const from = active;
-  const chat = (await import("./chat-copy.js")).copyUpTo(last, from, fresh());
+  const [{ continued }] = await Promise.all([import("./chat-continue.js"), filesReady]);
+  const chat = continued(from, last, fresh());
   conversations.unshift(chat);
   save(chat);
   open(chat.id);
