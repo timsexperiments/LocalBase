@@ -446,13 +446,122 @@ describe("going on from a reply that ran out of room", () => {
     }
     const old = ["a", "one ", "room", false, undefined]
 
-    test("leaves the one before when it brought nothing", async () => {
-      expect(await looked({ ...PLAIN, arriving: "a" }, () => [])).toEqual({ kept: [old], shown: "a" })
+    test.each([
+      ["nothing", "one "],
+      ["more", "one tw"]
+    ])("is interrupted when it brought %s", async (_, text) => {
+      const { kept, shown } = await looked({ ...PLAIN, text, arriving: "a" }, () => [])
+      expect([kept, shown]).toEqual([[old, ["b", text, undefined, true, undefined]], "b"])
     })
 
-    test("is interrupted when it brought more", async () => {
-      const { kept, shown } = await looked({ ...PLAIN, text: "one tw", arriving: "a" }, () => [])
-      expect([kept, shown]).toEqual([[old, ["b", "one tw", undefined, true, undefined]], "b"])
+    const textsOf = (all: Array<any>) => all.slice(1).map((m) => [m.id, m.text, !!m.interrupted])
+    const keptTexts = () => textsOf(databases.rows(DATABASE, "chats").get("c").messages)
+
+    test("keeps the whole answer of a tab that had no room to save it", async () => {
+      databases = new FakeDatabases()
+      const full = Object.assign(new MemoryStorage(), {
+        setItem: () => {
+          throw quota()
+        }
+      })
+      globals({ indexedDB: databases, localStorage: new MemoryStorage(), sessionStorage: full })
+      await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT])])
+      const goOn = Promise.withResolvers<void>()
+      const runs = {
+        ...scripts[0]!.runs,
+        supported: async () => true,
+        list: async () => [],
+        dismiss: async () => {},
+        response: async () => {
+          await goOn.promise
+          return events(delta({ content: "two" }), ended("stop"), "[DONE]")
+        }
+      }
+      const locks = lockManager()
+      const open = async ({ store }: any) => {
+        const page = openPage(store, core, runs, { locks: locks.of({}) }, await store.loadChats(), () => {})
+        store.onOtherTab(({ id }: any) => void page.sync(id).catch(() => {}))
+        return page
+      }
+      const first = await open(scripts[0]!)
+      void first.retry(first.chat, true)
+      await turns(40)
+      const second = await open(scripts[1]!)
+      databases.refuse = quota
+      goOn.resolve()
+      await turns(80)
+      const id = first.chat.messages.at(-1).id
+      expect([textsOf(first.chat.all), keptTexts()]).toEqual([
+        [[id, "one two", false]],
+        [
+          ["a", "one ", false],
+          [id, "one ", false]
+        ]
+      ])
+
+      databases.refuse = undefined
+      await second.collect()
+      await turns(80)
+      await first.save(first.chat)
+      await turns(80)
+      const whole = [[id, "one two", false]]
+      const { chats } = await scripts[1]!.store.loadChats() // as after a reload
+      expect([first.chat.all, second.chat.all, chats[0].all].map(textsOf)).toEqual([whole, whole, whole])
+    })
+
+    /** A page that opened while the last reply was arriving, and what the runs are, asked for the nth time. */
+    const opened = async (list: (asked: number) => Array<object>) => {
+      databases = new FakeDatabases()
+      globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+      const last = { ...PLAIN, arriving: "a" }
+      await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT, last])])
+      const { store, runs: real } = scripts[0]!
+      let asked = 0
+      const runs = {
+        ...real,
+        supported: async () => true,
+        list: async () => list(++asked),
+        dismiss: async () => {},
+        response: async ({ onEnd }: any) => {
+          onEnd({ id: "r", status: "completed" })
+          return events(delta({ content: "two" }), ended("stop"), "[DONE]")
+        }
+      }
+      return openPage(store, core, runs, { locks: lockManager().of({}) }, await store.loadChats(), () => {})
+    }
+
+    test("stays as it is while what is kept can't be read, and another tab's answer stays too", async () => {
+      const page = await opened((asked) => {
+        if (asked === 2) {
+          databases.shut = new Error("Can't be opened.")
+          databases.drop(true)
+        }
+        return []
+      })
+      const row = databases.rows(DATABASE, "chats").get("c")
+      Object.assign(row.messages[2], { text: "one two", at: 9, arriving: undefined })
+      await page.collect()
+      await turns(80)
+      expect(page.chat.all[2]).toMatchObject({ text: "one ", arriving: "a" })
+      databases.shut = undefined
+      await page.save(page.chat)
+      const both = [
+        ["a", "one ", false],
+        ["b", "one two", false]
+      ]
+      expect([keptTexts(), textsOf(page.chat.all)]).toEqual([both, both])
+    })
+
+    test("is whole once its run is listed after all", async () => {
+      const place = { conversation: "c", answer: "b", from: "a", began: 7, had: [4, 3] }
+      const page = await opened((asked) => (asked > 2 ? [{ id: "r", status: "completed", place }] : []))
+      for (let i = 0; i < 2; i++) {
+        await page.collect()
+        do await turns(40)
+        while (page.live.size)
+      }
+      const whole = [["b", "one two", false]]
+      expect([keptTexts(), textsOf(page.chat.all)]).toEqual([whole, whole])
     })
 
     test.each(["", "half"])("is interrupted also as a reply of its own, with %j", async (text) => {
