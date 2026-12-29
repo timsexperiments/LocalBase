@@ -134,6 +134,10 @@ export function parseChat(c, updated = 0) {
   return chat;
 }
 
+/** Thoughts of a length to keep: the start, to read, or the end when an answer is still to be made of them. */
+const keptThoughts = ({ text, reasoning, cut }) => (reasoning.length <= reasoningLimit ? reasoning
+  : cut && !text ? `…${reasoning.slice(-reasoningLimit)}` : `${reasoning.slice(0, reasoningLimit)}…`);
+
 /** The stored form: text, and which files it had. Not the files, made media or credentials. */
 export function storedChat(c) {
   return {
@@ -144,7 +148,7 @@ export function storedChat(c) {
       ...pick(m, ["id", "role", "text", "parent", "pick", "at", "interrupted", "cut", "attachmentsMissing"]),
       ...(m.attachments?.length ? { attachments: m.attachments.map(parseFileRef) } : {}),
       ...(m.web ? { web: webOf(m.web) } : {}),
-      ...(m.reasoning ? { reasoning: m.reasoning.length > reasoningLimit ? `${m.reasoning.slice(0, reasoningLimit)}…` : m.reasoning } : {}),
+      ...(m.reasoning ? { reasoning: keptThoughts(m) } : {}),
     })),
   };
 }

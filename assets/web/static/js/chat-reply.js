@@ -72,11 +72,13 @@ export function usualSearch(chats) {
 /**
  * What to say of a reply that stopped before its end, and what can be done: {line, goOn, plain}, goOn being the
  * label of the button that goes on from it, and `plain` that answering without thinking would help. Undefined
- * for a reply with nothing to say.
+ * for a reply with nothing to say. One that used tools can't go on once what they said is gone: the model would
+ * make it up.
  */
 export function cutNote(m, { chat, models }) {
-  const goOn = m.text ? "Continue" : m.reasoning ? "Answer now" : undefined;
-  if (m.interrupted) return m.text ? { goOn } : undefined;
+  const forgot = !m.rest && (m.web?.steps.length || m.artifacts?.length);
+  const goOn = forgot ? undefined : m.text ? "Continue" : m.reasoning ? "Answer now" : undefined;
+  if (m.interrupted) return m.text && goOn ? { goOn } : undefined;
   if (!m.cut) return undefined;
   const model = models.find((x) => x.id === chat.model);
   const set = modelGenerationSettings(chat.settings ?? {}, chat.model).llm.max_tokens;

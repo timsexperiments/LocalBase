@@ -21,7 +21,7 @@ const defaultPost = (body, signal) => api("/v1/chat/completions", jsonRequest(bo
  * (default: directly; Chat runs it detached).
  *
  * options.goOn (chat-context.js goingOn) goes on from a reply that stopped early: append gets only what is new.
- * options.cut({messages, text, reasoning, limits, counts}) is told of a reply that ran out of room, with what it
+ * options.cut({did, text, reasoning, limits, counts}) is told of a reply that ran out of room, with what it
  * did before its last words, and those. options.think has a model that can switch think first, or not.
  */
 export async function runChat(options) {
@@ -74,7 +74,7 @@ export async function runChat(options) {
     const text = (start?.content ?? "") + content;
     if (end === "length") {
       // A call it was writing is only half there, so it doesn't run.
-      options.cut?.({ messages: [...result], text, reasoning: (start?.reasoning_content ?? "") + thoughts, limits, counts });
+      options.cut?.({ did: [...result], text, reasoning: (start?.reasoning_content ?? "") + thoughts, limits, counts });
       return text ? [...result, { role: "assistant", content: text }] : result;
     }
     // Nine alphanumeric characters work with strict chat templates; the UI owns both sides of each tool call.

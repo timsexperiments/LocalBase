@@ -640,7 +640,7 @@ function drawMessage(m) {
   return article;
 }
 
-const canRetry = (m) => !liveHere() && m === active.messages.at(-1) && !(waiting.has(active.id) && isEmpty(m));
+const canRetry = (m) => !liveHere() && m === active.messages.at(-1) && !waiting.has(active.id);
 // What chat-reply.js needs of this page.
 const page = {
   models, permissions, web: webState,
@@ -1145,8 +1145,8 @@ async function elsewhere(chat) {
  */
 async function reply(conversation, model, instead, from) {
   let history = [...conversation.messages];
-  const { text = "", reasoning, web: found, artifacts, cut: was } = from ?? {};
-  const answer = { id: uuid(), role: "assistant", text, reasoning, web: structuredClone(found), artifacts, cut: was, pending: true };
+  const { text = "", reasoning, web: found, artifacts, at: began } = from ?? {};
+  const answer = { id: uuid(), role: "assistant", text, reasoning, web: structuredClone(found), artifacts, pending: true };
   const nothing = () => (from ? answer.text === text && answer.reasoning === reasoning && answer.web?.steps.length === found?.steps.length : isEmpty(answer));
   let cut;
   addMessage(conversation, answer);
@@ -1243,9 +1243,8 @@ async function reply(conversation, model, instead, from) {
       context: sizes.contextWindow(storage, model),
       goOn: from && sizes.goingOn(from, sizes.contextWindow(storage, model)),
       think: sizes.thinks(conversation, model),
-      cut({ limits, counts, ...rest }) {
-        answer.rest = rest;
-        cut = sizes.cutOf({ storage, model, messages: history, text: answer.text, limits, counts });
+      cut(how) {
+        cut = sizes.cutOf({ storage, model, messages: history, answer, ...how });
       },
       preferences: conversation.settings,
       instructions: instructionsOf(conversation),
@@ -1320,7 +1319,7 @@ async function reply(conversation, model, instead, from) {
     clearInterval(tick);
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
-    settle(conversation, work, cut, from);
+    settle(conversation, work, cut, from, began);
     if (outcome === "Reply finished" && conversation === active) offerSaving().catch(() => {});
     if (outcome && (outcome !== "Reply failed" || conversation !== active)) announce(conversation === active ? outcome + (extra?.said(answer, page) ?? "") : `${outcome} in ${conversation.title}`);
     // Pick up model changes made elsewhere after each send.
@@ -1348,9 +1347,10 @@ const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifac
 
 /**
  * The work of a chat has ended. A message that steered it may have started the next already. `cut` says that its
- * answer ran out of room, and `from` is the one it went on from.
+ * answer ran out of room. `from` is the one it went on from, which goes unless that has changed since `began`, the
+ * time it had ended: then another tab was still getting it.
  */
-function settle(conversation, work, cut, from) {
+function settle(conversation, work, cut, from, began) {
   if (live.get(conversation.id) === work) live.delete(conversation.id);
   const { answer } = work;
   if (answer) {
@@ -1358,7 +1358,7 @@ function settle(conversation, work, cut, from) {
     answer.cut = cut;
     delete answer.pending;
     delete answer.pendingText;
-    if (from && conversation.all.includes(answer)) dropMessage(conversation, from, answer);
+    if (began && from?.at === began && conversation.all.includes(answer)) dropMessage(conversation, from, answer);
   }
   // A tab that waits for this reply finds it saved.
   save(conversation).finally(() => {
@@ -1377,7 +1377,7 @@ function settle(conversation, work, cut, from) {
 // Where a run's "Generating…" pill returns to, and what re-attaching fills.
 // had is how much of the answer was there before the run.
 function placeOf(conversation, answer, from) {
-  return { href: `/app/chat?conversation=${conversation.id}`, label: conversation.title, conversation: conversation.id, answer: answer.id, from: from?.id, had: [answer.text.length, answer.reasoning?.length ?? 0] };
+  return { href: `/app/chat?conversation=${conversation.id}`, label: conversation.title, conversation: conversation.id, answer: answer.id, from: from?.id, began: from?.at, had: [answer.text.length, answer.reasoning?.length ?? 0] };
 }
 
 // Finds the replies that were running or finished while this page was away: the open chat's first, and
@@ -1457,7 +1457,7 @@ async function reattach(run, conversation, answer) {
   if (error) fail(conversation, () => ended?.status === "interrupted" && answer.text
     ? showError(error.message)
     : showFailure(error, () => retry(conversation)));
-  settle(conversation, work, cut, from);
+  settle(conversation, work, cut, from, run.place.began);
   if (ended) {
     collected.add(answer.id);
     runs.dismiss(run.id).catch(() => {});
@@ -1480,7 +1480,8 @@ async function continueInNew(last) {
 /** Another answer to the last message. The one there is stays, as an earlier version, or is gone on from. */
 async function retry(conversation, goOn) {
   await filesReady;
-  if (liveHere() || conversation !== active || tooMany()) return;
+  if (await elsewhere(conversation)) render(follow);
+  if (liveHere() || waiting.has(conversation.id) || conversation !== active || tooMany()) return;
   errorBox.replaceChildren();
   const model = readyModel(conversation);
   if (!model) return;

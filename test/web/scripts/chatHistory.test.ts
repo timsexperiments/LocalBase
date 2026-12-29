@@ -29,6 +29,19 @@ describe("a saved chat", () => {
     expect(reread(chatOf([message("1", "user", "hi")], { think: "yes" })).think).toBeUndefined()
   })
 
+  test("keeps the end of long thoughts that an answer is still to be made of, and else their start", () => {
+    const reasoning = `first ${"x".repeat(60_000)} so: 4`
+    const kept = (more: object) => {
+      const once = reread(chatOf([message("1", "assistant", "", { reasoning, ...more })]))
+      const [{ reasoning: back }] = reread(once).all
+      expect([back.length, once.all[0].reasoning]).toEqual([20_001, back])
+      return [back.startsWith("first"), back.endsWith("so: 4")]
+    }
+    expect(kept({ cut: "room" })).toEqual([false, true])
+    expect(kept({ cut: "room", text: "It is" })).toEqual([true, false])
+    expect(kept({})).toEqual([true, false])
+  })
+
   test("comes back with every version, and names its files without their content", () => {
     const attached = message("1", "user", "see", { attachments: [{ ...file, url: "data:secret" }], extra: "x" })
     const chat = chatOf([], { pinned: true, extra: "x" })

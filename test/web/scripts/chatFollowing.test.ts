@@ -19,11 +19,13 @@ const DATABASE = "localbase.chats.ann"
 /** The parts of chat.js under test, as they are in the file. A name that is gone from it is an error. */
 const source = readFileSync(new URL("../../../assets/web/static/js/chat.js", import.meta.url), "utf8")
 const parts = [
-  ...["saidWhy", "lockName", "watched", "maxLive", "isEmpty", "collected"].map((name) => [`const ${name} =`, "\n"]),
-  ...["save", "sync", "watch", "elsewhere", "reply", "settle", "placeOf", "collect", "reattach", "fail"].map((name) => [
-    source.includes(`\nasync function ${name}(`) ? `async function ${name}(` : `function ${name}(`,
-    "\n}\n"
-  ])
+  ...["saidWhy", "lockName", "watched", "maxLive", "isEmpty", "canRetry", "collected"].map((name) => [
+    `const ${name} =`,
+    "\n"
+  ]),
+  ...["save", "sync", "watch", "elsewhere", "reply", "settle", "placeOf", "collect", "reattach", "retry", "fail"].map(
+    (name) => [source.includes(`\nasync function ${name}(`) ? `async function ${name}(` : `function ${name}(`, "\n}\n"]
+  )
 ].map(([head, end]) => {
   const from = source.indexOf(`\n${head}`)
   if (from < 0) throw new Error(`chat.js has no "${head}"`)
@@ -39,16 +41,17 @@ const startPage = new Function(
   "loadReplay",
   "streamText",
   `"use strict";
-  const { addMessage, chatContext, dropMessage, interruptReply, phaseLabel, steerAbortReason, touch } = core;
+  const { addMessage, branchAt, chatContext, dropMessage, interruptReply, phaseLabel, steerAbortReason, touch } = core;
   const nothing = () => {}, uuid = () => crypto.randomUUID();
   const render = nothing, renderConversations = nothing, rerenderMessage = nothing, openFiles = nothing, setBusy = nothing;
   const scrollToEnd = nothing, announce = nothing, warn = nothing, loadCatalog = nothing, offerSaving = async () => {};
   const setInterval = nothing, clearInterval = nothing, requestAnimationFrame = nothing, cancelAnimationFrame = nothing;
   const CSS = { escape: String }, list = { querySelector: nothing }, storage = undefined, catalog = [], permissions = [];
-  const showError = say, showFailure = (e) => say(e.message), retry = nothing;
+  const showError = say, showFailure = (e) => say(e.message);
+  const filesReady = undefined, tooMany = nothing, used = nothing, readyModel = () => ({ id: "m" }), errorBox = { replaceChildren: nothing };
   const post = nothing, media = undefined, mediaUrls = [], isRefusal = () => false;
   const loadExtra = async () => {}, extra = { withoutCalls: (messages) => messages, said: () => "" }, page = {};
-  const contextSizes = async () => ({ contextWindow: nothing, overflowContext: nothing, planFor: nothing, thinks: nothing, goingOn: nothing, cutOf: () => "room" });
+  const contextSizes = async () => ({ contextWindow: nothing, overflowContext: (why) => why === "Too long." && 4096, learnContext: nothing, planFor: nothing, thinks: nothing, goingOn: nothing, cutOf: () => "room" });
   const instructionsOf = nothing, canChat = true, taken = new Set(), SessionRequiredError = class {};
   const runChat = async ({ post, signal, append, reasoning, cut }) =>
     streamText(await post({}, signal), append, reasoning, (why) => why === "length" && cut({}));
@@ -57,7 +60,7 @@ const startPage = new Function(
   let conversations = loaded.chats, persistent = loaded.saving, active = conversations[0], follow = true;
   const select = nothing, show = nothing, liveHere = () => live.get(active.id);
   ${parts.join("\n")}
-  return { chat: active, live, save, reply, collect, sync };`
+  return { chat: active, live, save, reply, collect, sync, retry, canRetry };`
 )
 
 const loadReplay = async () => ({ replay })
@@ -418,13 +421,72 @@ describe("going on from a reply that ran out of room", () => {
     expect([kept.text, kept.cut, kept.interrupted, more]).toEqual(["one ", "room", undefined, []])
   })
 
-  test("is found again after a reload, with what was there before", async () => {
+  test("can't be gone on from again once the model has no room for it", async () => {
+    const { kept, more } = await goingOn(() => events({ error: { message: "Too long." } }))
+    expect([kept.text, kept.cut, more]).toEqual(["one ", "full", []])
+  })
+
+  test("isn't touched by a second tab while the first goes on, and what either gets is kept", async () => {
+    databases = new FakeDatabases()
+    globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+    await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT])])
+    const locks = lockManager()
+    const asked = [0, 0]
+    const words = ["two", "2"]
+    const goOn = Promise.withResolvers<void>()
+    const open = async (i: number) => {
+      const { store } = scripts[i]!
+      const runs = {
+        ACTIVE: new Set(),
+        supported: async () => true,
+        list: async () => [],
+        dismiss: async () => {},
+        response: async () => {
+          asked[i]!++
+          if (i === 0) await goOn.promise
+          return events(delta({ content: words[i] }), ended("stop"), "[DONE]")
+        }
+      }
+      const page = openPage(store, core, runs, { locks: locks.of({}) }, await store.loadChats(), () => {})
+      store.onOtherTab(({ id }: any) => void page.sync(id).catch(() => {}))
+      return page
+    }
+    const first = await open(0)
+    void first.retry(first.chat, true)
+    await turns(40)
+    const second = await open(1)
+    const copy = () => second.chat.messages.at(-1)
+    expect([copy().text, copy().cut]).toEqual(["one ", undefined])
+    // Before it has looked who is getting that reply, and after.
+    for (let i = 0; i < 2; i++) await second.retry(second.chat, true)
+    expect([asked, second.canRetry(copy())]).toEqual([[1, 0], false])
+
+    // Even if it acts, as an older version of the page would, the first tab's answer stays.
+    const unfinished = copy()
+    core.branchAt(second.chat, unfinished)
+    await second.reply(second.chat, { id: "m" }, unfinished, unfinished)
+    goOn.resolve()
+    await turns(120)
+    const texts = databases
+      .rows(DATABASE, "chats")
+      .get("c")
+      .messages.slice(1)
+      .map((m: any) => m.text)
+    expect(texts.toSorted()).toEqual(["one 2", "one two"])
+    for (const { chat } of [first, second])
+      expect(chat.all.map((m: any) => m.text).toSorted()).toEqual(["hi", ...texts].toSorted())
+  })
+
+  test.each([
+    ["ran out", "length", "room"],
+    ["is whole", "stop", undefined]
+  ])("is found again after a reload, with what was there before, and %s", async (_, why, cut) => {
     databases = new FakeDatabases()
     globals({ indexedDB: databases, localStorage: new MemoryStorage() })
     const now = { ...CUT, id: "b", text: "one tw", at: undefined }
     await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT, now])])
     const { store } = scripts[0]!
-    const place = { conversation: "c", answer: "b", from: "a", had: [4, 3] }
+    const place = { conversation: "c", answer: "b", from: "a", began: 7, had: [4, 3] }
     const runs = {
       ACTIVE: new Set(),
       supported: async () => true,
@@ -432,7 +494,7 @@ describe("going on from a reply that ran out of room", () => {
       dismiss: async () => {},
       response: async ({ onEnd }: any) => {
         onEnd({ id: "r", status: "completed" })
-        return events(delta({ content: "two" }), ended("stop"), "[DONE]")
+        return events(delta({ content: "two" }), ended(why), "[DONE]")
       }
     }
     const page = openPage(store, core, runs, { locks: lockManager().of({}) }, await store.loadChats(), () => {})
@@ -440,7 +502,7 @@ describe("going on from a reply that ran out of room", () => {
     do await turns(20)
     while (page.live.size)
     const [, ...left] = databases.rows(DATABASE, "chats").get("c").messages
-    expect(left.map((m: any) => [m.id, m.text, m.reasoning, m.cut])).toEqual([["b", "one two", "why", undefined]])
+    expect(left.map((m: any) => [m.id, m.text, m.reasoning, m.cut])).toEqual([["b", "one two", "why", cut]])
   })
 })
 

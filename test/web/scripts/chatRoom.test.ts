@@ -33,7 +33,15 @@ describe("a reply that ran out of room", () => {
   const model = { id: "m", context: 32_768 }
   const cutOf = (more: object) => {
     const storage = new MemoryStorage()
-    const given = { storage, model, messages: [QUESTION], text: "short", limits: { max_tokens: 4096 }, ...more }
+    const given = {
+      storage,
+      model,
+      messages: [QUESTION],
+      answer: { text: "short" },
+      did: [],
+      limits: { max_tokens: 4096 },
+      ...more
+    }
     return [room.cutOf(given), room.contextWindow(storage, model)]
   }
 
@@ -46,23 +54,39 @@ describe("a reply that ran out of room", () => {
 
   test("can't be gone on with when it fills the context by itself", () => {
     const counts = { prompt_n: 96, cache_n: 0, predicted_n: 4000 }
-    expect(cutOf({ counts, text: "x".repeat(14_000) })).toEqual(["full", 4096])
+    expect(cutOf({ counts, answer: { text: "x".repeat(14_000) } })).toEqual(["full", 4096])
   })
 })
 
-describe("what a reply is gone on from", () => {
-  const rest = { messages: [{ role: "tool", tool_call_id: "1", content: "20" }], text: "last words", reasoning: "why" }
+test("what a reply's tools said is kept to go on from, unless it is too much to send again", () => {
+  const restOf = (length: number) => {
+    const answer: any = { text: "It is" }
+    const did = [{ role: "tool", tool_call_id: "1", content: "x".repeat(length) }]
+    room.cutOf({
+      storage: new MemoryStorage(),
+      model: { id: "m", context: 8192 },
+      messages: [QUESTION],
+      answer,
+      limits: {},
+      did,
+      text: "is"
+    })
+    return answer.rest && [answer.rest.did === did, answer.rest.text]
+  }
+  expect([restOf(100), restOf(40_000)]).toEqual([[true, "is"], undefined])
+})
 
-  test("is its last words after what it did, or all its words when that is too much or unknown", () => {
+describe("what a reply is gone on from", () => {
+  const rest = { did: [{ role: "tool", tool_call_id: "1", content: "20" }], text: "last words", reasoning: "why" }
+
+  test("is its last words after what it did, or all its words when that isn't known", () => {
     const answer = { text: "first words. last words", reasoning: "all of it" }
     expect(room.goingOn({ ...answer, rest }, 8192)).toEqual({
-      messages: rest.messages,
+      messages: rest.did,
       last: { role: "assistant", content: "last words", reasoning_content: "why" }
     })
     const whole = { messages: [], last: { role: "assistant", content: answer.text, reasoning_content: "all of it" } }
     expect(room.goingOn(answer, 8192)).toEqual(whole)
-    const large = { ...rest, messages: [{ role: "tool", tool_call_id: "1", content: "x".repeat(40_000) }] }
-    expect(room.goingOn({ ...answer, rest: large }, 8192)).toEqual(whole)
   })
 
   test("keeps the end of long thoughts, and none beside an answer that takes the room", () => {
@@ -131,7 +155,7 @@ describe("one reply", () => {
     ])
     expect(ran).toEqual(["{}"])
     expect(cut).toMatchObject({ text: TABLE, reasoning: "3 it is", counts: { predicted_n: 9 } })
-    expect(cut.messages.map((m: any) => m.role)).toEqual(["assistant", "tool"])
+    expect(cut.did.map((m: any) => m.role)).toEqual(["assistant", "tool"])
     expect(kept.at(-1)).toEqual({ role: "assistant", content: TABLE })
   })
 
@@ -198,6 +222,21 @@ describe("the note on a reply", () => {
     ]
   ])("%s", (_, m, chat, note) => {
     expect(noteOf(m, chat)).toEqual(note)
+  })
+
+  test("offers only to try again once what its tools said is gone, and still says that it ran out", () => {
+    const web = { steps: [{ kind: "page" }], sources: [] }
+    const used = { text: "It costs", cut: "room", web }
+    expect(noteOf(used)).toEqual({ line: stops, goOn: undefined })
+    expect(noteOf({ ...used, rest: { did: [], text: "" } })).toEqual({ line: stops, goOn: "Continue" })
+    expect(noteOf({ ...used, web: { steps: [], sources: [] } })?.goOn).toBe("Continue")
+    expect(noteOf({ text: "It costs", interrupted: true, web })).toBeUndefined()
+    expect(noteOf({ text: "Here it is", cut: "room", artifacts: [{ id: "1" }] })?.goOn).toBeUndefined()
+    expect(noteOf({ reasoning: "hm", cut: "room", web }, { think: "on" })).toEqual({
+      line: thought,
+      goOn: undefined,
+      plain: true
+    })
   })
 
   test("never offers to go on where that can't work, but says why", () => {

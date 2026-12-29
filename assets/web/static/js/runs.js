@@ -239,14 +239,14 @@ export async function response({ create: start, id, after, signal, onRun, onEnd 
 // the output as of the last checkpoint (it replaces what was
 // rendered). As a stream that only appends, it adds what this stream has
 // not delivered yet; when the stream is already ahead of the checkpoint
-// (or differs from it) it adds nothing.
+// (or differs from it) it adds no words. It also says why the model stopped, if it did.
 export function snapshotChunk(run, sent = { content: "", reasoning: "" }) {
   const out = run?.output ?? {};
   const rest = (full = "", had) => (full.startsWith(had) ? full.slice(had.length) : "");
   const content = rest(out.content, sent.content);
   const reasoning = rest(out.reasoning, sent.reasoning);
-  if (!content && !reasoning) return null;
-  return { choices: [{ index: 0, delta: { ...(content ? { content } : {}), ...(reasoning ? { reasoning } : {}) } }] };
+  if (!content && !reasoning && !out.finishReason) return null;
+  return { choices: [{ index: 0, finish_reason: out.finishReason, delta: { ...(content ? { content } : {}), ...(reasoning ? { reasoning } : {}) } }] };
 }
 
 // A request that reached a model while someone unloaded it.

@@ -104,26 +104,28 @@ export const thinks = (chat, model) => (model?.thinks ? chat.think === "on" : un
 
 /**
  * What a reply that ended for want of room can do: "room", go on once it is asked to, or "full", as it fills
- * the context by itself. `counts` are the engine's, which show the real context if that is what ended it.
+ * the context by itself. `counts` are the engine's, which show the real context if that is what ended it. The
+ * answer keeps as `rest` what it is gone on from, unless what its tools said takes too much to be sent again.
  */
-export function cutOf({ storage, model, messages, text, limits, counts }) {
+export function cutOf({ storage, model, messages, answer, limits, counts, ...rest }) {
   const used = (counts?.prompt_n ?? 0) + (counts?.cache_n ?? 0) + (counts?.predicted_n ?? 0);
   if (counts && used && counts.predicted_n < limits.max_tokens) learnContext(storage, model.id, used);
+  const context = contextWindow(storage, model);
+  if (estimateTokens(rest.did) < context / 4) answer.rest = rest;
   const question = messages.findLast(({ role }) => role === "user");
-  const needs = estimateTokens([...(question ? [question] : []), { role: "assistant", content: text }]);
-  return needs > contextWindow(storage, model) * 0.9 ? "full" : "room";
+  const needs = estimateTokens([...(question ? [question] : []), { role: "assistant", content: answer.text }]);
+  return needs > context * 0.9 ? "full" : "room";
 }
 
 /**
  * The messages that have the engine go on from a reply, as if it had never stopped. `rest` is what that reply did
- * before its last words, known only on the page that got it, and left out when it takes too much. Thoughts are sent
- * closed, so the model writes its answer next; what matters most is at their end.
+ * before its last words and those, known only on the page that got it. Thoughts are sent closed, so the model writes its answer next; what matters most is at their end.
  */
 export function goingOn({ text, reasoning = "", rest }, context) {
-  const whole = rest && estimateTokens(rest.messages) < context / 4 ? rest : { messages: [], text, reasoning };
-  const characters = Math.max(0, Math.floor((context / 2 - estimateTokens(whole.messages) - estimateTextTokens(whole.text)) * 3));
+  const whole = rest ?? { did: [], text, reasoning };
+  const characters = Math.max(0, Math.floor((context / 2 - estimateTokens(whole.did) - estimateTextTokens(whole.text)) * 3));
   const thoughts = whole.reasoning.slice(Math.max(0, whole.reasoning.length - characters));
-  return { messages: whole.messages, last: { role: "assistant", content: whole.text, ...(thoughts ? { reasoning_content: thoughts } : {}) } };
+  return { messages: whole.did, last: { role: "assistant", content: whole.text, ...(thoughts ? { reasoning_content: thoughts } : {}) } };
 }
 
 const fixedOverhead = (chat, instructions, context) => toolOverhead + estimateTextTokens(instructions) + (chat.own ? ownRoom(context) : 0);
