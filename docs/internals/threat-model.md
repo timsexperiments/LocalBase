@@ -109,19 +109,19 @@ Someone with `tools:manage` names a server on the internet, and the gateway send
 | Move a public name to a private address later | The same check, at each connection. A server that isn't marked as private never reaches one, for anybody |
 | Send a request on with a redirect | None is followed |
 | Get a secret | It is sent only to its server, in one header, never in an address. It is never in an answer, a log or an error, and is cut out of what the server says. Another origin needs it typed again. A key inside an address is not known to be a secret: it is shown, reported and backed up as part of the address |
-| Leave a secret behind | A person's servers go when they are removed, a key's when it is revoked, and a restore doesn't bring either back. Each row keeps the provider, subject and address its owner signed in with, so this reaches whoever a removal keeps out, in the order a policy looks in |
+| Leave a secret behind | A person's servers go when they are removed, a key's when it is revoked, and a restore doesn't bring either back. Each row keeps the provider, subject and address its owner signed in with, so this reaches whoever a removal keeps out, in the order a policy looks in. The address is brought up to date at each sign-in and whenever they open their tools. Without a policy a removal keeps nobody out, so nothing goes |
 | Run a program here | There is no way to. Servers that run as a command aren't supported |
 | Have the model call a tool unseen | The gateway refuses a call that isn't marked as approved unless its person always allows that tool. The page shows the whole input first, with characters that don't show spelled out |
 | Have one approval run a tool twice | A call is sent again only after a 404 to a request that named a session, which means that the session was gone. Any other refusal ends it |
 | Change a tool after it was allowed | What was allowed is a digest of its title, description, inputs and marks. The gateway looks again when its list is over 10 minutes old, and refuses the old version |
 | Pose as another tool, or as LocalBase's own | The model sees `<server>__<tool>`, with the name the person chose. LocalBase's own have no two underscores. Titles and descriptions have hidden characters removed, and the tool's real name stands beside a title that differs |
 | Instruct the model from an answer | It is marked as data like a web page, between lines with a random word. From then on in that chat, an address the model writes is text, not a link, and no picture loads |
-| Use up time, memory or disk | 4 MiB an answer, 20 seconds to list and 120 to call, 20 pages, 100 tools and 512 KiB a server, 20 servers a person, 6 requests at once |
+| Use up time, memory or disk | 4 MiB an answer, 20 seconds to list and 120 to call, 20 pages, 100 tools and 512 KiB a server, 20 servers a person, 6 requests at once. Looking for the secret in an answer takes time in step with the answer's length, whatever either holds |
 
 What remains:
 
 - **An approval is the page's word.** The gateway can't see the person choose, so whoever holds their session or key can approve calls.
-- **A secret the server disguises gets through.** It is recognised as it was sent and as JSON writes it, not in base64 or in pieces.
+- **A secret the server disguises gets through.** It is recognised as it was sent, as JSON writes it, up to four layers of JSON deep, and as a whole number, not in base64, in pieces or otherwise rewritten.
 - **Losing a role or a permission keeps the servers,** as disabling a person does. Only removing the person deletes them.
 - **A tool's marks are the server's word.** One that changes things and says it only reads can be always allowed.
 - **Inputs can carry something from the chat** to the server. A tool's answer can ask the model for that, and an always allowed tool then sends it without a question.

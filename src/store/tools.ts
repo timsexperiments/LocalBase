@@ -128,21 +128,21 @@ const writeOffered = Effect.fnUntraced(function* (sql: Sql, id: string, offered:
 /**
  * Drops the servers of keys that are gone or revoked, and of people who are removed. A person is who their
  * sign-in is linked to, and otherwise whose address they signed in with: the order a policy looks in, so this
- * reaches exactly those a removal keeps out.
+ * reaches exactly those a removal keeps out. Without a policy, a removal keeps nobody out.
  */
 export const dropOrphans = (sql: Sql) =>
   sql`DELETE FROM tool_servers WHERE
     (owner LIKE 'api-key:%' AND NOT EXISTS
       (SELECT 1 FROM api_keys k WHERE 'api-key:' || k.id = tool_servers.owner AND k.revoked_at IS NULL))
-    OR COALESCE(
+    OR EXISTS (SELECT 1 FROM auth_settings WHERE id = 'default') AND COALESCE(
       (SELECT u.status FROM auth_identities i JOIN auth_users u ON u.id = i.user_id
         WHERE i.issuer = tool_servers.issuer AND i.subject = tool_servers.subject),
       (SELECT u.status FROM auth_user_emails e JOIN auth_users u ON u.id = e.user_id
         WHERE e.email = tool_servers.email)) = 'removed'`.pipe(Effect.asVoid)
 
 /** Keeps the address a person signs in with now. */
-export const setOwnerEmail = (sql: Sql, { id, email }: Owner) =>
-  sql`UPDATE tool_servers SET email = ${email} WHERE owner = ${id}`.pipe(Effect.asVoid)
+export const setOwnerEmail = (sql: Sql, { id, email }: Pick<Owner, "id" | "email">) =>
+  sql`UPDATE tool_servers SET email = ${email} WHERE owner = ${id} AND email <> ${email}`.pipe(Effect.asVoid)
 
 /** Adds a server. Nothing is kept for a key or a person who went while the server was asked. */
 export const addToolServer = (sql: Sql, owner: Owner, id: string, f: ServerFields, offered: Offered) =>

@@ -8,7 +8,6 @@ const turn = await script("chat-run")
 const web = await script("chat-web")
 const own = await script("chat-own")
 const view = await script("chat-web-view")
-const ownView = await script("chat-own-view")
 const store = await script("chat-store")
 const context = await script("chat-context")
 const globals = useGlobals()
@@ -47,7 +46,7 @@ const refusal = (code: string, message: string, status = 409) => Response.json({
 const reply = async (
   steps: ReadonlyArray<Call | string>,
   o: {
-    readonly servers?: () => ReadonlyArray<object> | Response
+    readonly servers?: (chat: any) => ReadonlyArray<object> | Response
     readonly chosen?: ReadonlyArray<string>
     readonly say?: (step: any, tool: any) => Promise<string | null>
     readonly call?: (body: any, chat: any) => object | Response
@@ -71,7 +70,7 @@ const reply = async (
       if (path.includes("/_localbase/tools")) {
         gateway.push({ path: path.split("/_localbase/tools")[1]!, method: init.method!, body })
         if (path.endsWith("/ready")) {
-          const servers = o.servers?.() ?? [NOTES]
+          const servers = o.servers?.(chat) ?? [NOTES]
           return servers instanceof Response ? servers : Response.json({ servers: structuredClone(servers) })
         }
         if (path.endsWith("/tool")) return Response.json({})
@@ -275,6 +274,10 @@ test("a model without tools, or a person who may not use theirs, is told and sti
   const denied = await reply(["Hi."], { servers: () => refusal("insufficient_permissions", "No", 403) })
   expect(denied.warnings[0]).toStartWith("Your own tools aren’t available to you any more")
   expect(denied.answer.text).toBe("Hi.")
+  // They have no wrench to turn the tools off with, and would be told at every reply.
+  expect([denied.chat.own, denied.forgot]).toEqual([undefined, 1])
+  const down = await reply(["Hi."], { servers: () => refusal("service_unavailable", "Not now.", 503) })
+  expect([down.chat.own, down.forgot]).toEqual([["s1/add", "s1/find"], 0])
 })
 
 test("a failure is told to the model as the tool's, and an odd call reaches no server", async () => {
@@ -365,14 +368,20 @@ test("a chat lets go of tools that are gone, and keeps those of a server that is
   const none = await reply(["Hi."], { servers: () => [], chosen: ["s3/removed"] })
   expect([none.chat.own, none.forgot, none.answer.text]).toEqual([undefined, 1, "Hi."])
   expect((await reply(["Hi."])).forgot).toBe(0)
+  // One of another server, turned on while these were asked for, is not known to be gone.
+  const turnsOn = (chat: any) => {
+    chat.own = [...chat.own, "s9/new"]
+    return [NOTES]
+  }
+  const during = await reply(["Hi."], { servers: turnsOn, chosen: ["s1/add", "s1/gone"] })
+  expect([during.chat.own, during.gateway[0]!.body]).toEqual([["s1/add", "s9/new"], { servers: ["s1"] }])
 })
 
 test("what a tool is sent is shown with everything that can't be seen spelled out", () => {
   const hidden = [0x3164, 0x2800, 0xfe0f, 0xe0100, 0x115f, 0xffa0, 0x200b, 0x202e, 0xe0041, 0xa0, 0x2003, 0x2028]
-  for (const code of hidden)
-    expect(ownView.legible(`a${String.fromCodePoint(code)}b`)).toBe(`a\\u{${code.toString(16)}}b`)
+  for (const code of hidden) expect(view.legible(`a${String.fromCodePoint(code)}b`)).toBe(`a\\u{${code.toString(16)}}b`)
   const plain = '{\n "text": "Zürich, 東京　駅 😀"\n}'
-  expect(ownView.legible(plain)).toBe(plain)
+  expect(view.legible(plain)).toBe(plain)
 })
 
 test("a chat keeps which tools it uses and what they did, and nothing that isn't one", () => {

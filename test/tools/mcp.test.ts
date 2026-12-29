@@ -299,11 +299,28 @@ test("a secret is cut out of everything a server says, however JSON writes it", 
   expect((await call(mcp, server)).text).toBe("The tool refused the call: “[the secret]”")
 })
 
-test("a secret of many backslashes isn't slow to look for", async () => {
-  const s = serve({ call: () => ({ content: [{ type: "text", text: "\\".repeat(20_000) + "y" }] }) })
-  const at = performance.now()
-  await call(new Mcp(), target(s.address, { secret: "\\".repeat(200) + "x" }))
-  expect(performance.now() - at).toBeLessThan(3000)
+test("a secret of digits is cut out where the server gives it as a number", async () => {
+  const [short, long] = ["90210" + "347", "98765432101234" + "567891234"]
+  for (const secret of [short, long]) {
+    const s = serve()
+    // Written by hand: JSON.stringify would round the long one before it is sent.
+    s.spec.instead = (a) =>
+      a.method === "tools/call"
+        ? new Response(message(a.body.id, { structuredContent: { key: "KEY", n: 7 } }).replace('"KEY"', secret))
+        : undefined
+    const { text } = await call(new Mcp(), target(s.address, { secret }))
+    expect(JSON.parse(text)).toEqual({ key: "[the secret]", n: 7 })
+  }
+})
+
+test("a repetitive secret isn't slow to look for in a long answer", async () => {
+  for (const c of ["a", "\\"]) {
+    const s = serve({ call: () => ({ content: [{ type: "text", text: c.repeat(1_900_000) }] }) })
+    const at = performance.now()
+    const { text } = await call(new Mcp(), target(s.address, { secret: c.repeat(4095) + "b" }))
+    expect(performance.now() - at).toBeLessThan(3000)
+    expect(text).toHaveLength(MAX_RESULT)
+  }
 })
 
 test("stopping a call tells an older server so, and doesn't wait for it to hear", async () => {

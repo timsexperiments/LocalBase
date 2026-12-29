@@ -35,6 +35,7 @@ import {
 } from "../../src/auth/users.ts"
 import type { AuthRequest } from "../../src/auth/web.ts"
 import type { Store } from "../../src/store/handle.ts"
+import { addToolServer, toolServers } from "../../src/store/tools.ts"
 import { run } from "../store/helpers.ts"
 import {
   attempt,
@@ -182,6 +183,24 @@ describe("local sessions", () => {
     const link = await run(issueLocalLink(st.sql))
     expect(await run(revokeAllLocal(st.sql))).toBe(MAX_LOCAL_SESSIONS - 1)
     expect(await run(consumeLocalLink(st.sql, link))).toBe(false)
+  })
+
+  test("a sign-in gives a person's tool servers the address they have now, and goes on if it can't", async () => {
+    const st = await testStore()
+    const server = { name: "N", address: "https://n.example/", ownNetwork: false, header: "", secret: "" }
+    for (const [id, email] of [
+      ["owner", "someone@example.com"],
+      ["other", "other@example.com"]
+    ] as const)
+      await run(
+        addToolServer(st.sql, { id, issuer: ISSUER, subject: id, email }, id, server, { tools: [], leftOut: 0 })
+      )
+    const kept = async (id: string) => (await run(toolServers(st.sql, id)))[0]!.email
+    await run(createSession(st, "owner", identity(ISSUER, "s", "Renamed@Example.com")))
+    expect([await kept("owner"), await kept("other")]).toEqual(["renamed@example.com", "other@example.com"])
+    await refuseWrites(st, "UPDATE", "tool_servers")
+    const token = await run(createSession(st, "owner", someone))
+    expect(await run(findSession(st, token, issuers))).toBeDefined()
   })
 
   test("revokeAllSessions ends both kinds, or reports that it could not", async () => {

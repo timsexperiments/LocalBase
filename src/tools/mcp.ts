@@ -16,6 +16,7 @@ import { plainLine, start, visible } from "../websearch/text.ts"
 import type { Target } from "./address.ts"
 import { type Definition, definition, mirrored } from "./definition.ts"
 import { ToolError, toolError } from "./errors.ts"
+import { withoutSecret } from "./secret.ts"
 
 const CURRENT = "2026-07-28"
 /** The revisions that begin with `initialize`, the one asked for first. */
@@ -474,21 +475,6 @@ export class Mcp {
   )
 }
 
-/** Takes a secret out of text, as it is or as JSON writes it. */
-const withoutSecret = (secret: string): ((text: string) => string) => {
-  if (secret.length < 6) return (text) => text
-  // No two ways to write a character begin alike, so however many there are, each place is looked at once.
-  const letters = Array.from(secret, (c) => {
-    const code = c.charCodeAt(0).toString(16).padStart(4, "0")
-    const coded = code.replace(/[a-f]/g, (h) => `[${h}${h.toUpperCase()}]`)
-    const plain = `\\u${code}`
-    const written = c === "/" ? `\\\\?${plain}` : c === '"' || c === "\\" ? `\\\\${plain}` : plain
-    return `(?:${written}|\\\\u${coded})`
-  })
-  const inJson = new RegExp(letters.join(""), "g")
-  return (text) => text.replaceAll(secret, "[the secret]").replace(inJson, "[the secret]")
-}
-
 /**
  * What a server says, without the secret it was sent: it is shown, kept and handed on. Text that has it
  * loses what can't be seen too, which could stand between its letters.
@@ -498,6 +484,11 @@ const scrubbed = (v: unknown, without: (text: string) => string): unknown => {
     const seen = visible(v)
     const clean = without(seen)
     return clean === seen ? v : clean
+  }
+  if (typeof v === "number") {
+    const written = String(v)
+    const clean = without(written)
+    return clean === written ? v : clean
   }
   if (Array.isArray(v)) return v.map((x) => scrubbed(x, without))
   if (!isObject(v)) return v

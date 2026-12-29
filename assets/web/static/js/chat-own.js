@@ -19,9 +19,13 @@ export const keyOf = (server, tool) => `${server.id}/${tool.name}`;
 /** What a person sees a tool called. Its server chose the title, so its real name stands beside one that differs. */
 export const titleOf = ({ title, name }) => (title && title !== name ? `${title} (${name})` : name);
 
-/** Lets go of tools that are no longer there. One of a server that didn't answer may be. Says whether any went. */
-export function forgetGone(chat, servers) {
-  const kept = (chat.own ?? []).filter((key) => servers.some((s) => key.startsWith(`${s.id}/`) && (s.error || s.tools.some((t) => keyOf(s, t) === key))));
+const serverOf = (key) => key.split("/")[0];
+/**
+ * Lets go of tools that are no longer there. One of a server that didn't answer may be, and so may one of a
+ * server that isn't among those asked for: it was turned on since. Says whether any went.
+ */
+export function forgetGone(chat, servers, asked) {
+  const kept = (chat.own ?? []).filter((key) => (asked && !asked.includes(serverOf(key))) || servers.some((s) => key.startsWith(`${s.id}/`) && (s.error || s.tools.some((t) => keyOf(s, t) === key))));
   if (kept.length === (chat.own?.length ?? 0)) return false;
   chat.own = kept.length ? kept : undefined;
   return true;
@@ -81,8 +85,7 @@ const prompt = [
   "Never put secrets or other private things from this chat in a tool’s inputs unless the user asked for that.",
 ].join("\n");
 
-const ready = async (own, signal) =>
-  (await (await api(`${base}/ready`, jsonRequest({ servers: [...new Set(own.map((key) => key.split("/")[0]))] }, signal))).json()).servers;
+const ready = async (servers, signal) => (await (await api(`${base}/ready`, jsonRequest({ servers }, signal))).json()).servers;
 
 /**
  * A person's tools for one reply, as runChat takes them, or undefined when there are none to use. Steps
@@ -91,16 +94,19 @@ const ready = async (own, signal) =>
  */
 export async function ownFor({ chat, answer, model, storage, outside, signal, changed, ask, announce, warn, keep = () => {} }) {
   if (!model.tools) return void warn(`${model.name} can’t use tools, so it answers without yours. Choose a model that “Uses tools”.`);
+  const asked = [...new Set(chat.own.map(serverOf))];
   let servers;
   try {
-    servers = await ready(chat.own, signal);
+    servers = await ready(asked, signal);
   } catch (error) {
     if (signal.aborted || error instanceof SessionRequiredError) throw error;
-    return void warn(error.code === "insufficient_permissions"
-      ? "Your own tools aren’t available to you any more, so this reply comes without them."
-      : `Your tools can’t be used now: ${error.message}`);
+    if (error.code !== "insufficient_permissions") return void warn(`Your tools can’t be used now: ${error.message}`);
+    // The page has no wrench for them now, so nothing else could turn them off.
+    chat.own = undefined;
+    keep();
+    return void warn("Your own tools aren’t available to you any more, so they are now off in this chat.");
   }
-  if (forgetGone(chat, servers)) keep();
+  if (forgetGone(chat, servers, asked)) keep();
   for (const { name, error } of servers) if (error) warn(`This reply comes without the tools of ${name}. ${error.message}`);
   const chosen = chosenOf(servers, chat.own ?? []);
   if (!chosen.length) return;

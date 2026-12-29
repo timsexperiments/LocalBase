@@ -2,7 +2,7 @@
 // question before one runs. Loaded when needed.
 import { contextWindow } from "./chat-context.js";
 import { chosenOf, fit, forgetGone, keyOf, leftOut } from "./chat-own.js";
-import { button, make, question } from "./chat-web-view.js";
+import { button, legible, make, question } from "./chat-web-view.js";
 import { api } from "./tools.js";
 
 const note = (text) => make("p", "text-sm text-muted", text);
@@ -107,10 +107,6 @@ export async function openOwn({ chat, model, storage, changed }) {
     link("btn btn-quiet w-full", "Manage tools"));
   update();
 }
-
-/** Text with what can't be seen spelled out, so nothing in it goes unnoticed: also spaces that look like the usual one. */
-export const legible = (text) => text.replace(/[\u007f-\u009f\u2800\ufff9-\ufffb\ufffe\uffff\p{Cs}\p{Default_Ignorable_Code_Point}]|[^\S \n\u3000]/gu,
-  (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
 
 /** Shows what a tool would be sent. Resolves to "once", "always" or null; rejects when the reply is stopped. */
 export function askOwn(step, tool, server, signal) {

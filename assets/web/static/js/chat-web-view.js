@@ -184,6 +184,10 @@ const says = {
 /** What a step did, in a line. */
 export const stepLine = ({ kind, text, state, note }) => (says[kind][state] ?? says[kind].stopped)(text) + (note ? `: ${note}` : "");
 
+/** Text with what can't be seen spelled out, so nothing in it goes unnoticed: also spaces that look like the usual one. */
+export const legible = (text) => text.replace(/[\u007f-\u009f\u2800\ufff9-\ufffb\ufffe\uffff\p{Cs}\p{Default_Ignorable_Code_Point}]|[^\S \n\u3000]/gu,
+  (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+
 const parts = new WeakMap(); // a tool's step, opened or not: the same one however often its reply is drawn
 /** What a tool was sent and what it said, behind its line. */
 function toolNode(step) {
@@ -197,7 +201,7 @@ function toolNode(step) {
     pre.setAttribute("aria-label", name);
     return [make("p", "mt-2 text-sm font-semibold", name), pre];
   };
-  const node = make("details", "reasoning", make("summary", "wrap-anywhere", line), ...part("Sent", step.input ?? ""), ...(step.result ? part("Answered", step.result) : []));
+  const node = make("details", "reasoning", make("summary", "wrap-anywhere", line), ...part("Sent", legible(step.input ?? "")), ...(step.result ? part("Answered", step.result) : []));
   parts.set(step, { line, node });
   return node;
 }

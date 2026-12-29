@@ -206,6 +206,12 @@ describe("invitations", () => {
     // Someone removed while the server was asked for its tools keeps none either.
     await adds("too late", A, "s", "shared@example.com")
     expect(await left()).not.toContain("too late")
+
+    // Without a policy nobody is kept out, so what they add stays.
+    await run(removeUser(st, "other@example.com"))
+    await run(clearPolicy(st))
+    await adds("let in again", A, "s", "shared@example.com")
+    expect(await left()).toEqual(["let in again", "on this computer"])
   })
 
   test("a removed or disabled address stays out through any provider, whatever a binding says", async () => {

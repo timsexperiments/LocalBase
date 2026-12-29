@@ -79,6 +79,11 @@ test("a root that an older version last opened is backed up as it is", async () 
 test("a restore doesn't bring back the tool servers of a key or a person that stays out", async () => {
   const email = "gone@example.com"
   const both = [
+    // Only a policy keeps a removed person out.
+    `INSERT INTO auth_roles (id, name, description, created_at, updated_at) VALUES ('boss', 'boss', 'x', 'x', 'x')`,
+    `INSERT INTO auth_role_permissions (role_id, permission) VALUES ('boss', 'access:manage')`,
+    `INSERT INTO auth_subject_role_bindings (id, role_id, issuer, subject) VALUES ('b', 'boss', 'https://idp.example', 'boss')`,
+    `INSERT INTO auth_settings (id, updated_at) VALUES ('default', 'x')`,
     `INSERT INTO auth_user_emails (user_id, email) VALUES ('user-1', '${email}')`,
     server("key", "https://key.example/mcp", 0, SECRET, `api-key:${KEPT_KEY}`),
     server("person", "https://person.example/mcp", 0, SECRET, "p", email),
