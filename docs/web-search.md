@@ -18,7 +18,15 @@ A chat can search the web and answer with its sources. It is off until you conne
 
 From a terminal, `local-base configure --web-search http://127.0.0.1:8080` saves the address without testing it, and `--web-search ""` turns search off. Over the API it is [`/_localbase/web-search`](api-reference.md).
 
-Setting it up needs `system:manage`. Searching needs `web:search`. The first time someone who manages access (`access:manage`) saves the address, roles that hold every other permission get it too, and the page names them. Give it to other roles in Admin.
+Setting it up needs `system:manage`. Searching needs `web:search`. The first time someone who manages access (`access:manage`) saves the address, roles that hold every other permission and are older than web search get it too, and the page names them. Give it to other roles in Admin.
+
+**If no role may search yet,** saving says so and what to do. You can only give a role what you may do yourself, so when nobody in Admin can, run this on the computer that runs LocalBase, with your role's name:
+
+```sh
+local-base access policy grant admin --permissions web:search
+```
+
+A role made by an older version may lack other permissions too. See [roles from an older version](authentication.md#roles-from-an-older-version).
 
 ## Use it
 
@@ -57,4 +65,4 @@ Searches aren't logged, counted or exported. The words can be in the [run file](
 | The service can't be reached | Check that SearXNG runs, and the address. From another computer or a container, `127.0.0.1` means that one |
 | The service is busy, or refuses for now | Wait a little. If it goes on, look at SearXNG's `limiter` setting |
 | Nothing found, time after time | The engines may be refusing your SearXNG. Its own page says which |
-| No globe in Chat | Search isn't set up, or you don't have `web:search` |
+| The model says it can't search | Choose the globe. It says whether search is off in this chat, isn't set up, isn't allowed for you, or needs another model, and what to do |

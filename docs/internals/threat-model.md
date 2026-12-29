@@ -110,7 +110,7 @@ Voices belong to the gateway, not to a key or a person. Anyone with `models:read
 - **Telemetry, sign-in providers, email and runtime downloads bypass the download guard.** They are set on this computer or need powerful permissions, and a collector or provider on the local network is normal.
 - **A configured proxy resolves names,** so a public name that points at a private address gets through it, for downloads and for pages in web search.
 - **With `--allow-private-imports` on,** a `models:manage` holder can tell open ports from closed ones.
-- **A permission nobody holds can't come back through the API.** Use the commands on the computer itself.
+- **A permission nobody holds can't come back through the API,** which is also why a new version's permissions reach no role by themselves. Use `local-base access policy grant` on the computer itself. Admin only says which permissions are newer than a role (`auth/roleAge.ts`). The one exception is `web:search`, which roles with everything else get when search is first set up. For a role saved before LocalBase noted these, a limit that left out only later permissions looks like age, so the command could undo it. It names what it adds, and is audited.
 - **A default role covers every sign-in provider,** not only one.
 - **Another process could answer for a backend** if it takes the port just before the backend starts and neither `lsof` nor `ss` is available to notice.
 - **Backend output at debug level** goes to the logs, diagnostics bundles and OTLP. It's off by default, and credentials and URL queries are removed. Not every backend was tested for prompts in its output.
