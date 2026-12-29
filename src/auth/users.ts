@@ -9,11 +9,12 @@ import { Data, Effect } from "effect"
 import { createHash, randomBytes } from "node:crypto"
 import { parseRFC3339 } from "../shared/time.ts"
 import { uuid } from "../store/keys.ts"
+import { dropOrphans, setOwnerEmail } from "../store/tools.ts"
 import { transaction } from "../store/transactions.ts"
 import type { Identity } from "./decision.ts"
 import { AccessError, joinComma, now, validEmail, validRoleName } from "./policy.ts"
 import { type Db, exec, query, scanInt, scanNullString, scanString, type Sql } from "./sqlscan.ts"
-import { byteLen } from "./web.ts"
+import { byteLen, toLower } from "./web.ts"
 import { compareBytes } from "../shared/order.ts"
 
 /** A managed user. issuer is the sign-in provider that can claim the record, or "". */
@@ -237,7 +238,7 @@ export const setUserStatus = Effect.fnUntraced(function* (db: Db, rawEmail: stri
   )
 })
 
-/** Marks a user removed and drops its roles and magic link. It returns the user as it was before. */
+/** Marks a user removed and drops its roles, magic link and tool servers. It returns the user as it was before. */
 export const removeUser = Effect.fnUntraced(function* (db: Db, rawEmail: string) {
   const email = validEmail(rawEmail)
   if (email === "") return yield* new UserValidationError()
@@ -255,6 +256,7 @@ export const removeUser = Effect.fnUntraced(function* (db: Db, rawEmail: string)
         yield* exec(sql, q, u.id)
       }
       yield* exec(sql, `UPDATE auth_users SET status = 'removed', updated_at = ? WHERE id = ?`, now(), u.id)
+      yield* dropOrphans(sql)
       return u
     })
   )
@@ -284,7 +286,7 @@ export const hashToken = (t: string): string => createHash("sha256").update(t).d
 /** base64url of n random bytes. */
 export const randomToken = (n: number): string => randomBytes(n).toString("base64url")
 
-/** Stores a session and returns its cookie token. */
+/** Stores a session and returns its cookie token. The person's tool servers get the address they have now. */
 export const createSession = Effect.fnUntraced(function* (db: Db, ownerId: string, id: Identity) {
   const t = Date.now()
   // Tidying only: an expired row is refused when read, whether or not this removes it.
@@ -308,6 +310,10 @@ export const createSession = Effect.fnUntraced(function* (db: Db, ownerId: strin
     t,
     t + SESSION_IDLE_TTL_MS,
     t + SESSION_ABSOLUTE_TTL_MS
+  )
+  // Opening their tools does this too, so it needn't keep anyone out.
+  yield* setOwnerEmail(db.sql, { id: ownerId, email: toLower(id.verifiedEmail) }).pipe(
+    Effect.catch((e) => db.writeFailed("tool-owner-email", e))
   )
   return token
 })

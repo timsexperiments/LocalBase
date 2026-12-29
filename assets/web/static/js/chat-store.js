@@ -69,13 +69,15 @@ const isAddress = (v) => {
     return false;
   }
 };
+const cutEach = (texts) => Object.fromEntries(Object.entries(texts).filter(([, v]) => isString(v)).map(([k, v]) => [k, v.slice(0, 4001)]));
 const webStates = ["done", "failed", "declined"];
 /** What a reply looked up. Its addresses become links, so only the web's are kept. */
 function webOf({ steps, sources }) {
   const each = (list, ...texts) => (Array.isArray(list) ? list : []).filter((v) => isObject(v) && texts.every((k) => isString(v[k]) && v[k].length <= 2048));
   return {
-    steps: each(steps, "text").map(({ kind, text, state, note }) => ({
-      kind: kind === "page" ? kind : "search", text, state: webStates.includes(state) ? state : "stopped", ...(isString(note) ? { note: note.slice(0, 500) } : {}),
+    steps: each(steps, "text").map(({ kind, text, state, note, input, result }) => ({
+      kind: ["page", "tool"].includes(kind) ? kind : "search", text, state: webStates.includes(state) ? state : "stopped", ...(isString(note) ? { note: note.slice(0, 500) } : {}),
+      ...(kind === "tool" ? cutEach({ input, result }) : {}),
     })),
     sources: each(sources, "title", "url").filter(({ n, url }) => n > 0 && Number.isInteger(n) && isAddress(url))
       .map(({ n, title, url, read }) => ({ n, title, url, ...(read === true ? { read } : {}) })),
@@ -98,7 +100,7 @@ function parseSettings(value) {
 }
 
 /** What changes as a whole, each with the time it last changed in `at`. */
-const FIELDS = ["title", "model", "pinned", "search", "instructions", "settings", "compaction"];
+const FIELDS = ["title", "model", "pinned", "search", "own", "instructions", "settings", "compaction"];
 
 /** Checks a stored chat, this version's or the one before; unknown fields go, and anything wrong throws. */
 export function parseChat(c, updated = 0) {
@@ -118,6 +120,8 @@ export function parseChat(c, updated = 0) {
   if (c.pinned === true) chat.pinned = true;
   if (isString(c.instructions) && c.instructions.trim()) chat.instructions = c.instructions.slice(0, instructionsLimit);
   if (["auto", "ask"].includes(c.search)) chat.search = c.search;
+  // The person's own tools it may use, each "server/tool".
+  if (Array.isArray(c.own) && c.own.some(isString)) chat.own = c.own.filter((v) => isString(v) && v.length <= 200).slice(0, 500);
   if (isObject(c.settings)) chat.settings = parseSettings(c.settings);
   if (Array.isArray(c.dropped)) chat.dropped = c.dropped.filter(isString);
   const k = c.compaction;

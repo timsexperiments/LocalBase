@@ -8,6 +8,8 @@ import { parseRFC3339 } from "../shared/time.ts"
 import { errorText } from "../shared/errors.ts"
 import { KeyNotFoundError, StoreError } from "./errors.ts"
 import { now } from "./settings.ts"
+import { dropOrphans } from "./tools.ts"
+import { transaction } from "./transactions.ts"
 import { KEY_LOOKUP, KEY_ROW_COLUMNS } from "./keyQuery.ts"
 
 type Sql = SqlClient.SqlClient
@@ -141,13 +143,19 @@ export const apiKeyById = Effect.fnUntraced(function* (sql: Sql, id: string) {
   return k
 })
 
-export const revokeAPIKey = Effect.fnUntraced(function* (sql: Sql, id: string) {
-  const k = yield* apiKeyById(sql, id)
-  const t = now()
-  yield* sql`UPDATE api_keys SET revoked_at = ${t} WHERE id = ${id}`
-  k.revokedAt = t
-  return k
-})
+/** Ends a key for good, and drops the tool servers that were added with it. */
+export const revokeAPIKey = (sql: Sql, id: string) =>
+  transaction(
+    sql,
+    Effect.gen(function* () {
+      const k = yield* apiKeyById(sql, id)
+      const t = now()
+      yield* sql`UPDATE api_keys SET revoked_at = ${t} WHERE id = ${id}`
+      yield* dropOrphans(sql)
+      k.revokedAt = t
+      return k
+    })
+  )
 
 /** Replaces the secret: the record and the new raw key. */
 export const rotateAPIKey = Effect.fnUntraced(function* (sql: Sql, id: string) {
@@ -168,5 +176,6 @@ export const setAPIKeyScopes = Effect.fnUntraced(function* (sql: Sql, id: string
   return k
 })
 
-/** Removes a key outright (keys the CLI minted for itself). */
-export const deleteAPIKey = (sql: Sql, id: string) => sql`DELETE FROM api_keys WHERE id = ${id}`.pipe(Effect.asVoid)
+/** Removes a key outright (keys the CLI minted for itself), and the tool servers that were added with it. */
+export const deleteAPIKey = (sql: Sql, id: string) =>
+  transaction(sql, sql`DELETE FROM api_keys WHERE id = ${id}`.pipe(Effect.andThen(dropOrphans(sql))))

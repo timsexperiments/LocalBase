@@ -664,3 +664,86 @@ describe("first run", () => {
     expect(app.api.sent.map((s) => s.action)).toEqual(["install", "activate"])
   })
 })
+
+describe("tools", () => {
+  const LIST = "GET /_localbase/tools"
+  const ADD = "POST /_localbase/tools"
+  const id = "0b6f7c1e-93a5-4b0e-8d55-0123456789ab"
+  const server = {
+    id,
+    name: "Notes",
+    address: "https://notes.test/mcp",
+    has_secret: true,
+    tools: [{ name: "add", digest: "d1", on: true }]
+  }
+  const listed = { servers: [server], own_network: false }
+  const typed = { name: " Notes ", address: " https://notes.test/mcp ", secret: "tok-1", header: "" }
+  sendForms({
+    "a server that answers": {
+      app: { api: { [ADD]: server, [LIST]: listed } },
+      post: "/app/tools",
+      form: typed,
+      sends: [
+        ADD,
+        { name: "Notes", address: "https://notes.test/mcp", own_network: false, header: "", secret: "tok-1" }
+      ],
+      says: ["Added Notes. It offers 1 tool.", "Tools of Notes"]
+    },
+    "another name keeps the secret": {
+      app: { api: { [`PATCH /_localbase/tools/${id}`]: server, [LIST]: listed } },
+      post: `/app/tools/${id}/edit`,
+      form: { ...typed, secret: "" },
+      sends: [`PATCH /_localbase/tools/${id}`, { name: "Notes" }],
+      says: ["Saved Notes."]
+    },
+    "a tool turned off": {
+      app: { api: { [`PATCH /_localbase/tools/${id}/tool`]: {}, [LIST]: listed } },
+      post: `/app/tools/${id}/tool`,
+      form: { tool: "add", digest: "d1" },
+      sends: [`PATCH /_localbase/tools/${id}/tool`, { tool: "add", digest: "d1", on: false }]
+    },
+    "a tool that must ask again": {
+      app: { api: { [`PATCH /_localbase/tools/${id}/tool`]: {}, [LIST]: listed } },
+      post: `/app/tools/${id}/tool`,
+      form: { tool: "add", digest: "d1", ask: "on" },
+      sends: [`PATCH /_localbase/tools/${id}/tool`, { tool: "add", digest: "d1", always: false }],
+      says: ["It asks before each use again."]
+    },
+    "a server that is removed": {
+      app: { api: { [`DELETE /_localbase/tools/${id}`]: {}, [LIST]: { ...listed, servers: [] } } },
+      post: `/app/tools/${id}/remove`,
+      form: {},
+      sends: [`DELETE /_localbase/tools/${id}`, {}],
+      says: ["Removed the server and its secret.", "No tools yet"]
+    },
+    "a server that no longer answers": {
+      app: { api: { [`POST /_localbase/tools/${id}/refresh`]: [502, refusal("It didn’t answer.")], [LIST]: listed } },
+      post: `/app/tools/${id}/refresh`,
+      form: {},
+      sends: [`POST /_localbase/tools/${id}/refresh`, {}],
+      says: ["It didn’t answer.", "Tools of Notes"]
+    }
+  })
+
+  test("what isn’t saved comes back in its form, without the secret", async () => {
+    const app = openApp({ api: { [ADD]: [422, refusal("It asks you to sign in <b>.")] } })
+    const answer = await app.post("/app/tools", typed)
+    expectText(
+      answer.body,
+      [`role="alert">It asks you to sign in &lt;b&gt;.`, `value="https://notes.test/mcp"`],
+      ["tok-1", 'tools-body"']
+    )
+  })
+
+  test("saving without a new secret says nothing about it, and forgetting it does", async () => {
+    const path = `PATCH /_localbase/tools/${id}`
+    const sent = async (form: object) => {
+      const app = openApp({ api: { [path]: server, [LIST]: listed } })
+      await app.post(`/app/tools/${id}/edit`, { ...typed, secret: "", ...form })
+      return app.api.changes[0]?.json
+    }
+    expect(await sent({})).not.toHaveProperty("secret")
+    expect(await sent({ forget: "on" })).toMatchObject({ secret: "", header: "" })
+    expect(await sent({ secret: "new", forget: "on" })).toMatchObject({ secret: "new" })
+  })
+})

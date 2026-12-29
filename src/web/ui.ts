@@ -28,6 +28,7 @@ import * as downloads from "./downloads.ts"
 import * as placement from "./placement.ts"
 import * as settings from "./settings.ts"
 import * as studio from "./studio.ts"
+import * as tools from "./tools.ts"
 import * as usage from "./usage.ts"
 import * as voices from "./voices.ts"
 import * as welcome from "./welcome.ts"
@@ -191,6 +192,12 @@ export const makeUI = (d: Deps): WebUI => {
   add("GET /app/lab/video/{id}", need("inference:video", video.labVideoStatus))
   add("POST /app/lab/video/{id}/cancel", mutating("inference:video", video.labVideoCancel))
   add("GET /app/lab/video/{id}/content", need("inference:video", video.labVideoContent))
+  add("GET /app/tools", need("tools:manage", tools.toolsPage))
+  add("POST /app/tools", mutating("tools:manage", tools.toolSave))
+  add("POST /app/tools/{id}/edit", mutating("tools:manage", tools.toolSave))
+  add("POST /app/tools/{id}/remove", mutating("tools:manage", tools.toolRemove))
+  add("POST /app/tools/{id}/refresh", mutating("tools:manage", tools.toolRefresh))
+  add("POST /app/tools/{id}/tool", mutating("tools:manage", tools.toolChoose))
   add("GET /app/voices", need("models:read", voices.voicesPage))
   add("POST /app/voices", uploading("models:manage", 13 << 20, voices.voiceCreate))
   add("POST /app/voices/{id}/rename", mutating("models:manage", voices.voiceRename))

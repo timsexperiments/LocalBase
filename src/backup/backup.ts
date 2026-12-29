@@ -55,6 +55,7 @@ import { validate } from "./restoreValidate.ts"
 import {
   busyMessage,
   copyDatabase,
+  databaseVersion,
   ownedByMe,
   readableDatabase,
   readRoot,
@@ -401,7 +402,8 @@ const createBackup = (o: Options) =>
         Effect.gen(function* () {
           const secrets = yield* readSecrets(o.root.dir, dbPath, exclude, opts)
           const models = yield* selectedModels(dbPath, opts)
-          return { secrets, models }
+          const schema = yield* databaseVersion(dbPath, opts)
+          return { secrets, models, schema }
         }),
         opts
       )
@@ -421,7 +423,7 @@ const createBackup = (o: Options) =>
         format: FORMAT,
         createdAt: rfc3339(now),
         version: o.version ?? "",
-        schema: Store.SCHEMA_VERSION,
+        schema: facts.schema,
         secrets: exclude ? "excluded" : "included",
         secretNames: secrets.names,
         secretsRemoved: secrets.removed,

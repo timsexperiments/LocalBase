@@ -415,6 +415,12 @@ const STORAGE: ReadonlyArray<Journey> = [
       await sendMessage(tab, "What does it say?")
       await tab.until("a word about the file", says("its files go when you leave this page"))
       await tab.until("the reply to end", `(${replyIncludes("hello from")}) && ${replyEnded}`)
+      // Its last save goes on after that. Were the tab to fill up first, that save would say so, the next message
+      // would clear it, and Chat doesn't say the same thing twice.
+      await tab.until(
+        "the reply in this tab's copy",
+        `Object.entries(sessionStorage).some(([key, value]) => /chat[.]tab/.test(key) && value.includes("hello from"))`
+      )
 
       await tab.evaluate(`Storage.prototype.setItem = () => { throw new DOMException("Full.", "QuotaExceededError") }`)
       await say(tab, "a second")

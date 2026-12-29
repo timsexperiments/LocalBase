@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What is left of a web page as text: what a reader sees, and nothing that was hidden from them. */
 import { describe, expect, test } from "bun:test"
-import { htmlText, plainLine, tidy } from "../../src/websearch/text.ts"
+import { htmlText, plainLine, tidy, visible } from "../../src/websearch/text.ts"
 
 const LONG = "The ferry leaves at four, and the last one back is at nine. ".repeat(5).trim()
 
@@ -86,4 +86,13 @@ describe("a page", () => {
 test("a line is cut to its limit, never through a character", () => {
   expect(plainLine("ab😀cd", 4)).toBe("ab…")
   expect(plainLine("abcd", 4)).toBe("abcd")
+})
+
+test("nothing hides in fillers, blank braille or variation selectors, and an emoji stays", () => {
+  const unseen = [
+    0x115f, 0x1160, 0x17b4, 0x17b5, 0x180b, 0x180f, 0x3164, 0xfe00, 0xfe0f, 0xffa0, 0x1bca0, 0x1d173, 0xe0100, 0xe01ef
+  ]
+  for (const code of unseen) expect([code, visible(`a${String.fromCodePoint(code)}b`)]).toEqual([code, "ab"])
+  expect([visible("a\u2800b"), plainLine("\u2800\u2800", 9)]).toEqual(["a b", ""])
+  expect(visible("❤\ufe0f 한국어 ⠓⠊ 日本　語")).toBe("❤ 한국어 ⠓⠊ 日本　語")
 })
