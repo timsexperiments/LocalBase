@@ -29,19 +29,21 @@ import {
   storePolicy,
   type UserAction
 } from "./accessWrites.ts"
+import { keysLeftBy } from "./apiKeys.ts"
 import type { Principal } from "./auth.ts"
 import type { Identity } from "./decision.ts"
 import { type EmailConfig, emailSummary, loadEmail, EmailSchema } from "./email.ts"
 import { EmailInUseError, EmailLoadError, requireEmail, sendTestEmail } from "./emailPlans.ts"
 import { ERR_SELF_RECORD, type Guard, loadGuard } from "./guard.ts"
 import { countUnbound, inviteIssuer, issuersOf, openSignIn, unboundTotal } from "./issuers.ts"
+import { publicKey } from "./keys.ts"
 import { type AdminContext, asRefusal, currentCaller, done, refusedBy } from "./operation.ts"
 import { AccessError, clonePolicy, normalizePolicy, type Policy, policyJSON, revision, PolicySchema } from "./policy.ts"
 import { preparePolicy, ProviderNotConfiguredError, testPolicy } from "./policyPlans.ts"
 import { clearPolicy, loadPolicy } from "./policyStore.ts"
 import { agedRoles } from "./roleAge.ts"
 import { sendInvitation } from "./userPlans.ts"
-import { listUsers, signedIn, userValue } from "./users.ts"
+import { listUsers, signedIn, signedInAs, signOutPerson, userValue } from "./users.ts"
 import { text, maybe, flag } from "../shared/schema.ts"
 
 /** An access management request. */
@@ -158,6 +160,8 @@ export const prepareAccessChange = (
 interface Change {
   readonly ctx: AdminContext
   readonly p: Principal
+  /** The permissions p has now. */
+  readonly holds: ReadonlyArray<string>
   readonly req: AccessRequest
   readonly current: BrowserAccess | undefined
 }
@@ -278,13 +282,27 @@ const applyToUser = (req: AccessRequest) => (next: Guard) => {
 
 const changeUser = (change: Change, action: UserAction) =>
   Effect.gen(function* () {
-    const { req, ctx } = change
+    const { req, ctx, holds } = change
     if (action !== "enable-user") {
       yield* checkLockout(change, req.email, action !== "replace-user-roles", applyToUser(req))
     }
     const { user, changed } = yield* changePerson(ctx.store, action, req.email, req.roles)
     if (!changed) yield* unchanged
-    return done({ user: userValue(user) })
+    if (action !== "remove-user") return done({ user: userValue(user) })
+    const { keys, unknown } = yield* keysLeftBy(ctx.store.sql, user).pipe(orUnavailable(SERVICE))
+    const listed = holds.includes("keys:read") ? { keys: keys.map((k) => publicKey(k)) } : {}
+    return done({ keysLeft: { count: keys.length, ...listed, unknownMaker: unknown }, user: userValue(user) })
+  })
+
+const signOutUser = ({ ctx, req, holds, current }: Change) =>
+  Effect.gen(function* () {
+    const guard = yield* loadGuard(ctx.store, current).pipe(orUnavailable(SERVICE))
+    const accounts = yield* signedInAs(ctx.store, req.email)
+    const past = guard.checkSignOut(holds, req.email, accounts)
+    if (past !== undefined) return yield* refusedBy(past)
+    const { ended, user } = yield* signOutPerson(ctx.store, req.email)
+    if (ended === 0) yield* unchanged
+    return done({ sessionsEnded: ended, ...(user === undefined ? {} : { user: userValue(user) }) })
   })
 
 const changePolicy = (change: Change) =>
@@ -338,6 +356,8 @@ const dispatch = (change: Change) => {
     case "disable-user":
     case "remove-user":
       return changeUser(change, change.req.action)
+    case "sign-out-user":
+      return signOutUser(change)
     case "apply-policy":
     case "clear-policy":
       return changePolicy(change)
@@ -372,7 +392,7 @@ export const changeAccess = Effect.fnUntraced(function* (ctx: AdminContext, p: P
       const guard = yield* loadGuard(ctx.store, current).pipe(orUnavailable(SERVICE))
       const past = prepareAccessChange(guard, current, caller.holds, p.identity, req)
       if (past !== undefined) return yield* refusedBy(past)
-      return yield* dispatch({ ctx, p, req, current }).pipe(Effect.mapError(accessRefusal))
+      return yield* dispatch({ ctx, p, holds: caller.holds, req, current }).pipe(Effect.mapError(accessRefusal))
     })
   )
   return yield* Effect.acquireUseRelease(

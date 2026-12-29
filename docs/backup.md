@@ -114,7 +114,7 @@ Restore checks the whole file before changing anything. It reads an encrypted on
 - **Download credentials, and where each is sent:** header names and origins, never values.
 - **What this root does by itself:** whether it checks GitHub once a day for a newer version, and whether it marks synthesized speech as made by AI, each set against what this root does now. If the file turns marking off, the last lines before the question say so, since telling people the speech was made by AI then becomes your responsibility.
 - **How many role bindings and invitations each sign-in provider has,** and how many name no provider. A provider left out with its secret keeps its bindings, and they do nothing until it is added back.
-- **With `--replace`, a user removed or disabled on that root stays that way,** whatever the backup says.
+- **With `--replace`, a user removed or disabled on that root stays that way,** whatever the backup says. Someone removed and invited again there since the backup keeps the new record: its status, provider and accounts, and the roles this backup also has. Their old accounts stay out, and the report names them.
 
 If who can sign in or who has a role differs from this root, the last lines before the question say so, or say that it may when part of this root can't be read.
 

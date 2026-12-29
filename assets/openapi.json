@@ -331,6 +331,15 @@
                   {
                     "type": "object",
                     "properties": {
+                      "action": {"const": "sign-out-user"},
+                      "email": {"type": "string", "minLength": 3, "maxLength": 320}
+                    },
+                    "required": ["action", "email"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
                       "action": {"const": "apply-policy"},
                       "policy": {"$ref": "#/components/schemas/AccessPolicyInput"},
                       "expectedPolicyRevision": {
@@ -445,9 +454,46 @@
                     },
                     {
                       "type": "object",
-                      "description": "The user actions other than inviting",
+                      "description": "`replace-user-roles`, `enable-user` and `disable-user`",
                       "properties": {"user": {"$ref": "#/components/schemas/AccessUser"}},
                       "required": ["user"]
+                    },
+                    {
+                      "type": "object",
+                      "description": "`remove-user`",
+                      "properties": {
+                        "user": {"$ref": "#/components/schemas/AccessUser"},
+                        "keysLeft": {
+                          "type": "object",
+                          "description": "The API keys that still work and that this person made or rotated, or that were made with one of those.",
+                          "properties": {
+                            "count": {"type": "integer"},
+                            "keys": {
+                              "type": "array",
+                              "items": {"$ref": "#/components/schemas/APIKey"},
+                              "description": "Only for a caller with `keys:read`."
+                            },
+                            "unknownMaker": {
+                              "type": "integer",
+                              "description": "Other working keys, which have no record of who made them."
+                            }
+                          },
+                          "required": ["count", "unknownMaker"]
+                        }
+                      },
+                      "required": ["user", "keysLeft"]
+                    },
+                    {
+                      "type": "object",
+                      "description": "`sign-out-user`",
+                      "properties": {
+                        "sessionsEnded": {"type": "integer"},
+                        "user": {
+                          "$ref": "#/components/schemas/AccessUser",
+                          "description": "Left out for someone who was never invited."
+                        }
+                      },
+                      "required": ["sessionsEnded"]
                     },
                     {
                       "type": "object",
@@ -2897,7 +2943,7 @@
         "operationId": "changeUsage",
         "summary": "Clear the totals, or change retention or recording",
         "tags": ["Host"],
-        "description": "`access:manage` also works, since it can grant itself `system:manage` anyway. This machine's CLI can use the instance token from the root's lock file, on a request from loopback. Clearing removes the counts in memory too.",
+        "description": "`access:manage` also works. This machine's CLI can use the instance token from the root's lock file, on a request from loopback. Clearing removes the counts in memory too.",
         "x-localbase-permission": "system:manage",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -5071,6 +5117,18 @@
       }
     },
     "schemas": {
+      "APIKeyMaker": {
+        "type": "object",
+        "description": "`computer` is anyone at the computer LocalBase runs on, and `environment` the key in `LOCALBASE_API_KEY`.",
+        "properties": {
+          "kind": {"enum": ["person", "api-key", "computer", "environment"]},
+          "keyId": {"type": "string", "description": "For `api-key`."},
+          "email": {"type": "string", "description": "For `person`, and only for a caller with `access:read`."},
+          "issuer": {"type": "string", "description": "As `email`."},
+          "subject": {"type": "string", "description": "As `email`."}
+        },
+        "required": ["kind"]
+      },
       "APIKey": {
         "type": "object",
         "description": "Never the secret.",
@@ -5080,7 +5138,12 @@
           "prefix": {"type": "string", "description": "The key's start, to recognise it by."},
           "scopes": {"type": "array", "items": {"type": "string"}},
           "createdAt": {"type": "string"},
+          "createdBy": {
+            "$ref": "#/components/schemas/APIKeyMaker",
+            "description": "Left out for a key made by a version that didn't record it."
+          },
           "lastRotatedAt": {"type": "string"},
+          "rotatedBy": {"$ref": "#/components/schemas/APIKeyMaker", "description": "Who rotated it last."},
           "expiresAt": {"type": "string"},
           "revokedAt": {"type": "string"}
         },

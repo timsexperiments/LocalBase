@@ -50,6 +50,14 @@ export interface KeyChange {
 }
 
 /** What a restore would do. It is shown before anything is asked. */
+export interface PersonKept {
+  readonly email: string
+  readonly status: string
+  readonly roles: ReadonlyArray<string>
+  /** Roles they have on that root and the backup doesn't hold, so they lose them. */
+  readonly missing: ReadonlyArray<string>
+}
+
 export interface Report {
   readonly target: string
   readonly newRoot: boolean
@@ -103,6 +111,8 @@ export interface Report {
   /** A user the target has removed or disabled stays that way, as a revoked key does. */
   userStatusesKept: number
   usersGoingBackToAnOlderStatus: number
+  /** Removed and invited again on the target since the backup, so the target's record of them stays. */
+  peopleInvitedAgain: Array<PersonKept>
   /**
    * Cautions keep their letters because they hold this person's own path, often as a command to copy. So
    * a caution mustn't quote the file: what the file says goes in a field of its own.
@@ -146,6 +156,7 @@ export const emptyReport = (target: string, newRoot: boolean, manifest: Manifest
   returningUsers: 0,
   userStatusesKept: 0,
   usersGoingBackToAnOlderStatus: 0,
+  peopleInvitedAgain: [],
   cautions: []
 })
 

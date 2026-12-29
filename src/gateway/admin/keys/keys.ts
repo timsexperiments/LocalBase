@@ -138,7 +138,7 @@ export class Handler {
     const p = yield* this.opts.caller
     if (!authenticated(p)) return yield* notSignedIn
     const request = yield* HttpServerRequest.HttpServerRequest
-    if (request.method === "GET") return can(p, "keys:read") ? yield* respond(listKeys(this.context)) : forbidden()
+    if (request.method === "GET") return can(p, "keys:read") ? yield* respond(listKeys(this.context, p)) : forbidden()
     if (request.method !== "POST") return methodNotAllowed()
     if (!can(p, "keys:manage")) return forbidden()
     const read = yield* Effect.result(readManagement)
