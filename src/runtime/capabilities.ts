@@ -21,7 +21,9 @@ import {
 } from "../catalog/spec.ts"
 import { type CapabilityHeader, readCapabilityHeaderSync } from "../gguf/gguf.ts"
 import { makeFetch } from "../localhttp/localhttp.ts"
+import type { Model } from "../models/model.ts"
 import { readSafetensorsSync, SafetensorsError } from "../models/safetensors.ts"
+import { toSpec } from "../models/toSpec.ts"
 import { READ_CAPABILITIES, ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"
 import type { RuntimeCapabilities } from "../store/records.ts"
@@ -59,6 +61,8 @@ export interface Mismatch {
 /** A model's effective capability set. */
 export interface Resolved {
   readonly capabilities: Array<Capability>
+  /** What a source rules out. A capability in neither list isn't known. */
+  readonly ruledOut: ReadonlyArray<string>
   readonly mismatches: Array<Mismatch>
   readonly inputModalities: ReadonlyArray<string>
   readonly inputSource: string
@@ -69,6 +73,10 @@ export interface Resolved {
 }
 
 export const has = (r: Resolved, id: string): boolean => r.capabilities.some((c) => c.id === id)
+
+/** Whether a model can do something, or undefined when no source can tell. */
+export const can = (r: Resolved, id: string): boolean | undefined =>
+  has(r, id) ? true : r.ruledOut.includes(id) ? false : undefined
 
 const TOOL_MARKERS = /\btools\b|\btool_calls\b/
 const REASONING_MARKERS = /<think>|\benable_thinking\b|\breasoning_content\b|\breasoning_effort\b|\bthinking\b/
@@ -364,6 +372,7 @@ export const resolveCapabilitiesWith = (
     if (runtimeOp.has(id)) add(id)
   }
   const capabilities: Array<Capability> = []
+  const ruledOut: Array<string> = []
   const mismatches: Array<Mismatch> = []
   for (const id of ids) {
     const declared = hasCapability(s, id)
@@ -374,6 +383,7 @@ export const resolveCapabilitiesWith = (
     if (reason !== undefined) {
       const effective = vv === true
       if (effective) capabilities.push({ id, source: "runtime" })
+      else ruledOut.push(id)
       if (effective || dv === true || rv === true) {
         mismatches.push({
           id,
@@ -400,6 +410,7 @@ export const resolveCapabilitiesWith = (
       source = "detected"
     }
     if (effective) capabilities.push({ id, source })
+    else ruledOut.push(id)
     const others = [dv, rv, vv].filter((o): o is boolean => o !== undefined)
     if (others.some((o) => o !== declared)) {
       mismatches.push({ id, declared, detected: dv, runtime: rv, verified: vv, effective })
@@ -424,6 +435,7 @@ export const resolveCapabilitiesWith = (
   }
   return {
     capabilities,
+    ruledOut,
     mismatches,
     inputModalities,
     inputSource,
@@ -467,6 +479,36 @@ export const capabilitiesFor = Effect.fnUntraced(function* (
   const res = resolveCapabilitiesWith(s, yield* detectCapabilities(s, dir), rt, marks)
   return { ...res, readProblem: problem }
 })
+
+/**
+ * An imported model's capabilities, from the same sources. Its definition lists none, so nothing in them
+ * disagrees with it.
+ */
+export const importCapabilities = Effect.fnUntraced(function* (
+  st: Store | undefined,
+  cat: Catalog | undefined,
+  { model, dir }: { readonly model: Model; readonly dir: string }
+) {
+  const specs = model.variants.flatMap((v) => toSpec(model, v) ?? [])
+  let found: Resolved | undefined
+  for (const s of specs) {
+    const here = yield* installation(s, dir)
+    if (found !== undefined && !here.complete) continue
+    found = { ...(yield* capabilitiesFor(st, cat, s, dir)), mismatches: [] }
+    if (here.complete) break
+  }
+  return found ?? NOTHING_KNOWN
+})
+
+const NOTHING_KNOWN: Resolved = {
+  capabilities: [],
+  ruledOut: [],
+  mismatches: [],
+  inputModalities: ["text"],
+  inputSource: "declared",
+  evidence: [],
+  runtimeBuild: ""
+}
 
 // ---- runtime probe ------------------------------------------------------------------------------
 

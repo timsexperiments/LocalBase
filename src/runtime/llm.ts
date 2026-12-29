@@ -16,6 +16,7 @@ import { type Device, DISCRETE, PlacementError, type Request as PlacementRequest
 import { errorText } from "../shared/errors.ts"
 import { type Config, defaultLlmList } from "../store/config.ts"
 import type { Store } from "../store/handle.ts"
+import { toSpec } from "../models/toSpec.ts"
 import { probeLlamaServer } from "./capabilities.ts"
 import { DefaultChooser, type DefaultChoice, NOT_INSTALLED } from "./defaultModel.ts"
 import { failure, ModelNotFoundError, NotInstalledError, type RuntimeFailure } from "./errors.ts"
@@ -288,7 +289,9 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     whenReady: (resident) => {
       const { spec, target } = resident.load.details
       const llama = target === undefined || target.backend.adapter === "llama-server/v1"
-      return spec !== undefined && d.store !== undefined && llama ? probe(d.store, resident, spec) : Effect.void
+      const { imported, model, variant } = target ?? {}
+      const entry = imported && model !== undefined && variant !== undefined ? toSpec(model, variant) : spec
+      return entry !== undefined && d.store !== undefined && llama ? probe(d.store, resident, entry) : Effect.void
     },
     logUnexpectedExit: Effect.logError("llama-server exited unexpectedly.")
   }

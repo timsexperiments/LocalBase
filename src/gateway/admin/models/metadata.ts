@@ -11,7 +11,8 @@ import type { ChildProcessSpawner } from "effect/process"
 import { type Input, type Model, modelJson, project, query } from "../../../meta/meta.ts"
 import { marshal } from "../../../shared/json.ts"
 import { type Entry, hasFiles } from "../../../library/library.ts"
-import { modelKind, modelSource } from "../../../models/model.ts"
+import { can, importCapabilities, type Resolved } from "../../../runtime/capabilities.ts"
+import { hasTask, modelKind, modelSource } from "../../../models/model.ts"
 import { READ_LIBRARY, ReadError } from "../../../store/errors.ts"
 import type { Voice } from "../../../store/records.ts"
 import * as ApiError from "../../httpx/errors.ts"
@@ -60,15 +61,18 @@ const below = (escaped: string, suffix: string): string | undefined => {
 }
 
 /** An imported model. Its source leaves out a link or a local path, which models:read doesn't cover. */
-const importedJSON = (e: Entry) => {
+const importedJSON = (e: Entry, caps: Resolved) => {
   const { kind, repo, revision } = modelSource(e.model)
   return {
+    capabilities: caps.capabilities.map((c) => ({ id: c.id, source: c.source })),
     id: e.model.id,
+    inputModalities: caps.inputModalities,
     installed: hasFiles(e),
     kind: modelKind(e.model),
     name: e.model.name,
     source: kind === "huggingface" ? { kind, repo, revision } : { kind },
-    tasks: e.model.tasks
+    tasks: e.model.tasks,
+    toolCalling: hasTask(e.model, "chat") ? (can(caps, "tool-calling") ?? null) : false
   }
 }
 
@@ -165,6 +169,12 @@ export const modelMetadata = (
     if (Result.isFailure(imports)) {
       problems.push(new ReadError({ step: "reading the imported models", cause: imports.failure, kind: READ_LIBRARY }))
     }
+    const imported = []
+    for (const e of Result.isSuccess(imports) ? imports.success : []) {
+      const caps = yield* importCapabilities(h.opts.store, h.opts.catalog, e)
+      if (caps.readProblem !== undefined) problems.push(caps.readProblem)
+      imported.push(importedJSON(e, caps))
+    }
     const mem = h.opts.memory
     const topo = mem?.topology()
     const snap = mem === undefined ? undefined : yield* mem.snapshot()
@@ -180,7 +190,7 @@ export const modelMetadata = (
           }
         }
       },
-      imported: Result.isSuccess(imports) ? imports.success.map(importedJSON) : [],
+      imported,
       object: "list"
     }
     if (problems.length > 0) {

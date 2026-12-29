@@ -13,6 +13,7 @@ import { contextPerSequence } from "../../memory/estimate.ts"
 import { isObject } from "../../shared/guards.ts"
 import { prepare } from "../../structuredoutput/schema.ts"
 import type { JsonObject } from "../../structuredoutput/schema.ts"
+import { can } from "../../runtime/capabilities.ts"
 import * as ApiError from "../httpx/errors.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { readJSON } from "../httpx/json.ts"
@@ -230,6 +231,13 @@ export const chat = Effect.fnUntraced(function* (h: Handler, responses = false) 
     const t = yield* importedTask(h, model)
     if (t === "embeddings" || t === "decision") {
       return yield* ApiError.badRequest(`Model '${model}' is imported for ${t}, not chat.`)
+    }
+    // Refused only when it is known: a file without a chat template says nothing of tools until it runs.
+    if (p !== "" && t !== "") {
+      const caps = yield* h.importedCapabilities(model).pipe(Effect.mapError(() => ApiError.serviceUnavailable("LLM")))
+      if (caps !== undefined && can(caps, "tool-calling") === false) {
+        return yield* ApiError.toolCallingUnsupported(model, p)
+      }
     }
   }
   if (spec?.llmRuntime !== undefined) {
