@@ -18,25 +18,27 @@ import type { Tab } from "./tab.ts"
 
 const GLOBE = "[data-web-search]"
 const SHEET = `document.querySelector("dialog[open]")`
-const LAST = `document.querySelector("[data-messages] article:last-child")`
-const STEPS = `[...${LAST}.querySelectorAll("[aria-label='What was done'] li")].map((li) => li.textContent)`
+export const LAST = `document.querySelector("[data-messages] article:last-child")`
+/** What each step of the newest reply says it did. */
+export const STEPS = `[...${LAST}.querySelectorAll("[aria-label='What was done'] > li")].map((li) => li.querySelector(".step-line").textContent)`
 const SOURCES = `[...(${LAST}.querySelector("[aria-label=Sources]")?.querySelectorAll("li") ?? [])].map((li) => li.textContent)`
 const LINKS = `[...${LAST}.querySelectorAll(".reply a")].map((a) => [a.textContent, a.href, a.target, a.rel, a.getAttribute("aria-label")].join(" "))`
 const ASKING = `${LAST}.querySelector("[data-web-ask]")`
-const SEARCH_KEY = `"localbase.chat.search.v1." + document.documentElement.dataset.person`
+export const SEARCH_KEY = `"localbase.chat.search.v1." + document.documentElement.dataset.person`
 const INSTRUCTIONS_KEY = `"localbase.chat.instructions.v1." + document.documentElement.dataset.person`
 
-type Step = string | readonly [name: string, args: object]
-const search = (query: string): Step => ["search_web", { query }]
-const read = (source: unknown): Step => ["read_page", { source }]
+export type Step = string | readonly [name: string, args: object]
+export const search = (query: string): Step => ["search_web", { query }]
+export const read = (source: unknown): Step => ["read_page", { source }]
 
+/** What the model does for each next message. */
+export const nextSteps = (tab: Tab, ...steps: ReadonlyArray<Step>) =>
+  tab.evaluate(`localStorage.setItem(${INSTRUCTIONS_KEY}, ${JSON.stringify("fake:steps " + JSON.stringify(steps))})`)
 /** A new chat that searches as mode says, whose model does these steps for its next message. */
-const searchingChat = async (tab: Tab, mode: "auto" | "ask", ...steps: ReadonlyArray<Step>) => {
+export const searchingChat = async (tab: Tab, mode: "auto" | "ask", ...steps: ReadonlyArray<Step>) => {
   await openNewChat(tab)
   await tab.evaluate(`localStorage.setItem(${SEARCH_KEY}, "${mode}")`)
-  await tab.evaluate(
-    `localStorage.setItem(${INSTRUCTIONS_KEY}, ${JSON.stringify("fake:steps " + JSON.stringify(steps))})`
-  )
+  await nextSteps(tab, ...steps)
   await openNewChat(tab)
   // The gateway says which models use tools after the page has loaded.
   await tab.until(
@@ -44,10 +46,11 @@ const searchingChat = async (tab: Tab, mode: "auto" | "ask", ...steps: ReadonlyA
     `document.querySelector("${GLOBE}").getAttribute("aria-label") === "Web search: on"`
   )
 }
-const forget = (tab: Tab) =>
+export const forget = (tab: Tab) =>
   tab.evaluate(`localStorage.removeItem(${SEARCH_KEY}); localStorage.removeItem(${INSTRUCTIONS_KEY})`)
 
-const ended = (tab: Tab, text: string) => tab.until("the reply", `(${replyIncludes(text)}) && !(${IS_SENDING})`, 30_000)
+export const ended = (tab: Tab, text: string) =>
+  tab.until("the reply", `(${replyIncludes(text)}) && !(${IS_SENDING})`, 30_000)
 
 /** Everything the model was sent while use ran. */
 const seen = async (tab: Tab, use: () => Promise<unknown>) => {
@@ -64,7 +67,7 @@ const seen = async (tab: Tab, use: () => Promise<unknown>) => {
   return requests
 }
 
-const inEachTheme = async (tab: Tab, name: string) => {
+export const inEachTheme = async (tab: Tab, name: string) => {
   for (const [width, theme] of [
     [390, "light"],
     [390, "dark"],
@@ -270,7 +273,7 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       const check = async () => {
         const steps: ReadonlyArray<string> = await tab.evaluate(STEPS)
         need(
-          steps.join("|") === "Searched for “harbor point high water today”|Read tides.example",
+          steps.join("|") === "Searched the web for “harbor point high water today”|Read tides.example",
           `the steps are ${steps.join("|")}`
         )
         const links: ReadonlyArray<string> = await tab.evaluate(LINKS)
@@ -324,7 +327,10 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
         await ended(tab, "At 12:40")
       })
       need(web.searches.slice(from).join() === "high water harbor", `searched for ${web.searches.slice(from)}`)
-      need((await tab.evaluate(STEPS)).join() === "Searched for “high water harbor”", "the reply shows other words")
+      need(
+        (await tab.evaluate(STEPS)).join() === "Searched the web for “high water harbor”",
+        "the reply shows other words"
+      )
       const results = sent.at(-1)!.split('"role":"tool"')[1] ?? ""
       need(results.includes("High water today") && !results.includes(SECRET), "the model was told of other words")
 
@@ -333,7 +339,7 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.until("the question", `!!${ASKING}`)
       await tab.evaluate(`[...${ASKING}.querySelectorAll("button")].find((b) => b.type === "button").click()`)
       await ended(tab, "Without looking.")
-      need((await tab.evaluate(STEPS)).join() === "Didn’t search for “harbor”", "the no isn't shown")
+      need((await tab.evaluate(STEPS)).join() === "Didn’t search the web for “harbor”", "the no isn't shown")
       need(web.searches.length === from + 1, "it searched after a no")
       await forget(tab)
     }
@@ -429,9 +435,9 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
 
       await searchingChat(tab, "auto", search("slow tides"), "Never said.")
       await sendMessage(tab, "When is low water?")
-      await tab.until("the search", `(${STEPS}).at(-1) === "Searching for “slow tides”…"`)
+      await tab.until("the search", `(${STEPS}).at(-1) === "Searching the web for “slow tides”…"`)
       await tab.open(await tab.evaluate("location.pathname + location.search"))
-      await tab.until("the words that were sent", `(${STEPS}).at(-1) === "Stopped searching for “slow tides”"`)
+      await tab.until("the words that were sent", `(${STEPS}).at(-1) === "Stopped searching the web for “slow tides”"`)
       await forget(tab)
       await keepChats(tab, kept)
     }
@@ -453,7 +459,7 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       }
       await searchingChat(tab, "auto", search("slow tides"), "Never said.")
       await sendMessage(tab, "When is low water?")
-      await stopAt("Searching for “slow tides”…", "Stopped searching for “slow tides”")
+      await stopAt("Searching the web for “slow tides”…", "Stopped searching the web for “slow tides”")
       await searchingChat(tab, "auto", search("late"), read(1), "Never said.")
       await sendMessage(tab, "And on Sunday?")
       await stopAt("Reading late.example…", "Stopped reading late.example")
