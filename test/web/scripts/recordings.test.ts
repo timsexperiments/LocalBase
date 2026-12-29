@@ -181,6 +181,23 @@ describe("hearing a part again never costs words without a word about it", () =>
     expect(notes[1]).toStartWith("What is written from 0:01 to 0:45 of talk.m4a is uncertain:")
   })
 
+  test("one mark stands for those inside it", async () => {
+    seconds = 45
+    // The second half is heard differently, with more words, and in pieces it comes to nothing: both are uncertain.
+    hears = (from, to) =>
+      to - from > 40
+        ? [said(1, 44, "One two three four five six.")]
+        : from < 1
+          ? [said(1, 3, "One.")]
+          : to - from > 15
+            ? [said(from, to, "Seven eight nine ten eleven twelve thirteen.")]
+            : []
+    const { added, notes } = await attach()
+    expect(added[0].text).toEndWith(" One.\n[0:25] Seven eight nine ten eleven twelve thirteen.")
+    expect(added[0].text.match(/uncertain/g).length).toBe(1)
+    expect(notes[1]).toStartWith("What is written from 0:01 to 0:45 of talk.m4a is uncertain")
+  })
+
   test("a word heard differently is no loss, and one that is gone is", () => {
     const words = (text: string) => text.split(" ")
     const heard = words("the flour is here no no no")
@@ -268,6 +285,28 @@ describe("a file that doesn't say how long it is", () => {
     ;[stated, atEnd] = [unknown, 3 * 3600]
     globals({ OfflineAudioContext: undefined }) // it is not unpacked
     await expect(attach({}, large())).rejects.toThrow("memo.webm is 3:00:00 long.")
+  })
+
+  describe("or is MP3 or AAC, whose length a browser only guesses,", () => {
+    const starts = { "raw AAC": [0xff, 0xf1, 0x50], "raw MP3": [0xff, 0xfb, 0x90], "MP3 with tags": [0x49, 0x44, 0x33] }
+    test.each(Object.entries(starts))("is unpacked when it seems too long: %s", async (_, start) => {
+      const guessed = new File([new Uint8Array(start)], "memo.aac")
+      ;[stated, seconds] = [40_885, 100]
+      hears = steady
+      expect((await attach({}, guessed)).added[0].text).toContain("is 1:40 long")
+      pieces = []
+      const large = Object.defineProperty(guessed, "size", { value: 21 * 1024 * 1024 })
+      await expect(attach({}, large)).rejects.toThrow("memo.aac seems to be 11:21:25 long")
+      expect(pieces).toEqual([])
+    })
+
+    test("is read to its end when it is longer than it seems", async () => {
+      stated = 5
+      hears = steady
+      const { added, notes } = await attach()
+      expect(added[0].text).toContain("[1:30] Said at 90")
+      expect(notes.length).toBe(1)
+    })
   })
 
   test("and still doesn't then, is unpacked only when it is small", async () => {

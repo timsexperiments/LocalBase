@@ -58,7 +58,7 @@ Your browser takes the sound out of the file and sends it to your LocalBase in p
 
 Firefox hasn't been tried. A browser that can't read a file says so, and that file isn't attached.
 
-A recording can be up to 90 minutes and 500 MiB. A few files don't tell the browser how long they are, such as `.aac` in Safari. Those can be up to 20 MiB. How much of it fits depends on the chat's model: a context of 32,768 tokens has room for a bit over an hour of steady talk, and one of 8,192 for about 13 minutes. LocalBase says so before it starts. What fits is attached, and the rest is named.
+A recording can be up to 90 minutes and 500 MiB. A few files don't tell the browser how long they are, such as `.aac` in Safari, and of an `.mp3` or `.aac` it may only guess it. If the length is unknown, or the guess is over 90 minutes, the file can be up to 20 MiB. How much of it fits depends on the chat's model: a context of 32,768 tokens has room for a bit over an hour of steady talk, and one of 8,192 for about 13 minutes. LocalBase says so before it starts. What fits is attached, and the rest is named.
 
 On an M4 Max, Whisper Large V3 Turbo (compact) writes out an hour in about three minutes, and Whisper Base in under one. With many pauses it takes up to twice as long. A browser unpacks the whole file first. In Chrome that takes 3 GB of memory for an hour in mono, and 5 GB in stereo, for a few seconds. A phone or a small computer may not have that, so use shorter pieces there.
 

@@ -24,6 +24,7 @@ const says = {
   size: (name) => `${name} is too large. A recording can be up to 500 MiB. Save only its sound, as MP3 or M4A, and attach that.`,
   long: (name, length) => `${name} is ${clock(length)} long. A recording can be up to 90 minutes. Attach it in shorter pieces.`,
   unstated: (name) => `This browser can’t tell how long ${name} is without unpacking all of it, and does that only up to 20 MiB. Save it as MP3 or M4A, and attach that.`,
+  guessed: (name, length) => `${name} seems to be ${clock(length)} long, and a recording can be up to 90 minutes. This browser can’t tell for sure without unpacking all of it, and does that only up to 20 MiB. If it is shorter, save it as M4A and attach that. If not, attach it in shorter pieces.`,
   unread: (name) => `This browser can’t read the sound in ${name}. It may be damaged, protected or without sound, or of a kind this browser doesn’t know. MP3, M4A and WAV work in every browser.`,
   room: (name) => `This chat has no room left for ${name}. Remove another file, or start a new chat.`,
   none: (name) => `No speech was heard in ${name}, so there is nothing to attach. Only words are written out, not music or other sounds.`,
@@ -64,6 +65,15 @@ function lengthOf(file, signal) {
     player.removeAttribute("src");
     URL.revokeObjectURL(url);
   });
+}
+
+/**
+ * Whether a file is raw MP3 or AAC. Browsers guess the length of one from its start, unless it says it: a silence
+ * there can turn 40 minutes into 11 hours.
+ */
+async function isGuessed(file) {
+  const [a, b, c] = new Uint8Array(await file.slice(0, 3).arrayBuffer());
+  return (a === 0xff && b >= 0xe0) || String.fromCharCode(a, b, c) === "ID3";
 }
 
 /** The sound of a file: { seconds, piece(from, to), quietest(from, to) }, with one channel at 16 kHz. */
@@ -140,7 +150,7 @@ export function loses(first, words) {
 /**
  * What is said between two times. Where a segment holds a long pause, the piece is cut in it and heard again, for
  * the times. That may not cost words: when some are missing, the hearing with more different words stays, or else
- * the longer one, and its first segment says until when it is `unsure`.
+ * the longer one, and its first segment says until when it is `unsure`, in place of marks inside it.
  */
 async function listen(hear, sound, from, to) {
   const first = await hear(from, to);
@@ -155,7 +165,7 @@ async function listen(hear, sound, from, to) {
   const [before, after] = [wordsOf(first), wordsOf(again)];
   if (!loses(before, after)) return again;
   const kept = (new Set(after).size - new Set(before).size || after.length - before.length) > 0 ? again : first;
-  return [{ ...kept[0], unsure: to }, ...kept.slice(1)];
+  return kept.map((segment, i) => ({ ...segment, unsure: i ? undefined : to }));
 }
 
 const ENDS = /[.!?…。！？]["”’»)]*$/;
@@ -237,7 +247,10 @@ export async function readRecording(file, { model, maxBytes, chat, beside = [], 
   const stated = await lengthOf(file, signal);
   signal?.throwIfAborted();
   if (stated === undefined && file.size > MAX_BYTES_UNSTATED) throw new Error(says.unstated(name));
-  if (stated > MAX_SECONDS) throw new Error(says.long(name, stated));
+  if (stated > MAX_SECONDS) {
+    if (!(await isGuessed(file))) throw new Error(says.long(name, stated));
+    if (file.size > MAX_BYTES_UNSTATED) throw new Error(says.guessed(name, stated));
+  }
   const bytes = await file.arrayBuffer().catch(() => { throw new Error(`${name} can’t be opened. It may have been moved, changed or taken away since it was chosen. Choose it again.`); });
   signal?.throwIfAborted();
   const sound = await soundOf(file, bytes);
