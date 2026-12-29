@@ -11,7 +11,8 @@ import { toLower } from "../auth/web.ts"
 import { isObject } from "../shared/guards.ts"
 import { parse } from "../shared/json.ts"
 import { flag, maybe, text, texts } from "../shared/schema.ts"
-import type { Store } from "../store/handle.ts"
+import { SecretKeyError } from "../secrets/keyfile.ts"
+import type { SecretDatabase } from "../store/secrets.ts"
 import { uuid } from "../store/keys.ts"
 import {
   addToolServer,
@@ -40,7 +41,7 @@ type Request = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
 
 export interface Options {
-  readonly store: Pick<Store, "sql">
+  readonly store: SecretDatabase
   readonly caller: Effect.Effect<Principal, never, Request>
   /** For tests. */
   readonly mcp?: Mcp | undefined
@@ -179,7 +180,17 @@ export class Tools {
   }
 
   private stored<A>(read: Effect.Effect<A, unknown>) {
-    return read.pipe(Effect.mapError(() => ApiError.serviceUnavailable("The tool list")))
+    return read.pipe(
+      Effect.mapError((e) =>
+        e instanceof SecretKeyError
+          ? refuse(
+              409,
+              "secrets_key_unavailable",
+              "LocalBase can’t encrypt the secret, so it wasn’t saved. Ask whoever runs LocalBase to run `local-base doctor`."
+            )
+          : ApiError.serviceUnavailable("The tool list")
+      )
+    )
   }
 
   private readonly who = Effect.fnUntraced({ self: this }, function* () {
@@ -190,13 +201,13 @@ export class Tools {
   })
 
   private readonly servers = Effect.fnUntraced({ self: this }, function* (person: Owner) {
-    const have = yield* this.stored(toolServers(this.o.store.sql, person.id))
+    const have = yield* this.stored(toolServers(this.o.store, person.id))
     if (have.some((s) => s.email !== person.email)) yield* this.stored(setOwnerEmail(this.o.store.sql, person))
     return have
   })
 
   private readonly server = Effect.fnUntraced({ self: this }, function* (owner: string, id: string) {
-    const [found] = yield* this.stored(toolServers(this.o.store.sql, owner, id))
+    const [found] = yield* this.stored(toolServers(this.o.store, owner, id))
     return found ?? (yield* refuse(404, "tool_server_not_found", "There is no tool server of yours by that id."))
   })
 
@@ -297,7 +308,7 @@ export class Tools {
       const id = uuid()
       const fields = yield* this.checked({ ...given, ownNetwork }, manages)
       const now = yield* this.listed(owner, manages, { ...fields, id })
-      yield* this.stored(addToolServer(this.o.store.sql, person, id, fields, now))
+      yield* this.stored(addToolServer(this.o.store, person, id, fields, now))
       return shown(yield* this.server(owner, id))
     })
   )
@@ -343,7 +354,7 @@ export class Tools {
       // A session begun with the old secret, or elsewhere, isn't this server's any more.
       if (!renamed && (manages || !server.ownNetwork)) yield* this.mcp.forget(server)
       const now = renamed ? undefined : yield* this.listed(owner, manages, { ...next, id: server.id })
-      yield* this.stored(editToolServer(this.o.store.sql, owner, server.id, next, now))
+      yield* this.stored(editToolServer(this.o.store, owner, server.id, next, now))
       return shown(yield* this.server(owner, server.id))
     })
   )

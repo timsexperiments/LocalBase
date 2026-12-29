@@ -2,7 +2,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The commands that put back what --exclude-secrets left out. */
 import { validIssuer, validOrigin } from "../auth/urls.ts"
-import type { RemovedSecret } from "./secrets.ts"
+import { Schema, type Types } from "effect"
+import { sparseText, sparseTexts, text } from "../shared/schema.ts"
+import type { SecretColumn } from "../store/secrets.ts"
+
+/**
+ * Names something --exclude-secrets took out, and how to put it back. It never holds a
+ * value. A restore builds its command from the fields, checked, and never prints restore, which a file
+ * can say anything in.
+ */
+export const RemovedSecretSchema = Schema.Struct({
+  name: text,
+  restore: text,
+  kind: sparseText,
+  id: sparseText,
+  /** A sign-in provider's name, for --name. */
+  label: sparseText,
+  issuer: sparseText,
+  clientId: sparseText,
+  origins: sparseTexts,
+  /** Names only. */
+  headers: sparseTexts
+})
+export type RemovedSecret = Types.Mutable<typeof RemovedSecretSchema.Type>
+
+const nothingRemoved = Schema.decodeSync(RemovedSecretSchema)({})
+
+export const removedSecret = (r: Partial<RemovedSecret>): RemovedSecret => ({ ...nothingRemoved, ...r })
 
 // Kinds of secret that --exclude-secrets takes out, as a file records them.
 export const KIND_HF_TOKEN = "hf-token"
@@ -143,3 +169,9 @@ export const putBack = (r: RemovedSecret): PutBack => {
   if (!ok) return { name: bounded(r.name, 120), command: "" }
   return { name: secretName(r), command }
 }
+
+const KINDS = { hf_token: KIND_HF_TOKEN, otel_headers: KIND_OTLP_HEADERS, secret: KIND_TOOL }
+
+/** What says which secret a column holds, and how to put it back. */
+export const columnSecret = (s: SecretColumn): RemovedSecret =>
+  removedSecret({ kind: KINDS[s.column], id: s.table === "tool_servers" ? s.id : "" })

@@ -87,7 +87,7 @@ const writeRoot = (dir: string, images: ReadonlyArray<string>) =>
         const st = yield* Effect.acquireRelease(Store.open(r.db), (s) => Effect.ignore(s.close))
         const cat = yield* loadWithFormer()
         const chats = [CHAT_SMALL, CHAT_LARGE, EMBEDDING, DECISION]
-        yield* saveConfig(st.sql, {
+        yield* saveConfig(st, {
           ...defaultConfig(r.dir, 64, cat),
           selected: { llm: chats, stt: [STT], tts: [TTS], image: [...images], video: [] },
           active: { llm: CHAT_SMALL, stt: STT, tts: TTS, image: IMAGE, video: "" },

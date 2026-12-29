@@ -20,6 +20,7 @@ import { validateModels } from "../conf/conf.ts"
 import { compareBytes } from "../shared/order.ts"
 import { decodeModel, validate as validateModel } from "../models/model.ts"
 import { backendHost } from "../runtime/plan.ts"
+import { plain } from "../secrets/vault.ts"
 import * as Store from "../store/store.ts"
 import { path as voicePath } from "../voices/voices.ts"
 import { count, exec, rows, text } from "./db.ts"
@@ -31,7 +32,7 @@ import type { Manifest } from "./manifest.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
 import { dropOrphans } from "../store/tools.ts"
 import { OWN_SETTINGS, backupOwnSettings, liveOwnSettings, ownSettingsReport } from "./ownSettings.ts"
-import { bounded, putBack } from "./putback.ts"
+import { bounded, putBack } from "../secrets/putback.ts"
 import { catalogEntries, downloadCredentials } from "./reports.ts"
 import { activeKeys, compareWithTarget, holdBackKeys, sortKeys } from "./restoreCompare.ts"
 import { checkDatabase, ModeStayedError, settleJournalMode } from "./restoreDatabase.ts"
@@ -55,7 +56,7 @@ export const validate = (
     const dbPath = join(dir, "local-base.db")
     yield* checkDatabase(dbPath, state.opts)
     const st = yield* Effect.acquireRelease(
-      Store.open(dbPath).pipe(Effect.mapError((e) => refuse("The database can't be used: %v", e))),
+      Store.open(dbPath, plain).pipe(Effect.mapError((e) => refuse("The database can't be used: %v", e))),
       (s) => Effect.ignore(s.close)
     )
     return yield* validateOpen(st.sql, dir, dbPath, target, m, state, bringBack)
@@ -77,7 +78,7 @@ const validateOpen = (
     // a restore has to sign everyone out regardless.
     yield* dropRows(sql)
     yield* exec(sql, `UPDATE config SET root = ?`, [target])
-    const loaded = yield* Effect.result(Store.loadConfig(sql))
+    const loaded = yield* Effect.result(Store.loadConfig({ sql, secrets: plain }))
     if (loaded._tag === "Failure" && !(loaded.failure instanceof Store.NotConfiguredError)) {
       return yield* refuse("The settings can't be read: %v", loaded.failure)
     }
@@ -195,7 +196,7 @@ const validateOpen = (
     if (!compared) rep.keysActive = yield* activeKeys(sql)
     // What it holds, read the way a backup reads a root, once each file has passed its own check. A file can
     // say anything about itself.
-    const held = yield* readSecrets(dir, dbPath, false, state.opts).pipe(
+    const held = yield* readSecrets(dir, dbPath, false, state.opts, plain).pipe(
       Effect.mapError((e) => refuse("The secrets in this backup can't be read: %v", e))
     )
     rep.secrets = held.names

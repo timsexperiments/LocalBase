@@ -65,6 +65,7 @@ import {
   unfinishedWriteMessage,
   writePrivate
 } from "./secrets.ts"
+import { vaultOf } from "../secrets/vault.ts"
 import { END, entryPadding, GzipWriter, headerBlocks, TYPE_REG } from "./tar.ts"
 import { rfc3339 } from "../shared/time.ts"
 
@@ -398,9 +399,10 @@ const createBackup = (o: Options) =>
         }
       }
       const { files, left } = yield* survey(o.root.dir)
+      const vault = vaultOf(o.root.dir)
       const facts = yield* retryBusy(
         Effect.gen(function* () {
-          const secrets = yield* readSecrets(o.root.dir, dbPath, exclude, opts)
+          const secrets = yield* readSecrets(o.root.dir, dbPath, exclude, opts, vault)
           const models = yield* selectedModels(dbPath, opts)
           const schema = yield* databaseVersion(dbPath, opts)
           return { secrets, models, schema }
@@ -413,7 +415,9 @@ const createBackup = (o: Options) =>
         if (secrets.dropped.has(rel)) {
           notIncluded.push({
             what: rel,
-            why: "It holds a secret, and --exclude-secrets was given",
+            why: exclude
+              ? "It holds a secret, and --exclude-secrets was given"
+              : "Its secrets can't be decrypted, because their key isn't here",
             bytes: 0,
             unknown: false
           })
@@ -436,6 +440,11 @@ const createBackup = (o: Options) =>
         restoreRules: [SIGN_OUT_LINE, HELD_KEY_LINE, REVOKED_LINE, CHANGED_KEY_LINE]
       }
       const { out, cautions } = yield* destination(o, now)
+      if (secrets.unreadable.length > 0) {
+        cautions.push(
+          `This backup leaves out secrets that can't be decrypted: ${secrets.unreadable.join(", ")}. Run \`local-base doctor\` to see why.`
+        )
+      }
       const res: Result = {
         output: out,
         bytes: 0,
@@ -461,7 +470,7 @@ const createBackup = (o: Options) =>
         const to = join(content, ...rel.split("/"))
         yield* sys(dirname(to), () => fs.mkdirSync(dirname(to), { recursive: true, mode: 0o700 }))
         if (rel === "local-base.db") {
-          yield* copyDatabase(dbPath, to, stage, exclude, opts)
+          yield* copyDatabase(dbPath, to, stage, exclude, opts, vault)
         } else {
           const body = secrets.reduced.get(rel) ?? (yield* readOwnedRegular(join(o.root.dir, ...rel.split("/"))))
           yield* writePrivate(to, body)
@@ -528,5 +537,5 @@ export { type OwnSetting, ownSettingText } from "./ownSettings.ts"
 export type { Grant } from "./grants.ts"
 export type { KeyChange, KeyCounts, ModelSource, Program, Report, Setting } from "./report.ts"
 export type { CatalogEntry, DownloadCredential, FileSource } from "./reports.ts"
-export { type PutBack } from "./putback.ts"
+export { type PutBack } from "../secrets/putback.ts"
 export type { File, IssuerLine, Manifest, NotIncluded, Unbound } from "./manifest.ts"

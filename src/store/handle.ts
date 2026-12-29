@@ -5,6 +5,7 @@ import type { Database } from "bun:sqlite"
 import { Effect, type Semaphore } from "effect"
 import type { SqlClient } from "effect/sql"
 import * as fs from "node:fs"
+import { dirname } from "node:path"
 import * as config from "./config.ts"
 import { InUseError, StoreError, WALRefusedError } from "./errors.ts"
 import * as modelChoices from "./modelChoices.ts"
@@ -12,6 +13,9 @@ import { type HeldFile, holdFile, letGo } from "./heldFile.ts"
 import * as keys from "./keys.ts"
 import * as records from "./records.ts"
 import { migrate, schemaVersion } from "./schema.ts"
+import { plain, type Vault, vaultOf } from "../secrets/vault.ts"
+import { errorText } from "../shared/errors.ts"
+import { protectSecrets, rewriteFile } from "./secrets.ts"
 import * as settings from "./settings.ts"
 import {
   connect,
@@ -126,6 +130,8 @@ const useWAL = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
 
 export class Store {
   private closed = false
+  /** Why its secrets couldn't be encrypted when it was opened, or "". */
+  unprotected = ""
 
   constructor(
     /** The Effect SQL client over the store's one connection. */
@@ -137,7 +143,9 @@ export class Store {
     readonly stage: string,
     private readonly held: HeldFile | undefined,
     /** The semaphore that hands out the connection: see close. */
-    private readonly lock: Semaphore.Semaphore
+    private readonly lock: Semaphore.Semaphore,
+    /** What encrypts and opens the secrets in it. */
+    readonly secrets: Vault
   ) {}
 
   /**
@@ -177,16 +185,16 @@ export class Store {
   }
 
   loadConfig() {
-    return config.loadConfig(this.sql)
+    return config.loadConfig(this)
   }
   hasConfig() {
     return config.hasConfig(this.sql)
   }
   saveConfig(c: config.Config) {
-    return config.saveConfig(this.sql, c)
+    return config.saveConfig(this, c)
   }
   saveConfigMarking(c: config.Config, ...values: ReadonlyArray<settings.SettingValue>) {
-    return config.saveConfigMarking(this.sql, c, values)
+    return config.saveConfigMarking(this, c, values)
   }
   markRestartPending(c: config.Config) {
     return config.markRestartPending(this.sql, c)
@@ -305,13 +313,14 @@ export const openReadOnlyWith = Effect.fnUntraced(function* (path: string, notic
   const refused = walBelongs(path)
   if (refused !== undefined) return yield* refused
   const { stage, read } = yield* readablePath(path, notice)
-  const opened = yield* Effect.result(attachReadOnly(read, stage))
+  const secrets = vaultOf(dirname(path))
+  const opened = yield* Effect.result(attachReadOnly(read, stage, secrets))
   if (opened._tag === "Success") return opened.success
   // macOS's SQLite won't read a database in write-ahead logging in place, read-only, with a -shm but
   // no -wal, so read a copy.
   if (stage === "" && sqliteCode(opened.failure) === SQLITE_CANTOPEN && inWAL(path)) {
     const copy = yield* privateCopy(path, notice)
-    return yield* attachReadOnly(copy.read, copy.stage)
+    return yield* attachReadOnly(copy.read, copy.stage, secrets)
   }
   return yield* opened.failure
 })
@@ -322,7 +331,7 @@ export const openReadOnlyWith = Effect.fnUntraced(function* (path: string, notic
  * unless its -wal and -shm are already there, and a copy has no -shm. The copy is this process's
  * alone, and it goes when the store closes. On failure the copy is removed and the file let go.
  */
-const attachReadOnly = (read: string, stage: string): Effect.Effect<Store, StoreError> => {
+const attachReadOnly = (read: string, stage: string, secrets: Vault): Effect.Effect<Store, StoreError> => {
   const held = holdFile(read)
   const copy = stage !== ""
   return Effect.gen(function* () {
@@ -333,7 +342,7 @@ const attachReadOnly = (read: string, stage: string): Effect.Effect<Store, Store
       const { sql, lock } = yield* makeClientWithLock(db, true)
       // Opening doesn't read the file, so an unreadable or unknown database fails here.
       yield* schemaVersion(sql)
-      return new Store(sql, db, "", stage, held, lock)
+      return new Store(sql, db, "", stage, held, lock, secrets)
     })
     return yield* ready.pipe(Effect.tapError(() => Effect.sync(() => closeQuietly(db))))
   }).pipe(
@@ -353,10 +362,21 @@ export const openReadOnly = (path: string) => openReadOnlyWith(path, toStderr)
 export const openReadOnlyQuiet = (path: string) => openReadOnlyWith(path, () => {})
 
 /**
- * Opens (creating if needed) the database and applies pending migrations. A database LocalBase does
- * not know is refused before any statement changes it.
+ * Encrypts what a database made before this version holds as text. What stops it is no reason not to start: the
+ * secrets still work, `doctor` and the log say what is wrong, and the next open tries again.
  */
-export const open = Effect.fnUntraced(function* (path: string) {
+const protect = (store: Store, fresh: boolean) =>
+  Effect.gen(function* () {
+    yield* protectSecrets(store).pipe(Effect.catch((e) => Effect.sync(() => (store.unprotected = errorText(e)))))
+    yield* Effect.ignore(rewriteFile(store.sql, fresh))
+  })
+
+/**
+ * Opens (creating if needed) the database, applies pending migrations and encrypts the secrets in it. A database
+ * LocalBase does not know is refused before any statement changes it. `secrets` is the root's own, unless the
+ * database is a backup's.
+ */
+export const open = Effect.fnUntraced(function* (path: string, secrets: Vault = vaultOf(dirname(path))) {
   makePrivate(path)
   const held = holdFile(path)
   const refused = walBelongs(path)
@@ -377,12 +397,16 @@ export const open = Effect.fnUntraced(function* (path: string) {
         yield* exec(db, `PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT}`)
         dropWALOnClose(db)
         const { sql, lock } = yield* makeClientWithLock(db, false)
-        yield* schemaVersion(sql)
+        const version = yield* schemaVersion(sql)
         yield* useWAL(sql)
+        // Before anything is written: a -wal left by a process that is stopped from here on has to be known as this one's.
+        if (clean && version !== 0) yield* claimWAL(sql, path)
         yield* transaction(sql, migrate(sql)).pipe(
           Effect.mapError((e) => (e instanceof StoreError ? e : describe("")(e)))
         )
-        return new Store(sql, db, path, "", held, lock)
+        const store = new Store(sql, db, path, "", held, lock, secrets)
+        if (secrets !== plain) yield* protect(store, version === 0)
+        return store
       })
       return yield* ready.pipe(Effect.tapError(() => Effect.sync(() => closeQuietly(db))))
     })

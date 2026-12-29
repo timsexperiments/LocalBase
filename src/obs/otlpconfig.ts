@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** OTLP endpoint and header settings. */
 import { Data, Result } from "effect"
+import { usable } from "../secrets/envelope.ts"
 import { byteLength } from "./event.ts"
 import { parse, pathUnescapeBytes, toStringWithHost, whatwgHost } from "./url.ts"
 
@@ -66,11 +67,12 @@ const fail = (message: string) => Result.fail(new HeaderError({ message }))
 
 /**
  * Parses `key=value,...` OTLP exporter headers (values may be percent-encoded). Names are
- * lowercased. A failure gives a header's position, not its text, which may be a misplaced secret.
+ * lowercased. A failure gives a header's position, not its text, which may be a misplaced secret. Saved headers
+ * that can't be decrypted count as none.
  */
 export const parseHeaders = (v: string): Result.Result<Record<string, string>, HeaderError> => {
   const out: Record<string, string> = {}
-  if (trimWhitespace(v) === "") return Result.succeed(out)
+  if (trimWhitespace(usable(v)) === "") return Result.succeed(out)
   if (byteLength(v) > 8192) return fail("OTLP headers are too long.")
   for (const [i, entry] of v.split(",").entries()) {
     const header = `OTLP header ${i + 1}`

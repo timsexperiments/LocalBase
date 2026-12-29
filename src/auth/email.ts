@@ -9,6 +9,8 @@ import { randomBytes } from "node:crypto"
 import * as net from "node:net"
 import { join } from "node:path"
 import * as tls from "node:tls"
+import { isSealed } from "../secrets/envelope.ts"
+import { openSecrets, sealSecrets } from "../secrets/files.ts"
 import { marshal } from "../shared/json.ts"
 import { AccessLoadError, readConfigFile, removeFile, writePrivate } from "./access.ts"
 import { validEmail } from "./policy.ts"
@@ -45,7 +47,10 @@ export const validateEmail = (c: EmailConfig): string | undefined => {
   if (c.security !== "tls" && c.security !== "starttls") return "security must be tls or starttls"
   if (
     a.kind === "password" &&
-    (a.username === "" || byteLen(a.username) > 512 || a.password === "" || byteLen(a.password) > 4096)
+    (a.username === "" ||
+      byteLen(a.username) > 512 ||
+      a.password === "" ||
+      (!isSealed(a.password) && byteLen(a.password) > 4096))
   ) {
     return "authentication is invalid"
   }
@@ -88,14 +93,14 @@ export const loadEmail = Effect.fnUntraced(function* (rootDir: string) {
       message: "Invalid email-delivery.json. Configure email delivery again with the LocalBase CLI."
     })
   }
-  return c
+  return yield* openSecrets(rootDir, "email-delivery.json", c)
 })
 
 /** Writes email-delivery.json (0600). */
 export const saveEmail = Effect.fnUntraced(function* (rootDir: string, c: EmailConfig) {
   const invalid = validateEmail(c)
   if (invalid !== undefined) return yield* new InvalidEmailError({ message: invalid })
-  yield* writePrivate(emailPath(rootDir), emailValue(c))
+  yield* writePrivate(emailPath(rootDir), yield* sealSecrets(rootDir, "email-delivery.json", emailValue(c)))
 })
 
 /** Removes email-delivery.json; false if it was absent. */
@@ -373,6 +378,7 @@ const startTLS = (socket: net.Socket, host: string): Promise<tls.TLSSocket> =>
 export const smtpTiming = { deadlineMs: 30_000 }
 
 const send = async (c: EmailConfig, to: string, data: string): Promise<void> => {
+  if (isSealed(c.authentication.password)) throw new DeliveryError("the password can't be decrypted")
   let socket: net.Socket
   try {
     socket = await connect(c)

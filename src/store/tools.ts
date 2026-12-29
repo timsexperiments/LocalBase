@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
  * People's own tool servers, and what each offers. Every read and write names the owner, so nobody
- * reaches another person's. The secret is stored as the other secrets in this database are.
+ * reaches another person's.
  */
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
+import { sealChanged } from "../secrets/vault.ts"
+import { type SecretDatabase, toolSecret } from "./secrets.ts"
 import { now } from "./settings.ts"
 import { transaction } from "./transactions.ts"
 
@@ -30,6 +32,7 @@ export interface ServerFields {
   readonly address: string
   readonly ownNetwork: boolean
   readonly header: string
+  /** Still encrypted when its key isn't here. */
   readonly secret: string
 }
 
@@ -79,19 +82,20 @@ interface ToolRow {
 }
 
 /** A person's tool servers in the order they were added, or the one with an id. */
-export const toolServers = Effect.fnUntraced(function* (sql: Sql, owner: string, id?: string) {
+export const toolServers = Effect.fnUntraced(function* ({ sql, secrets }: SecretDatabase, owner: string, id?: string) {
   const mine = id === undefined ? sql`owner = ${owner}` : sql`owner = ${owner} AND id = ${id}`
   const servers = yield* sql<ServerRow>`SELECT * FROM tool_servers WHERE ${mine} ORDER BY created_at, id`
   const tools = yield* sql<ToolRow>`SELECT * FROM tools
     WHERE server_id IN (SELECT id FROM tool_servers WHERE ${mine}) ORDER BY position`
-  return servers.map((s): StoredServer => ({
+  const opened = yield* Effect.forEach(servers, (s) => secrets.open(s.secret, toolSecret(owner, s.id, s.address)))
+  return servers.map((s, i): StoredServer => ({
     id: s.id,
     email: s.email,
     name: s.name,
     address: s.address,
     ownNetwork: s.own_network === 1,
     header: s.header,
-    secret: s.secret,
+    secret: opened[i]!,
     leftOut: s.left_out,
     checkedAt: s.checked_at,
     tools: tools
@@ -145,13 +149,20 @@ export const setOwnerEmail = (sql: Sql, { id, email }: Pick<Owner, "id" | "email
   sql`UPDATE tool_servers SET email = ${email} WHERE owner = ${id} AND email <> ${email}`.pipe(Effect.asVoid)
 
 /** Adds a server. Nothing is kept for a key or a person who went while the server was asked. */
-export const addToolServer = (sql: Sql, owner: Owner, id: string, f: ServerFields, offered: Offered) =>
+export const addToolServer = (
+  { sql, secrets }: SecretDatabase,
+  owner: Owner,
+  id: string,
+  f: ServerFields,
+  offered: Offered
+) =>
   transaction(
     sql,
     Effect.gen(function* () {
+      const secret = yield* secrets.seal(f.secret, toolSecret(owner.id, id, f.address))
       yield* sql`INSERT INTO tool_servers
         (id, owner, issuer, subject, email, name, address, own_network, header, secret, left_out, checked_at, created_at)
-        VALUES (${id}, ${owner.id}, ${owner.issuer}, ${owner.subject}, ${owner.email}, ${f.name}, ${f.address}, ${f.ownNetwork ? 1 : 0}, ${f.header}, ${f.secret}, 0, '', ${now()})`
+        VALUES (${id}, ${owner.id}, ${owner.issuer}, ${owner.subject}, ${owner.email}, ${f.name}, ${f.address}, ${f.ownNetwork ? 1 : 0}, ${f.header}, ${secret}, 0, '', ${now()})`
       yield* writeOffered(sql, id, offered, true)
       yield* dropOrphans(sql)
     })
@@ -169,14 +180,28 @@ export const saveOffered = (sql: Sql, owner: string, s: StoredServer, offered: O
   )
 
 /** Changes a server. At another address it is another server, so nothing there runs without asking. */
-export const editToolServer = (sql: Sql, owner: string, id: string, f: ServerFields, offered: Offered | undefined) =>
+export const editToolServer = (
+  { sql, secrets }: SecretDatabase,
+  owner: string,
+  id: string,
+  f: ServerFields,
+  offered: Offered | undefined
+) =>
   transaction(
     sql,
     Effect.gen(function* () {
+      const [before] = yield* sql<{ address: string; secret: string }>`
+        SELECT address, secret FROM tool_servers WHERE owner = ${owner} AND id = ${id}`
+      if (before === undefined) return
+      const [was, is] = [before.address, f.address].map((address) => toolSecret(owner, id, address))
+      const secret =
+        was!.at(-1) === is!.at(-1)
+          ? yield* sealChanged(secrets, f.secret, before.secret, is!)
+          : yield* secrets.seal(f.secret, is!)
       yield* sql`UPDATE tools SET allowed = '' WHERE server_id IN
         (SELECT id FROM tool_servers WHERE owner = ${owner} AND id = ${id} AND address <> ${f.address})`
       const changed = yield* sql<{ id: string }>`UPDATE tool_servers SET name = ${f.name}, address = ${f.address},
-        own_network = ${f.ownNetwork ? 1 : 0}, header = ${f.header}, secret = ${f.secret}
+        own_network = ${f.ownNetwork ? 1 : 0}, header = ${f.header}, secret = ${secret}
         WHERE owner = ${owner} AND id = ${id} RETURNING id`
       if (changed.length > 0 && offered !== undefined) yield* writeOffered(sql, id, offered, false)
     })

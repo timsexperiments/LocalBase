@@ -15,6 +15,7 @@ import { resolvePolicy } from "./decision.ts"
 import { issuersOf, magicIssuer } from "./issuers.ts"
 import { type Fetch, JWKS } from "./jwt.ts"
 import { BodyTooLargeError, readBounded } from "../shared/body.ts"
+import { isSealed } from "../secrets/envelope.ts"
 import { validEmail } from "./policy.ts"
 import { loadPolicy } from "./policyStore.ts"
 import {
@@ -526,6 +527,8 @@ export class Browser {
         const user = queryEscape(rt.reg.clientId) + ":" + queryEscape(rt.reg.clientAuthentication.clientSecret)
         headers["Authorization"] = "Basic " + Buffer.from(user).toString("base64")
       }
+      if (isSealed(rt.reg.clientAuthentication?.clientSecret ?? ""))
+        return yield* fail("the client secret can't be decrypted; add the provider again")
       const exchangeFailed = () => new IdPError({ message: "OpenID Connect token exchange failed." })
       const resp = yield* Effect.tryPromise({
         try: () => self.fetch(m.tokenEndpoint, { method: "POST", headers, body: encodeQuery(form) }),

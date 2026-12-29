@@ -138,7 +138,7 @@ export const makeRuntimes = Effect.fnUntraced(function* (input: RuntimeInput) {
   const activate = (kind: string, modelId: string): Effect.Effect<void> =>
     manager === undefined
       ? Effect.void
-      : recordActive(root.dir, store.sql, manager, kind, modelId).pipe(
+      : recordActive(root.dir, store, manager, kind, modelId).pipe(
           Effect.catch((err) =>
             Effect.logWarning(`Could not record the active ${kind} model.`).pipe(
               Effect.annotateLogs({ event: "config.save-failed", error: errorText(err) })

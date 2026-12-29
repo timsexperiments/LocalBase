@@ -10,6 +10,8 @@ import { authenticated, can, type Principal } from "../../../auth/auth.ts"
 import { updateConfig } from "../../../conf/active.ts"
 import { hfEndpoint, hfToken as hubToken } from "../../../hub/settings.ts"
 import { trimWhitespace } from "../../../obs/otlpconfig.ts"
+import { usable } from "../../../secrets/envelope.ts"
+import { SecretKeyError } from "../../../secrets/keyfile.ts"
 import { type Config as StoreConfig, cloneConfig } from "../../../store/config.ts"
 import type { Store } from "../../../store/handle.ts"
 import * as ApiError from "../../httpx/errors.ts"
@@ -77,7 +79,7 @@ const checkHFToken = (token: string, fetcher: typeof fetch = fetch): Effect.Effe
 const status = (st: Store): Effect.Effect<Record<string, unknown>> =>
   Effect.gen(function* () {
     const cfg = yield* Effect.option(st.loadConfig())
-    const saved = cfg._tag === "Some" && cfg.value.hfToken !== ""
+    const saved = cfg._tag === "Some" && usable(cfg.value.hfToken) !== ""
     const fromEnv = (yield* hubToken()) !== ""
     return { configured: saved || fromEnv, envAvailable: fromEnv, source: saved ? "saved" : fromEnv ? "env" : null }
   })
@@ -85,7 +87,7 @@ const status = (st: Store): Effect.Effect<Record<string, unknown>> =>
 const save = (o: HFOptions, token: string) =>
   updateConfig(
     o.rootDir,
-    o.store.sql,
+    o.store,
     (saved) => {
       saved.hfToken = token
       return Result.succeed(undefined)
@@ -184,7 +186,10 @@ export const hfToken = (o: HFOptions): Effect.Effect<Response, never, Request> =
         )
       }
     }
-    if ((yield* Effect.result(save(o, token)))._tag === "Failure") {
+    const saved = yield* Effect.result(save(o, token))
+    if (saved._tag === "Failure") {
+      if (saved.failure instanceof SecretKeyError)
+        return error(409, "secrets_key_unavailable", saved.failure.message, undefined, NO_STORE)
       return fail(ApiError.serviceUnavailable("Configuration"), NO_STORE)
     }
     const out = yield* status(o.store)

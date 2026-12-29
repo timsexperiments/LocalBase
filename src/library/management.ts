@@ -356,8 +356,8 @@ export class ModelManagement {
       })
     const { root, store } = this.opts
     const update = leased
-      ? updateConfigLeased(store.sql, checked, this.publish)
-      : updateConfig(root.dir, store.sql, checked, this.publish)
+      ? updateConfigLeased(store, checked, this.publish)
+      : updateConfig(root.dir, store, checked, this.publish)
     return update.pipe(Effect.mapError((e) => (e === rejected ? (e as E) : new ManagementFailure({ cause: e }))))
   }
 

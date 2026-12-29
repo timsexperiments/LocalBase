@@ -30,7 +30,12 @@ const TWO = [
   server(ID.replace("0b", "1b"), "https://tools.example/mcp", 0, "")
 ]
 /** A database as LocalBase made it before there were tool servers. */
-const OLDER = ["DROP TABLE tools", "DROP TABLE tool_servers", "UPDATE schema_version SET version = 1"]
+const OLDER = [
+  "DROP TABLE secret_storage",
+  "DROP TABLE tools",
+  "DROP TABLE tool_servers",
+  "UPDATE schema_version SET version = 1"
+]
 
 test("a tool server's secret is named in a backup, and left out of one without secrets", async () => {
   const { r } = await newRoot()
@@ -46,7 +51,7 @@ test("a tool server's secret is named in a backup, and left out of one without s
     { restore: "its owner edits the tool server under Tools in the web interface" }
   ])
   // The root keeps its own.
-  const kept = await withStore(r.db, (st) => Tools.toolServers(st.sql, "me", ID))
+  const kept = await withStore(r.db, (st) => Tools.toolServers(st, "me", ID))
   expect(kept[0]!.secret).toBe(SECRET)
 })
 
@@ -73,7 +78,7 @@ test("a root that an older version last opened is backed up as it is", async () 
   const { r } = await newRoot()
   await onRootDB(r.db, ...OLDER)
   const { manifest } = await create(r, true)
-  expect([manifest.schema, SCHEMA_VERSION]).toEqual([1, 2])
+  expect([manifest.schema, SCHEMA_VERSION]).toEqual([1, 3])
 })
 
 test("a restore doesn't bring back the tool servers of a key or a person that stays out", async () => {

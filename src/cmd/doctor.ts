@@ -19,6 +19,7 @@ import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
 import { checkRootFiles, startRefusal } from "../obs/rootfiles.ts"
 import { inspectServiceStderr } from "../obs/stderr.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
+import { secretsJson, secretsNotices, secretsStatus } from "../secrets/status.ts"
 import * as Store from "../store/store.ts"
 import { printableASCII } from "../termsafe/termsafe.ts"
 import { format as formatBuild, get as buildInfo } from "../version/version.ts"
@@ -148,6 +149,11 @@ export const doctorCommand = (): Cmd => ({
           data["databaseProblem"] = { message: problem, reason }
         }
         Object.assign(data, yield* reportBrowserAccess(c, e))
+        const secrets = yield* Effect.result(secretsStatus(e.root.dir, e.store))
+        if (Result.isSuccess(secrets)) {
+          for (const line of secretsNotices(secrets.success)) c.info`Stored secrets: ${line}`
+          data["storedSecrets"] = secretsJson(secrets.success)
+        }
         const outages = yield* reportLogOutages(c, e)
         if (outages.length > 0) data["logOutages"] = outages
         const st = inspectServiceStderr(e.root.dir)

@@ -17,6 +17,7 @@ import type { Target } from "./address.ts"
 import { type Definition, definition, mirrored } from "./definition.ts"
 import { ToolError, toolError } from "./errors.ts"
 import { withoutSecret } from "./secret.ts"
+import { isSealed } from "../secrets/envelope.ts"
 
 const CURRENT = "2026-07-28"
 /** The revisions that begin with `initialize`, the one asked for first. */
@@ -245,7 +246,13 @@ export class Mcp {
     }
   }
 
-  private post(server: Target, c: Connection | undefined, message: object, headers: Readonly<Record<string, string>>) {
+  private post(
+    server: Target,
+    c: Connection | undefined,
+    message: object,
+    headers: Readonly<Record<string, string>>
+  ): Effect.Effect<Response, NoAnswer | ToolError> {
+    if (isSealed(server.secret)) return Effect.fail(unreadableSecret())
     return send(
       this.fetchFor(server),
       new URL(server.address),
@@ -494,6 +501,12 @@ const scrubbed = (v: unknown, without: (text: string) => string): unknown => {
   if (!isObject(v)) return v
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [scrubbed(k, without), scrubbed(x, without)]))
 }
+
+const unreadableSecret = () =>
+  toolError(
+    "tool_server_sign_in",
+    "LocalBase can’t read this tool server’s secret any more. Edit it and type the secret again."
+  )
 
 const said = (message = "", secret: string): string =>
   `“${plainLine(withoutSecret(secret)(visible(message)), 300) || "nothing"}”`

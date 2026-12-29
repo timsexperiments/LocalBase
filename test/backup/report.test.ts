@@ -8,7 +8,7 @@ import { HF_PROFILE_ID, loadProfiles } from "../../src/acquire/profiles.ts"
 import { refuse } from "../../src/backup/errors.ts"
 import type { Grant } from "../../src/backup/grants.ts"
 import { emptyManifest } from "../../src/backup/manifest.ts"
-import { KIND_DOWNLOAD, KIND_OIDC, option, putBack } from "../../src/backup/putback.ts"
+import { KIND_DOWNLOAD, KIND_OIDC, option, putBack, removedSecret } from "../../src/secrets/putback.ts"
 import { emptyReport, type KeyChange, type Report } from "../../src/backup/report.ts"
 import type { CatalogEntry } from "../../src/backup/reports.ts"
 import {
@@ -19,7 +19,6 @@ import {
   printableReport,
   reportLines
 } from "../../src/backup/reportText.ts"
-import { removedSecret } from "../../src/backup/secrets.ts"
 import { AGAINST_GONE, AGAINST_NEW, type Line } from "../../src/backup/signin.ts"
 import { REPO } from "../fixture.ts"
 import {
