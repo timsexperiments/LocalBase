@@ -101,9 +101,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 | [FP16](https://github.com/Maratyszcza/FP16) | Both | MIT | Copyright (c) 2017 Facebook Inc., Copyright (c) 2017 Georgia Institute of Technology, Copyright 2019 Google LLC |
 | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) and Vulkan-Hpp | Both, on Linux | MIT | Copyright 2015-2024 The Khronos Group Inc. |
 | [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers) | Both, on Linux | [Khronos's](#spirv-headers-license) | Copyright (c) 2014-2024 The Khronos Group Inc. |
-| [miniz](https://github.com/richgel999/miniz) | sd-server | MIT | Copyright 2013-2014 RAD Game Tools and Valve Software, Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC. All Rights Reserved. |
+| [miniz](https://github.com/richgel999/miniz) | sd-server | MIT | Copyright 2013-2014 RAD Game Tools and Valve Software, Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC, Copyright 2016 Martin Raiber. All Rights Reserved. |
 | [zip](https://github.com/kuba--/zip) | sd-server | MIT | All Rights Reserved. |
-| [NumCpp](https://github.com/dpilger26/NumCpp) | sd-server | MIT | Copyright (C) 2018-2026 David Pilger |
+| [NumCpp](https://github.com/dpilger26/NumCpp) | sd-server | MIT | Copyright (C) 2018-2023 David Pilger |
 | [k-diffusion](https://github.com/crowsonkb/k-diffusion) | sd-server | MIT | Copyright (c) 2022 Katherine Crowson |
 | [Gradient estimation sampler](https://github.com/ToyotaResearchInstitute/gradient-estimation-sampler) | sd-server | MIT | Copyright (c) 2023 Toyota Research Institute. |
 | [Stable Diffusion 3.5](https://github.com/Stability-AI/sd3.5) | sd-server | MIT | Copyright © 2024 Stability AI |
