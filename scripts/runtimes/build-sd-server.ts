@@ -112,7 +112,8 @@ async function main() {
     "inline-wav-audio.patch",
     "require-gpu-pci.patch",
     "precompiled-metal-library.patch",
-    "require-key.patch"
+    "require-key.patch",
+    "remove-bong-tangent.patch"
   ].map((name) => ({
     name,
     path: join(workspace, "scripts/runtimes/sd-patches", name)
@@ -137,6 +138,11 @@ async function main() {
   const keyTestBinary = join(root, "require-key-test")
   await $`c++ -std=c++17 -Wall -Wextra -Werror -pthread -I${join(sourcePath, "examples/server")} -isystem ${join(sourcePath, "thirdparty")} ${keyTest} -o ${keyTestBinary}`
   await $`${keyTestBinary}`
+
+  const schedulerTest = join(workspace, "scripts/runtimes/sd-patches/remove-bong-tangent.test.cpp")
+  const schedulerTestBinary = join(root, "remove-bong-tangent-test")
+  await $`c++ -std=c++17 -Wall -Wextra -Werror -I${join(sourcePath, "examples/server")} -isystem ${join(sourcePath, "thirdparty")} ${schedulerTest} -o ${schedulerTestBinary}`
+  await $`${schedulerTestBinary}`
 
   const platformFlags =
     process.platform === "linux"
@@ -167,7 +173,11 @@ async function main() {
     [join(sourcePath, "thirdparty/utf8proc/LICENSE.md"), "LICENSE.utf8proc.txt"],
     [join(sourcePath, "thirdparty/oniguruma/COPYING"), "LICENSE.oniguruma.txt"],
     [join(workspace, "scripts/runtimes/sd-licenses/LICENSE.nlohmann-json.txt"), "LICENSE.nlohmann-json.txt"],
-    [join(sourcePath, "thirdparty/LICENSE.darts_clone.txt"), "LICENSE.darts-clone.txt"]
+    [join(sourcePath, "thirdparty/LICENSE.darts_clone.txt"), "LICENSE.darts-clone.txt"],
+    [join(workspace, "scripts/runtimes/sd-licenses/LICENSE.borrowed-code.txt"), "LICENSE.borrowed-code.txt"],
+    [join(workspace, "scripts/runtimes/sd-licenses/LICENSE.GPL-3.0.txt"), "LICENSE.GPL-3.0.txt"],
+    [join(workspace, "scripts/runtimes/release-notices/native/Apache-2.0.txt"), "LICENSE.Apache-2.0.txt"],
+    [join(workspace, "LICENSE"), "LICENSE.AGPL-3.0.txt"]
   ]
   for (const [input, output] of licenses) {
     await Bun.write(join(root, output), Bun.file(input))

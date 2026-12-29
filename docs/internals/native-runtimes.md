@@ -12,6 +12,7 @@ The versions LocalBase downloads are pinned in `assets/runtime/` and `src/window
 | `precompiled-metal-library.patch` | whisper-server and sd-server, on macOS | Embeds a compiled Metal library, so shaders aren't compiled at startup. Devices it doesn't suit, and any run with `GGML_METAL_PRECOMPILED_DISABLE=1`, compile them as before |
 | `inline-wav-audio.patch` | sd-server | Takes speech for speech-to-video in the request |
 | `require-key.patch` | whisper-server and sd-server, each with its own | Answers only requests with the bearer key in `LOCALBASE_BACKEND_KEY`, when it is set. tts-server's own source does the same. |
+| `remove-bong-tangent.patch` | sd-server | Leaves out the `bong_tangent` scheduler, whose original has a license we can't use, and refuses requests for it |
 
 ## Linux builds
 
