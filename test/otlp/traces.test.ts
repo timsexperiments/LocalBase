@@ -121,7 +121,8 @@ test.each<[Traced, ReadonlyArray<string>]>([
       "  GET /_localbase/hf-token",
       "  GET /_localbase/host",
       "  GET /_localbase/host",
-      "  GET /_localbase/update"
+      "  GET /_localbase/update",
+      "  GET /_localbase/web-search"
     ]
   ],
   ["change", ["POST /_localbase/api-keys", authenticated]],
