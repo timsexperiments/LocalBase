@@ -10,6 +10,8 @@ import { transaction } from "../store/transactions.ts"
 type Sql = SqlClient.SqlClient
 
 const PERMISSION: Permission = "web:search"
+/** Came later too, so a role without it may still have been made to do everything. */
+const NEWER: ReadonlyArray<Permission> = [PERMISSION, "tools:manage"]
 
 export interface Allowed {
   readonly id: string
@@ -23,12 +25,12 @@ export interface Saved {
 }
 
 /**
- * Lets the roles that hold every other permission search. Nobody can grant what they don't hold, so
+ * Lets the roles that hold every older permission search. Nobody can grant what they don't hold, so
  * without this an administrator whose role was made before there was web search could give it to nobody.
  */
 const allowFullRoles = (sql: Sql) =>
   Effect.gen(function* () {
-    const others = PERMISSIONS.filter((p) => p !== PERMISSION)
+    const others = PERMISSIONS.filter((p) => !NEWER.includes(p))
     const roles = yield* sql<Allowed>`SELECT r.id, r.name FROM auth_roles r
       JOIN auth_role_permissions p ON p.role_id = r.id
       GROUP BY r.id HAVING SUM(${sql.in("p.permission", others)}) = ${others.length} AND SUM(p.permission = ${PERMISSION}) = 0 ORDER BY r.name`

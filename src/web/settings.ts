@@ -27,6 +27,7 @@ export const PERMISSION_LABELS: ReadonlyArray<readonly [string, string]> = [
   ["models:read", "See models"],
   ["models:manage", "Manage models"],
   ["web:search", "Search the web in Chat"],
+  ["tools:manage", "Add their own tools to Chat"],
   ["keys:read", "See API keys"],
   ["keys:manage", "Manage API keys"],
   ["access:read", "See access"],

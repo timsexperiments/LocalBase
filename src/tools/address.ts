@@ -34,8 +34,7 @@ export const toolAddress = (given: string): string | undefined => {
 }
 
 /** Whether an address says by itself that it is on this computer or its network. */
-export const namesOwnNetwork = (address: string): boolean =>
-  netguard.checkUrl({}, address)?.class === netguard.Private
+export const namesOwnNetwork = (address: string): boolean => netguard.checkUrl({}, address)?.class === netguard.Private
 
 /** What HTTP or the protocol itself says in a request, and a person's header must not. */
 const TAKEN = new Set([

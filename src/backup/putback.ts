@@ -10,11 +10,13 @@ export const KIND_OTLP_HEADERS = "otel-headers"
 export const KIND_OIDC = "oidc"
 export const KIND_SMTP = "smtp"
 export const KIND_DOWNLOAD = "download"
+export const KIND_TOOL = "tool-server"
 
 // The same rules as the commands that take these back: auth's registration ids and acquire's profile ids
 // and header names.
 const REGISTRATION_ID = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
 const PROFILE_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/
+const TOOL_SERVER_ID = /^[0-9a-f-]{36}$/
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/
 /** Needs no quoting in a POSIX shell. */
 const SHELL_PLAIN = /^[A-Za-z0-9._:/@%+=,-]+$/
@@ -32,6 +34,8 @@ export const secretName = (r: Pick<RemovedSecret, "kind" | "id" | "name">): stri
       return "SMTP password"
     case KIND_DOWNLOAD:
       return "download credential (" + r.id + ")"
+    case KIND_TOOL:
+      return "tool server secret (" + r.id + ")"
   }
   return r.name
 }
@@ -94,6 +98,10 @@ export const putBackCommand = (
         command: `local-base access oidc add ${option("id", r.id)} ${option("name", r.label)} ${option("issuer", r.issuer)} ${option("client-id", r.clientId)} --client-secret-env <ENVIRONMENT_VARIABLE>`,
         ok: true
       }
+    case KIND_TOOL:
+      if (!ok(TOOL_SERVER_ID.test(r.id))) return no
+      // Its owner's to put back, and only they can.
+      return { command: "its owner edits the tool server under Tools in the web interface", ok: true }
     case KIND_DOWNLOAD: {
       if (!ok(PROFILE_ID.test(r.id))) return no
       const parts = ["local-base auth-profiles add " + option("id", r.id)]

@@ -46,7 +46,8 @@ const pointsOutside = (v: unknown): boolean => {
   if (Array.isArray(v)) return v.some(pointsOutside)
   if (!isObject(v)) return false
   return Object.entries(v).some(
-    ([k, x]) => ((k === "$ref" || k === "$dynamicRef") && typeof x === "string" && !x.startsWith("#")) || pointsOutside(x)
+    ([k, x]) =>
+      ((k === "$ref" || k === "$dynamicRef") && typeof x === "string" && !x.startsWith("#")) || pointsOutside(x)
   )
 }
 

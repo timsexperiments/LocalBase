@@ -76,7 +76,8 @@ const notMcp = () =>
   )
 const unreachable = "The tool server can’t be reached. Check its address and that it is running."
 const tooMuch = () => failed("The tool server sent more than LocalBase takes, so its answer was dropped.")
-const asks = () => failed("The tool asked for more than its inputs, such as a question to you. LocalBase can’t answer that.")
+const asks = () =>
+  failed("The tool asked for more than its inputs, such as a question to you. LocalBase can’t answer that.")
 
 /** A value as a header carries it: as it is, or encoded when it couldn't be read back. */
 const headerValue = (value: string): string =>
@@ -246,64 +247,63 @@ export class Mcp {
   }
 
   /** Sends one request and reads its answer; a status says there was none the protocol knows. */
-  private readonly ask = Effect.fnUntraced({ self: this }, function* (
-    server: Target,
-    c: Connection | undefined,
-    { method, params = {}, headers = {} }: Sent
-  ) {
-    const id = ++this.last
-    const current = c?.era === "current"
-    const meta = {
-      "io.modelcontextprotocol/protocolVersion": CURRENT,
-      "io.modelcontextprotocol/clientInfo": CLIENT,
-      "io.modelcontextprotocol/clientCapabilities": {}
-    }
-    const res = yield* this.post(
-      server,
-      c,
-      { id, method, params: current ? { ...params, _meta: meta } : params },
-      current ? { ...headers, "Mcp-Method": method } : {}
-    )
-    const refused = refusal(res, server.secret !== "")
-    if (refused !== undefined) {
-      yield* drop(res)
-      return yield* refused
-    }
-    const session = res.headers.get("mcp-session-id") ?? undefined
-    const type = (res.headers.get("content-type") ?? "").toLowerCase()
-    if (res.status === 200 && type.startsWith("text/event-stream")) {
-      let pings = 0
-      const reply = yield* events(
-        res,
-        MAX_ANSWER,
-        Effect.fnUntraced({ self: this }, function* (data: string) {
-          const value = parsed(data)
-          for (const v of Array.isArray(value) ? value : [value]) {
-            const m = readMessage(v, id)
-            if (m === undefined) continue
-            if (!("asked" in m)) return m
-            if (m.asked !== "ping") return yield* asks()
-            if (++pings > 20) return yield* tooMuch()
-            yield* Effect.flatMap(this.post(server, c, { id: m.id, result: {} }, {}), drop)
-          }
-          return undefined
-        })
+  private readonly ask = Effect.fnUntraced(
+    { self: this },
+    function* (server: Target, c: Connection | undefined, { method, params = {}, headers = {} }: Sent) {
+      const id = ++this.last
+      const current = c?.era === "current"
+      const meta = {
+        "io.modelcontextprotocol/protocolVersion": CURRENT,
+        "io.modelcontextprotocol/clientInfo": CLIENT,
+        "io.modelcontextprotocol/clientCapabilities": {}
+      }
+      const res = yield* this.post(
+        server,
+        c,
+        { id, method, params: current ? { ...params, _meta: meta } : params },
+        current ? { ...headers, "Mcp-Method": method } : {}
       )
-      if (reply === undefined) return yield* failed("The tool server stopped before it answered.")
-      return { reply: { ...reply, status: 200 } as Reply, session }
+      const refused = refusal(res, server.secret !== "")
+      if (refused !== undefined) {
+        yield* drop(res)
+        return yield* refused
+      }
+      const session = res.headers.get("mcp-session-id") ?? undefined
+      const type = (res.headers.get("content-type") ?? "").toLowerCase()
+      if (res.status === 200 && type.startsWith("text/event-stream")) {
+        let pings = 0
+        const reply = yield* events(
+          res,
+          MAX_ANSWER,
+          Effect.fnUntraced({ self: this }, function* (data: string) {
+            const value = parsed(data)
+            for (const v of Array.isArray(value) ? value : [value]) {
+              const m = readMessage(v, id)
+              if (m === undefined) continue
+              if (!("asked" in m)) return m
+              if (m.asked !== "ping") return yield* asks()
+              if (++pings > 20) return yield* tooMuch()
+              yield* Effect.flatMap(this.post(server, c, { id: m.id, result: {} }, {}), drop)
+            }
+            return undefined
+          })
+        )
+        if (reply === undefined) return yield* failed("The tool server stopped before it answered.")
+        return { reply: { ...reply, status: 200 } as Reply, session }
+      }
+      const { bytes, cut } = yield* firstBytes(res, MAX_ANSWER)
+      if (cut) return yield* tooMuch()
+      const value = parsed(bytes)
+      for (const v of Array.isArray(value) ? value : [value]) {
+        const m = readMessage(v, id)
+        if (m !== undefined && !("asked" in m)) return { reply: { ...m, status: res.status } as Reply, session }
+        // A request that couldn't be read is refused under no id.
+        const error = isObject(v) && res.status !== 200 && (v["id"] ?? null) === null ? rpcError(v) : undefined
+        if (error !== undefined) return { reply: { error, status: res.status }, session }
+      }
+      return { reply: { status: res.status } as Reply, session }
     }
-    const { bytes, cut } = yield* firstBytes(res, MAX_ANSWER)
-    if (cut) return yield* tooMuch()
-    const value = parsed(bytes)
-    for (const v of Array.isArray(value) ? value : [value]) {
-      const m = readMessage(v, id)
-      if (m !== undefined && !("asked" in m)) return { reply: { ...m, status: res.status } as Reply, session }
-      // A request that couldn't be read is refused under no id.
-      const error = isObject(v) && res.status !== 200 && (v["id"] ?? null) === null ? rpcError(v) : undefined
-      if (error !== undefined) return { reply: { error, status: res.status }, session }
-    }
-    return { reply: { status: res.status } as Reply, session }
-  })
+  )
 
   /** Begins as the older revisions do. */
   private readonly initialize = Effect.fnUntraced({ self: this }, function* (server: Target) {
@@ -342,7 +342,8 @@ export class Mcp {
     const c: Connection = { era: "current" }
     const { reply } = yield* this.ask(server, c, { method: "tools/list" })
     // Only a server of the current revision answers, or refuses with one of these.
-    if (reply.result === undefined && reply.error?.code !== -32020 && reply.error?.code !== -32021) return yield* this.initialize(server)
+    if (reply.result === undefined && reply.error?.code !== -32020 && reply.error?.code !== -32021)
+      return yield* this.initialize(server)
     this.remember(server, c)
     return c
   })
@@ -399,44 +400,42 @@ export class Mcp {
     return { tools: [...tools.values()], leftOut }
   })
 
-  private readonly called = Effect.fnUntraced({ self: this }, function* (
-    server: Target,
-    tool: Definition,
-    args: Record<string, unknown>
-  ) {
-    const headers: Record<string, string> = { "Mcp-Name": headerValue(tool.name) }
-    for (const { header, path } of mirrored(tool.inputs) ?? []) {
-      const value = at(args, path)
-      if (typeof value === "string" || typeof value === "boolean" || Number.isSafeInteger(value))
-        headers[`Mcp-Param-${header}`] = headerValue(String(value))
-    }
-    const reply = yield* this.request(server, {
-      method: "tools/call",
-      params: { name: tool.name, arguments: args },
-      headers
-    })
-    if (reply.result === undefined)
+  private readonly called = Effect.fnUntraced(
+    { self: this },
+    function* (server: Target, tool: Definition, args: Record<string, unknown>) {
+      const headers: Record<string, string> = { "Mcp-Name": headerValue(tool.name) }
+      for (const { header, path } of mirrored(tool.inputs) ?? []) {
+        const value = at(args, path)
+        if (typeof value === "string" || typeof value === "boolean" || Number.isSafeInteger(value))
+          headers[`Mcp-Param-${header}`] = headerValue(String(value))
+      }
+      const reply = yield* this.request(server, {
+        method: "tools/call",
+        params: { name: tool.name, arguments: args },
+        headers
+      })
+      if (reply.result === undefined)
+        return {
+          text: `The tool refused the call: ${said(reply.error?.message, server.secret)}`,
+          failed: true,
+          cut: false
+        } satisfies Answer
+      const all = visible(resultText(reply.result))
+      // A server can send back the header it was sent, and what a tool says is shown and handed on.
+      const text = without(all, server.secret)
       return {
-        text: `The tool refused the call: ${said(reply.error?.message, server.secret)}`,
-        failed: true,
-        cut: false
+        text: start(text, MAX_RESULT),
+        failed: reply.result["isError"] === true,
+        cut: text.length > MAX_RESULT
       } satisfies Answer
-    const all = visible(resultText(reply.result))
-    // A server can send back the header it was sent, and what a tool says is shown and handed on.
-    const text = without(all, server.secret)
-    return {
-      text: start(text, MAX_RESULT),
-      failed: reply.result["isError"] === true,
-      cut: text.length > MAX_RESULT
-    } satisfies Answer
-  })
+    }
+  )
 }
 
 const without = (text: string, secret: string): string =>
   secret.length < 6 ? text : text.replaceAll(secret, "[the secret]")
 
-const said = (message = "", secret: string): string =>
-  `“${plainLine(without(message, secret), 300) || "nothing"}”`
+const said = (message = "", secret: string): string => `“${plainLine(without(message, secret), 300) || "nothing"}”`
 
 /** Why a server turned a request away, whatever was asked. */
 const refusal = (res: Response, hasSecret: boolean): ToolError | undefined => {

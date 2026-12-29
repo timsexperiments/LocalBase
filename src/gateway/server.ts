@@ -37,6 +37,7 @@ import { MAX_RESULT } from "./runs/runs.ts"
 import { Status } from "./status.ts"
 import { allowedUIRoute, routeSpecs } from "./table.ts"
 import { UsageCounter } from "./usage.ts"
+import { Tools } from "./tools.ts"
 import { WebSearch } from "./websearch.ts"
 
 export type { Config } from "./config.ts"
@@ -147,6 +148,7 @@ export class Server implements AuditHost {
         keys,
         records,
         models: self.models,
+        tools: new Tools({ store: cfg.store, caller: self.principal }),
         webSearch: new WebSearch({ store: cfg.store, caller: self.principal, audit: self }),
         runs: self.runs,
         audit: self,

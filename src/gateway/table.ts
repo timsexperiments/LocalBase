@@ -14,6 +14,7 @@ import {
   hfTokenChange,
   importsChange,
   modelsChange,
+  toolsChange,
   voicesChange,
   webSearchChange
 } from "./audit.ts"
@@ -64,6 +65,12 @@ export type HandlerKey =
   | "usage"
   | "update"
   | "voices"
+  | "tools"
+  | "toolsReady"
+  | "toolServer"
+  | "toolRefresh"
+  | "toolChoice"
+  | "toolCall"
   | "webSearch"
   | "webSearchQuery"
   | "webSearchPage"
@@ -124,6 +131,13 @@ export const uiModel = (rest: string, method: string): boolean => {
   return false
 }
 
+/** What the browser may call under /_localbase/tools/: what Chat needs, and no more. */
+export const uiTool = (rest: string, method: string): boolean => {
+  const [id, part, ...more] = rest.split("/")
+  if (id === "" || more.length > 0) return false
+  return (part === "tool" && method === "PATCH") || (part === "call" && method === "POST")
+}
+
 /** What the browser may call under /_localbase/runs/. */
 export const uiRun = (rest: string, method: string): boolean => {
   if (rest === "") return false
@@ -174,6 +188,7 @@ const read = "models:read"
 const manage = "models:manage"
 const video = "inference:video"
 const web = "web:search"
+const tools = "tools:manage"
 
 /** An inference endpoint: POST only, one permission, counted. */
 const inference = (
@@ -373,6 +388,35 @@ export const API_ROUTES: ReadonlyArray<RouteSpec> = [
     audit: "voices",
     describe: voicesChange
   },
+  {
+    pattern: "/_localbase/tools",
+    methods: GET_POST,
+    access: { require: tools },
+    handler: "tools",
+    ui: GET,
+    audit: "tools",
+    describe: toolsChange
+  },
+  { pattern: "/_localbase/tools/ready", methods: POST, access: { require: tools }, handler: "toolsReady", ui: POST },
+  {
+    pattern: "/_localbase/tools/{id}",
+    methods: ["PATCH", "DELETE"],
+    access: { require: tools },
+    handler: "toolServer",
+    uiSub: uiTool,
+    audit: "tools",
+    describe: toolsChange
+  },
+  { pattern: "/_localbase/tools/{id}/refresh", methods: POST, access: { require: tools }, handler: "toolRefresh" },
+  {
+    pattern: "/_localbase/tools/{id}/tool",
+    methods: ["PATCH"],
+    access: { require: tools },
+    handler: "toolChoice",
+    audit: "tools",
+    describe: toolsChange
+  },
+  { pattern: "/_localbase/tools/{id}/call", methods: POST, access: { require: tools }, handler: "toolCall" },
   {
     pattern: "/_localbase/web-search",
     methods: GET_POST,
