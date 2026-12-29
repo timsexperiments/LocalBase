@@ -49,6 +49,7 @@
       <span class="min-w-0">
         <span class="choice-name">{{.Name}}{{if .Quick}} <span class="choice-tag">Quick start</span>{{end}}{{if .Best}} <span class="choice-tag">Best for this computer</span>{{end}}</span>
         <span class="block text-sm text-muted">{{if .Installed}}Already on this computer.{{else}}Downloads {{size .DownloadBytes}}.{{end}}{{if and .UsesBytes (or .Forecast .Installed)}} {{uses .UsesBytes}}{{end}}</span>
+        {{if .ReadsPictures}}<span class="block text-sm text-muted">Reads pictures.</span>{{end}}
         {{if .TooBigDisk}}<span class="choice-fit choice-fit-no">Not enough disk space</span>
         {{else if .Room}}<span class="choice-fit{{if and (eq .Room "never") (not .MayNotFit)}} choice-fit-no{{end}}">{{template "room-words" .}}</span>{{end}}
         {{if or .Quick .Best}}<span class="mt-1 block text-sm text-muted">{{template "start-words" .}}</span>{{end}}

@@ -450,7 +450,7 @@ export const planArgs = (p: LLMPlan, darwinArm64: boolean): Array<string> => {
     a.push("--flash-attn", "on")
   }
   a.push("--cache-type-k", p.kvType, "--cache-type-v", p.kvType, "--cache-ram", String(p.promptCacheMiB))
-  if (!p.embedding && !p.decision) a.push("--cache-reuse", "256")
+  if (!p.embedding && !p.decision) a.push("--cache-reuse", "256", "--metrics")
   if (p.placement !== undefined) a.push(...p.placement.args) // --n-cpu-moe / -ngl
   if (p.logPlacement) a.push("-lv", "4") // the startup check reads lines printed only from this level
   return a

@@ -17,6 +17,7 @@ const row = (ID: string, rest: Partial<CatalogRow> = {}): CatalogRow => ({
   Name: ID,
   Initial: "",
   Task: "Chat",
+  SizeBytes: rest.DownloadBytes ?? 0,
   DownloadBytes: 0,
   UsesBytes: 0,
   FreeFirstBytes: 0,
@@ -27,6 +28,8 @@ const row = (ID: string, rest: Partial<CatalogRow> = {}): CatalogRow => ({
   Installed: false,
   Installing: false,
   EditsPictures: false,
+  ReadsPictures: false,
+  Outdoes: [],
   CanManage: false,
   ...rest
 })
@@ -84,7 +87,13 @@ describe("first run", () => {
   const rough = row("rough", { DownloadBytes: 1e9, Fit: "wont-fit", MayNotFit: "May not fit" })
   const here = row("here", { DownloadBytes: 4e9, Fit: "fits", Installed: true })
 
+  const plain = row("plain", { DownloadBytes: 3e9, Fit: "fits", Room: "now" })
+  const sees = row("sees", { DownloadBytes: 4e9, Fit: "fits", Room: "now", Outdoes: ["plain"] })
   test.each<[string, Array<CatalogRow>, number, string | undefined]>([
+    ["the one that does more with the same weights", [plain, sees], 100e9, "sees"],
+    ["the plain one when only that has room now", [plain, { ...sees, Room: "close-others" }], 100e9, "plain"],
+    ["the plain one when only that fits the disk", [plain, sees], 35e8, "plain"],
+    ["the plain one when it is here", [{ ...plain, Installed: true }, sees], 100e9, "plain"],
     ["the smallest that fits", [big, huge, small], 100e9, "small"],
     ["one already here", [big, small, here], 100e9, "here"],
     ["one a rough figure doubts, only when nothing fits", [huge, rough], 100e9, "rough"],

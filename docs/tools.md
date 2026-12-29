@@ -58,6 +58,19 @@ A server chooses its tools' titles. Where a title differs from the tool's real n
 
 If a tool's description or inputs change after you allowed it, it asks again and says that it changed.
 
+## Which models use tools
+
+Chat's model list and each model's page say "Uses tools", "Can't use tools" or "Not known yet". At first that comes from the model's file, which can be wrong either way, so LocalBase tries it:
+
+- After a model is first loaded, and nobody has used LocalBase for 20 seconds, it is asked to call a tool that does nothing. That usually takes a second or two. The model's page then says "Tested on this computer".
+- One call shows that it can. Three plain answers without a call say that it can't. An error, or an answer that was cut off, says neither.
+- A message from anyone ends the try at once. It never loads a model, and it isn't in the usage figures or the request log.
+- After 12 tries without a result, LocalBase stops and goes by the file. Another file, chat template or engine is tried afresh the next time the model loads. A file you replace by hand under the same name isn't noticed as another.
+- A tool call in real use also shows that a model can, and outweighs the tries. Chat offers no tools to a model that failed them, but requests over the API still go through, unless the model's file or the catalog rules tools out.
+- It is only tried while LocalBase estimates that the engine has room to put aside the conversations it holds. Otherwise your next message could have to wait while a long chat is read again. For some models, such as Gemma, that means only during the first few messages after a load. A model that had too little memory for its usual size isn't tried at all.
+
+It shows that a model can call a tool when plainly asked, not that it chooses well when to.
+
 ## Limits
 
 - 20 servers for each person, and 100 tools or 512 KiB of descriptions and inputs from each server.
@@ -77,7 +90,7 @@ What goes in and comes out isn't logged, counted or exported. The [run file](pri
 
 Your secret is [encrypted](secrets.md) in LocalBase's database, though whoever runs LocalBase can still get at it. The page never shows it again, and changing the server's address to another site asks you to type it again.
 
-**A key inside an address isn't treated as a secret.** Some services give you an address with the key in it, such as `https://tools.example/mcp?key=…`. LocalBase shows that address on the page and in a restore's report, and keeps it in every backup, `--exclude-secrets` included. If the server takes the key in a header, put it under **Secret** instead.
+**A key inside an address isn't treated as a secret.** Some services give you an address with the key in it, such as `https://tools.example/mcp?key=…`. LocalBase shows that address on the page and in a restore's report, and keeps it in every backup, also one that leaves secrets out. If the server takes the key in a header, put it under **Secret** instead.
 
 Removing a server deletes its secret. All of someone's servers go when an administrator removes that person, and all of a key's when it is revoked. Taking away a role or a permission, or disabling a person, only stops their use.
 

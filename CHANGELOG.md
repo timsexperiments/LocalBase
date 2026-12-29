@@ -29,7 +29,11 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Find a chat, page or model** with Cmd+K, or Ctrl+K on Windows and Linux. "?" lists the shortcuts: Esc stops a reply, and the up arrow in an empty box edits your last message.
 - **Pin a chat** to the top of the list, and **continue in a new chat** from any reply.
 - **Chat's model list says more:** which models read images or use tools, and whether each fits in memory now.
+- **LocalBase finds out by trying whether a model uses tools.** What a model's file says can be wrong either way. After a model is first loaded and has been left alone for 20 seconds, LocalBase asks it to call a tool that does nothing. Its page then says "Uses tools" or "Can't use tools", and "Tested on this computer". A message from anyone ends the try at once, and it isn't counted as use. A tool call in a real chat settles it too. See [which models use tools](docs/tools.md#which-models-use-tools).
 - **Dictation in Chat gets names right.** The transcription model is told the names and unusual words in your draft and recent messages. They go nowhere else.
+- **Qwen3.5 4B Vision** in the catalog: a small chat model that also reads pictures. It asks for 5 GiB of memory, so a Mac with 16 GB can run it. If you have Qwen3.5 4B, only the 367 MB for pictures is downloaded, also while that one is in use. The two share the rest. Without either, the web setup and `local-base models recommend` suggest this one.
+- **Models that read pictures say so** in the web interface: when you choose one, in Get models and in your library.
+- **A model's download is what is still to come.** Get models, a model's page and `downloadBytes` in `GET /_localbase/model-management` leave out files that are already here, and so does the check for free space. An install's `totalBytes` leaves out complete files.
 - **Whisper Large V3 Turbo (compact)** in the catalog, now the best transcription model for most computers. It is a third of the size of the full one.
 - **Models and Transcribe say when your transcription model has left the catalog** and more accurate ones are available. Nothing is switched for you.
 - **A seed for videos:** `POST /v1/videos` takes a `seed`, and the AI SDK adapter passes it on. Without one, the model's own seed is used, as before.
@@ -55,12 +59,14 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Security
 
-- **Stored secrets are encrypted,** so a copy of the database no longer gives them away: the Hugging Face token, OTLP headers, tool servers' secrets, sign-in client secrets, the SMTP password and download headers. It is automatic, and the key is a private file outside the data directory. It doesn't protect against software running as your account. A container needs [a folder for the key](docs/secrets.md#in-a-container). Backups still hold secrets as plain text.
+- **Stored secrets are encrypted,** so a copy of the database no longer gives them away: the Hugging Face token, OTLP headers, tool servers' secrets, sign-in client secrets, the SMTP password and download headers. It is automatic, and the key is a private file outside the data directory. It doesn't protect against software running as your account. A container needs [a folder for the key](docs/secrets.md#in-a-container).
+- **Backups can have a password.** `local-base backup` asks for one, and then encrypts the whole file with your secrets in it, so that it restores on another computer. A forgotten password can't be recovered. For scripts there is `--password-file`. See [backup](docs/backup.md).
 - **`local-base secrets status` and `secrets forget`** say which stored secrets can't be read, and clear them if the key is lost.
 - **The image and speech backends require a key on macOS and Linux.** Before, a web page open on the same computer could use them.
 
 ### Changed
 
+- **A backup without a password leaves your secrets out.** It held them as plain text before. If you run backups on a schedule, add `--password-file <file>`, or they no longer hold your secrets. `--unencrypted-secrets` gives what you had. Backups you already have still restore.
 - **Back up before you upgrade: the database changes with this version,** which keeps people's tool servers in it and encrypts its secrets. `local-base upgrade rollback` can't undo that, although the upgrade says it goes back. An older LocalBase refuses the changed database, so going back means [restoring a backup](docs/upgrade.md#after-a-database-change) made before.
 - **Transcription API:** a recording with no speech gives empty text. `verbose_json` no longer has `language_probabilities`, has `detected_language` only with `language=auto`, and has `words` in its segments only when you ask for word times. `prompt` is ignored with word times, or with your own `whisper-server` if it can't detect speech.
 - **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
@@ -75,6 +81,8 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Fixed
 
+- **A command that is killed no longer blocks LocalBase.** Killed at the wrong moment, it left a lock that nobody owned, and every later command and the gateway gave up with "another LocalBase operation is still active". Nor does it matter any more, after a crash or a power cut, that another program has the old gateway's process id: `serve`, `start`, `stop` and `restart` work. The operating system now holds the lock and ends it with the process. Two gateways in containers that share a data directory see each other too. While a gateway or command of an older version still runs on it, a new one refuses and says what to stop.
+- **Stopping the service waits long enough.** `local-base stop` gave up after 10 seconds, although the gateway may take 15 and a busy computer longer. It now waits 45, and if it still fails, it says whether the service and its gateway run. Starting, stopping and restarting say every 15 seconds that they are still waiting.
 - **Models you add can use tools.** Chat said that none of them could, so they never searched the web or made pictures. Their tool use, reasoning and what they can be shown now come from the file's chat template and from the engine, also for models added before. Where neither says, LocalBase says it isn't known instead of refusing. Over the API, imported models in `GET /_localbase/models` gain `toolCalling`, `capabilities` and `inputModalities`, those in `GET /v1/models` gain `capabilities`, and a request with tools is refused only for a model known not to use them.
 - **A quick click on a form can no longer put what you typed in the page's address.** Pressing a button in the instant before a page was ready, or just after an answer, could send a form the plain way, and with it a Hugging Face token or a password.
 - **Chat stays still while you type on an iPhone.** The message box could jump to the top of the screen and back on every key. In Decisions, the question could scroll out of view, and the bar with Decide could sit in the middle of the page instead of above the keyboard. Boxes that grow with their text no longer move what is around them.
@@ -100,6 +108,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **"Vary" on a picture is now "Another",** which is what it does: the same words with a new seed.
 - **Recent on Studio starts with what was made or is being made,** ahead of runs that failed or were stopped.
 - **One person's recordings and pictures no longer push out someone else's** in Studio. The 48 results kept are now counted for each person. When memory for all of them is full, whoever holds the most loses their oldest.
+- **The commands that put back a secret work as printed.** After a restore, and in `local-base secrets status`, they left out the data directory, so one for another directory changed the default one. Those for a sign-in provider and for email left out options they need.
 
 ## [0.0.1] - Unreleased
 

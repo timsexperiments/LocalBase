@@ -254,6 +254,20 @@ describe("the shell", () => {
 })
 
 describe("chat", () => {
+  test("says of a model's tools what the model's own page says, and not known isn't no", async () => {
+    const unknown = "qwen3.5-0.8b-q4_k_m"
+    const app = openApp(await computer({ installed: [CHAT_MODEL], selected: { llm: [CHAT_MODEL, unknown] } }))
+    const data = /id="chat-models">(.*?)<\/script>/.exec((await app.get("/app/chat")).body)![1]!
+    const listed = new Map((JSON.parse(data) as Array<{ id: string; tools?: boolean }>).map((m) => [m.id, m.tools]))
+    expect([listed.get(CHAT_MODEL), listed.has(unknown), listed.get(unknown)]).toEqual([true, true, undefined])
+    expectText((await app.get(`/app/models/m/${CHAT_MODEL}`)).main, ["Uses tools"], ["Not known yet"])
+    expectText(
+      (await app.get(`/app/models/m/${unknown}`)).main,
+      ["Not known yet if it uses tools"],
+      ["Can’t use tools"]
+    )
+  })
+
   shows([
     [
       "points to Models when nothing is installed",
@@ -325,11 +339,7 @@ describe("models", () => {
         }
       },
       "/app/welcome/choose",
-      [
-        "Quick start: the smallest download",
-        "largest tested model that fits.",
-        "Close other apps first: free about 9.0 GiB"
-      ]
+      ["Quick start: a small download", "largest tested model that fits.", "Close other apps first: free about 9.0 GiB"]
     ],
     ["lists what is installed", withChat, "/app/models", [`href="/app/models/m/${CHAT_MODEL}"`, "1 installed · "]],
     [

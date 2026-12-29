@@ -361,7 +361,7 @@ describe("without its key", () => {
     const files = keyFiles(h)
     const s = await status(h)
     expect(s.unreadable.map((u) => u.name)).toEqual(allNames)
-    expect(s.unreadable[0]!.restore).toBe("local-base configure --hf-token <token>")
+    expect(s.unreadable[0]!.restore).toBe(`local-base --root ${fs.realpathSync(h.root)} configure --hf-token <token>`)
     expect(s.problem).toContain(path)
     expect(JSON.stringify(s)).not.toContain(key.toString().trim())
     const refused = await save(h, "hf_ANOTHER")

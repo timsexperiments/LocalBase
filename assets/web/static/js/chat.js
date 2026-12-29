@@ -1687,6 +1687,11 @@ async function loadCatalog() {
   try {
     const body = await (await api("/_localbase/models")).json();
     if (Array.isArray(body?.data)) catalog = body.data;
+    // A model may have been found not to use tools since the page came. One it only leaves out isn't known.
+    for (const { id, catalog: { capabilityResolution: r } } of catalog) {
+      const model = models.find((m) => m.id === id);
+      if (model && r?.mismatches.some((c) => c.id === "tool-calling" && !c.effective)) model.tools = false;
+    }
     // What wasn't known of an added model may be, once it has run.
     for (const { id, toolCalling } of body.imported ?? []) Object.assign(models.find((m) => m.id === id) ?? {}, { tools: toolCalling ?? undefined });
   } catch {

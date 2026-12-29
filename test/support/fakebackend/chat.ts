@@ -152,7 +152,9 @@ export const chat =
     if (mode.startsWith("fake:reply ")) content = mode.slice("fake:reply ".length)
     if (mode.startsWith("fake:slow ")) [content, pauseMs] = [numbered(count(mode.slice("fake:slow ".length))), 50]
     if (mode.startsWith("fake:burst ")) [content, pauseMs] = [numbered(count(mode.slice("fake:burst ".length))), 0]
+    const offered = process.env["GGML_FAKE_USES_TOOLS"] ? (req["tools"] as Array<any> | undefined)?.[0] : undefined
     if (req["stream"] === true) {
+      if (offered !== undefined) return streamCall(model, [offered.function.name, { number: 5500000000000000 }])
       const step = stepOf(messages)
       if (typeof step === "string") content = step
       else if (step !== undefined) return streamCall(model, step)
@@ -160,7 +162,8 @@ export const chat =
       const includeUsage = typeof options === "object" && options !== null && "include_usage" in options
       return stream(request, model, mode, content, pauseMs, includeUsage && options.include_usage === true)
     }
-    const call = messages.at(-1)?.role === "tool" ? null : /^fake:call (\S+) (.*)$/.exec(mode)
+    const asked = offered === undefined ? mode : `fake:call ${offered.function.name} {"number":5500000000000000}`
+    const call = messages.at(-1)?.role === "tool" ? null : /^fake:call (\S+) (.*)$/.exec(asked)
     if (call !== null) {
       const [, name, args] = call
       const tool = { id: "call_fake", type: "function", function: { name, arguments: args } }

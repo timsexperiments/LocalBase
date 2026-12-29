@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/** The commands that put back what --exclude-secrets left out. */
+/** The commands that put back the secrets a backup left out. */
 import { validIssuer, validOrigin } from "../auth/urls.ts"
 import { Schema, type Types } from "effect"
 import { sparseText, sparseTexts, text } from "../shared/schema.ts"
 import type { SecretColumn } from "../store/secrets.ts"
 
 /**
- * Names something --exclude-secrets took out, and how to put it back. It never holds a
+ * Names a secret a backup leaves out, and how to put it back. It never holds a
  * value. A restore builds its command from the fields, checked, and never prints restore, which a file
  * can say anything in.
  */
@@ -20,6 +20,7 @@ export const RemovedSecretSchema = Schema.Struct({
   label: sparseText,
   issuer: sparseText,
   clientId: sparseText,
+  /** Where a download credential is sent, or the address people sign in at. */
   origins: sparseTexts,
   /** Names only. */
   headers: sparseTexts
@@ -30,7 +31,7 @@ const nothingRemoved = Schema.decodeSync(RemovedSecretSchema)({})
 
 export const removedSecret = (r: Partial<RemovedSecret>): RemovedSecret => ({ ...nothingRemoved, ...r })
 
-// Kinds of secret that --exclude-secrets takes out, as a file records them.
+// Kinds of secret a backup can leave out, as a file records them.
 export const KIND_HF_TOKEN = "hf-token"
 export const KIND_OTLP_HEADERS = "otel-headers"
 export const KIND_OIDC = "oidc"
@@ -106,7 +107,11 @@ export const putBackCommand = (
     case KIND_OTLP_HEADERS:
       return { command: "local-base configure --otel-headers <key=value,...>", ok: true }
     case KIND_SMTP:
-      return { command: "local-base access email configure", ok: true }
+      return {
+        command:
+          "local-base access email configure --host <smtp.example.com> --port <587> --security <tls|starttls> --username <username> --password-env <ENVIRONMENT_VARIABLE> --from <localbase@example.com>",
+        ok: true
+      }
     case KIND_OIDC:
       if (
         !ok(
@@ -115,13 +120,14 @@ export const putBackCommand = (
             validIssuer(r.issuer) &&
             plainText(r.clientId, 256) &&
             r.clientId !== "" &&
-            !/[ \t]/.test(r.clientId)
+            !/[ \t]/.test(r.clientId) &&
+            r.origins.every(validOrigin)
         )
       ) {
         return no
       }
       return {
-        command: `local-base access oidc add ${option("id", r.id)} ${option("name", r.label)} ${option("issuer", r.issuer)} ${option("client-id", r.clientId)} --client-secret-env <ENVIRONMENT_VARIABLE>`,
+        command: `local-base access oidc add ${option("id", r.id)} ${option("name", r.label)} ${option("issuer", r.issuer)} ${option("client-id", r.clientId)} --client-secret-env <ENVIRONMENT_VARIABLE> ${r.origins[0] === undefined ? "--origin <https://localbase.example.com>" : option("origin", r.origins[0])}`,
         ok: true
       }
     case KIND_TOOL:
@@ -145,8 +151,12 @@ export const putBackCommand = (
   return no
 }
 
+/** The same command for the root at dir, since without --root it would change the default one. */
+export const forRoot = (command: string, dir: string): string =>
+  command.replace(/^local-base /, () => `local-base --root ${shellArg(dir)} `)
+
 /**
- * A secret a file says --exclude-secrets left out, and the command this version built for it, if it could
+ * A secret a file says was left out, and the command this version built for it, if it could
  * check every part.
  */
 export interface PutBack {

@@ -39,7 +39,7 @@ A stop drains requests for up to 9 seconds, kills whatever is left at 12 and exi
 
 There is one active model for each type: chat (which includes embeddings and decisions), transcription, speech, image and video.
 
-- `runtime/supervisor.ts` is the lifecycle they share: queueing, launch, readiness, switching, crash recovery, eviction and unloading. `runtime/llm.ts` configures it for llama-server, which can serve several requests at once, and `runtime/service.ts` for the others, which serve one at a time.
+- `runtime/supervisor.ts` is the lifecycle they share: queueing, launch, readiness, switching, crash recovery, eviction and unloading. `runtime/llm.ts` configures it for llama-server, which can serve several requests at once, and `runtime/service.ts` for the others, which serve one at a time. Work of LocalBase's own on a loaded model runs in the supervisor's spare time: once nothing has been asked for a while, outside the queue, and ended by the next request. `runtime/toolCheck.ts` uses it to find out whether a model really calls tools, but only while it estimates that the conversations the engine holds fit in its prompt cache, and `model_tool_checks` keeps the result for each file, chat template and engine.
 - `runtime/waitqueue.ts` is the queue for each type. It is first in, first out, even when requests name different models, so a model switch waits for the requests ahead of it.
 - `runtime/llmPlan.ts` and `runtime/plan.ts` turn a model, a backend and the machine into a launch plan: arguments, context size, slots and memory demand.
 - `runtime/binaries.ts` downloads the pinned runtime packages. `runtime/process.ts` starts and watches a process, and `runtime/survivors.ts` finds ones left behind.

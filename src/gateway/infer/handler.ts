@@ -46,6 +46,8 @@ export interface LLMRuntime {
   plan(modelId: string): Effect.Effect<LLMPlan, RuntimeFailure>
   resolve(model: string): Effect.Effect<unknown, RuntimeFailure>
   acquire(modelId: string): Effect.Effect<LLMLease, RuntimeFailure>
+  /** Notes that a running model called a tool it was offered. */
+  usedTools(modelId: string): Effect.Effect<void>
 }
 
 /** A media request's exclusive use of its backend. */

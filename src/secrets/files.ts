@@ -114,12 +114,15 @@ const unreadable = (rootDir: string, file: SecretFile): Effect.Effect<Unread | u
 
 /** The secrets in a root's files, and the files that couldn't be read for them. */
 export const secretsInFiles = Effect.fnUntraced(function* (rootDir: string) {
-  const found: Array<SecretField & { readonly file: SecretFile }> = []
+  const found: Array<SecretField & { readonly file: SecretFile; readonly doc: unknown }> = []
   const unread: Array<Unread> = []
   for (const file of SECRET_FILE_NAMES) {
     const bad = yield* unreadable(rootDir, file)
     if (bad !== undefined) unread.push(bad)
-    else for (const s of SECRET_FILES[file](yield* readSecretFile(rootDir, file))) found.push({ ...s, file })
+    else {
+      const doc = yield* readSecretFile(rootDir, file)
+      for (const s of SECRET_FILES[file](doc)) found.push({ ...s, file, doc })
+    }
   }
   return { found, unread }
 })

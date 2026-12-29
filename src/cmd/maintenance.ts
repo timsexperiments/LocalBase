@@ -17,6 +17,7 @@ import { printable } from "../termsafe/termsafe.ts"
 import { type Cmd, sayIfInstalled, shownPath } from "./common.ts"
 import { makeHostProvider } from "../memory/host.ts"
 import { memoryGB, scopedStore } from "./env.ts"
+import { whileWaiting } from "../shared/waiting.ts"
 import { onFile, removeFile } from "./errors.ts"
 
 /** Replaces the database with the default configuration, stopping the service first. */
@@ -27,7 +28,11 @@ const resetRoot = (c: Ctx) =>
     if (yield* hasEvidence(r)) {
       yield* sayIfInstalled(c, r.dir, "This stops the installed LocalBase service.")
       const m = yield* Manager.make
-      yield* audit.make(r, c.stderr).serviceChange("stopped", m.stopWithin(r), ["purpose", "reset"])
+      yield* audit.make(r, c.stderr).serviceChange(
+        "stopped",
+        whileWaiting((line) => c.error`${line}`, "the service to stop", m.stopWithin(r)),
+        ["purpose", "reset"]
+      )
     }
     for (const suffix of ["", ...Store.SIDECARS]) yield* removeFile(r.db + suffix)
     const st = yield* scopedStore(Store.open(r.db))
@@ -58,7 +63,7 @@ const uninstallRoot = (c: Ctx) =>
     c.error`Uninstalling LocalBase at ${r.dir}. Its audit log goes with it.`
     if (evidence) {
       const m = yield* Manager.make
-      const inn = yield* m.remove(r)
+      const inn = yield* whileWaiting((line) => c.error`${line}`, "the service to stop", m.remove(r))
       c.info`Removed LocalBase ${inn.service.manager} service definition.`
     } else c.info`No managed user service was installed.`
     const key = yield* keyFileOf(r.dir)
@@ -91,7 +96,7 @@ const uninstallRoot = (c: Ctx) =>
     }
     const dir = backupsLeftBehind(r.dir)
     if (dir !== "") {
-      c.info`Backups in ${dir} were left behind. They hold secrets. To delete them: rm -rf '${dir}'`
+      c.info`Backups in ${dir} were left behind. They are private, and one without a password may hold secrets. To delete them: rm -rf '${dir}'`
       out["backupsLeftBehind"] = dir
     }
     if (key !== "") {

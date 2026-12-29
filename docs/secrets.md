@@ -16,10 +16,10 @@ LocalBase encrypts the secrets it stores, with a key it keeps outside the data d
 | API keys | `local-base.db` | SHA-256 only. The key is shown once and can't be recovered |
 | Browser sessions, magic links | `local-base.db` | SHA-256 of the token only |
 | CSRF key | `runtime/ui-csrf.key` | Raw key, of use only with this gateway |
-| Instance and service tokens | `runtime/gateway.lock/owner.json`. The service token is also in `service/manifest.json` and the launchd plist or systemd unit | Plain text. They only prove to the CLI which gateway is answering |
+| Instance and service tokens | `runtime/gateway.json`. The service token is also in `service/manifest.json` and the launchd plist or systemd unit | Plain text. They only prove to the CLI which gateway is answering |
 | `OTEL_*` variables set when the service was installed | The launchd plist, the systemd unit, or `service/` on Windows | Plain text |
 
-**A [backup](backup.md) holds the secrets as plain text,** so that it works on another computer. Protect it as you would the key.
+**A [backup](backup.md) with a password holds the secrets too,** encrypted with that password, so that it works on another computer. Without one it leaves them out, unless you ask for them as plain text. It never holds the key.
 
 The files are also private to the account that runs LocalBase: directories at 0700 and files at 0600.
 
@@ -35,7 +35,7 @@ Each data directory gets a key of its own the first time it stores a secret. `en
 
 **A copy of your whole home folder or disk holds both the key and the data.** To keep them apart, leave the key's folder out of one of the copies.
 
-**To move the data directory to another computer,** make a [backup](backup.md) and restore it there. A copy of the directory alone can't open its secrets.
+**To move the data directory to another computer,** make a [backup](backup.md) with a password and restore it there. A copy of the directory alone can't open its secrets.
 
 ### In a container
 
@@ -61,7 +61,7 @@ local-base secrets forget    # give up those that can't be read
 
 **Look for the key first.** LocalBase looks in the home folder that `HOME` names, so another user, `sudo` or a changed `HOME` looks in the wrong place. The message says where the key should be, and where it was if that is somewhere else. Put it back there, or fix its permissions, and restart the gateway.
 
-If it is gone for good, `secrets forget --yes` deletes what can't be read, and lists how to enter each again. It deletes nothing while a key is there that only can't be used, is still where it last was, or is behind a link to something that is away, such as a disk that isn't mounted. It removes a sign-in provider, email delivery or download profile whole, because none works without its secret. Restoring a [backup](backup.md) also brings the secrets back.
+If it is gone for good, `secrets forget --yes` deletes what can't be read, and lists how to enter each again. It deletes nothing while a key is there that only can't be used, is still where it last was, or is behind a link to something that is away, such as a disk that isn't mounted. It removes a sign-in provider, email delivery or download profile whole, because none works without its secret. Restoring a [backup](backup.md) that holds the secrets also brings them back.
 
 ## Data from before secrets were encrypted
 

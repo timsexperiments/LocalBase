@@ -4,9 +4,9 @@
 <article aria-labelledby="model-title">
     {{with .ReadNotice}}<p class="mt-3 text-sm font-semibold" role="status">{{.}}</p>{{end}}
   {{template "page-head" (dict "Href" "/app/models" "Back" "Library" "ID" "model-title" "Title" .Spec.Name)}}
-  <p class="page-lead">{{.Task}} · {{.Spec.Provider}} · <code class="text-sm wrap-anywhere">{{.Spec.ModelID}}</code></p>
+  <p class="page-lead">{{.Task}}{{if .Row.ReadsPictures}} · Reads pictures{{end}} · {{.Spec.Provider}} · <code class="text-sm wrap-anywhere">{{.Spec.ModelID}}</code></p>
   {{if .Download}}<div class="mt-5">{{template "download-card" .Download}}</div>
-  {{else if not .Row.Installed}}<div class="group-card mt-5 flex flex-wrap items-center gap-3"><p class="min-w-0 flex-1">{{size .Row.DownloadBytes}} to download.{{template "fit-words" .Row}}</p>{{template "catalog-action" .Row}}</div>{{end}}
+  {{else if not .Row.Installed}}<div class="group-card mt-5 flex flex-wrap items-center gap-3"><p class="min-w-0 flex-1">{{size .Row.DownloadBytes}} to download.{{if ne .Row.DownloadBytes .Row.SizeBytes}} The rest is already here.{{end}}{{template "fit-words" .Row}}</p>{{template "catalog-action" .Row}}</div>{{end}}
   {{template "main-action" .}}
   {{template "make-default" .}}
 
@@ -22,6 +22,7 @@
     <section class="group-card min-[700px]:col-span-2" aria-labelledby="about-h">
       <h2 id="about-h" class="group-title">About</h2>
       {{if .Spec.Capabilities}}<ul class="mt-2 flex flex-wrap gap-1.5" aria-label="Capabilities">{{range .Spec.Capabilities}}<li class="badge">{{capability .ID}}</li>{{end}}</ul>{{end}}
+      {{template "tools-line" .Tools}}
       <p class="mt-2">{{.Spec.Notes}}</p>
       {{if .Spec.Catch}}<p class="mt-2 text-sm text-muted">{{.Spec.Catch}}</p>{{end}}
       <a class="mt-3 text-link inline-flex min-h-11 items-center" href="{{.Spec.Source}}" rel="noopener noreferrer" hx-boost="false">Source repository</a>
@@ -55,11 +56,11 @@
   <p class="page-lead">{{range $i, $t := $m.Tasks}}{{if $i}}, {{end}}{{$t}}{{end}} · imported · <code class="text-sm wrap-anywhere">{{$m.ID}}</code></p>
   {{template "main-action" .}}
   {{range $m.Variants}}{{with (index $.Inspection .ID).Missing}}<p class="notice notice-error mt-3" role="alert">Missing files: {{range $i, $f := .}}{{if $i}}, {{end}}{{$f}}{{end}}</p>{{end}}{{end}}
-  {{if or .Imported.Capabilities .Imported.ToolsUnknown}}
+  {{if or .Imported.Capabilities .Tools}}
   <section class="group-card mt-5" aria-labelledby="about-h">
     <h2 id="about-h" class="group-title">About</h2>
     {{with .Imported.Capabilities}}<ul class="mt-2 flex flex-wrap gap-1.5" aria-label="Capabilities">{{range .}}<li class="badge">{{capability .}}</li>{{end}}</ul>{{end}}
-    {{if .Imported.ToolsUnknown}}<p class="mt-2 text-sm text-muted">Its files don’t say whether it can use tools. LocalBase finds out when it first runs.</p>{{end}}
+    {{template "tools-line" .Tools}}
   </section>
   {{end}}
   <details class="disclosure mt-5"{{if needsBackend .Backend}} open{{end}}>
@@ -93,6 +94,8 @@
   {{template "remove-model" .}}
 </article>
 {{end}}
+
+{{define "tools-line"}}{{with .}}<p class="mt-2">{{.Text}}{{if .Tried}}<span class="text-muted"> · Tested on this computer</span>{{end}}</p>{{end}}{{end}}
 
 {{/* The one thing to do with a model that is here. */}}
 {{define "main-action"}}

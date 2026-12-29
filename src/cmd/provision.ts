@@ -13,6 +13,7 @@ import { GIB } from "../memory/estimate.ts"
 import { Manager } from "../service/manager.ts"
 import { probeModel } from "../instance/smoke.ts"
 import { verifiedOwnerState } from "../service/status.ts"
+import { whileWaiting } from "../shared/waiting.ts"
 import type { Cmd } from "./common.ts"
 import { type Env, openEnv, save, storeOf } from "./env.ts"
 import { refreshGateway } from "./gateway.ts"
@@ -145,12 +146,18 @@ const provisionPlanned = (c: Ctx, rootDir: string, plan: Provision.Provision) =>
   )
 
 /** Starts the managed gateway if none runs, then sends the model a test request. */
-const startAndCheck = (e: Env, id: string, task: string, api: string | null) =>
+const startAndCheck = (c: Ctx, e: Env, id: string, task: string, api: string | null) =>
   Effect.gen(function* () {
     if ((yield* verifiedOwnerState(e.root)).state !== "active") {
       const manager = yield* Manager.make
-      yield* e.audit.serviceChange("started", manager.start(e.root, false, false))
-      yield* manager.waitReady(e.root, 30000)
+      yield* whileWaiting(
+        (line) => c.error`${line}`,
+        "the service to start",
+        Effect.andThen(
+          e.audit.serviceChange("started", manager.start(e.root, false, false)),
+          manager.waitReady(e.root, 30000)
+        )
+      )
     }
     return yield* probeModel({ ...e, store: storeOf(e) }, id, task, api)
   })
@@ -198,7 +205,7 @@ const runProvision = (c: Ctx) =>
     })
     c.info`Verified and selected ${id}.`
     yield* refreshGateway(c, e.root)
-    if (probe) c.info`Inference check passed: ${yield* startAndCheck(e, id, plan.task, plan.api)}`
+    if (probe) c.info`Inference check passed: ${yield* startAndCheck(c, e, id, plan.task, plan.api)}`
     return e.audit.withResult({
       changes,
       applied: true,

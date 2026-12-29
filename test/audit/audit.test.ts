@@ -90,8 +90,8 @@ test.each<[string, (l: Log) => Effect.Effect<void>, Record<string, unknown>]>([
   ],
   [
     "audit.backup-created",
-    (l) => l.backupCreated(true, 12345),
-    { message: "Backup created.", ...CLI, secretsincluded: true, bytes: 12345 }
+    (l) => l.backupCreated(true, false, 12345),
+    { message: "Backup created.", ...CLI, secretsincluded: true, encrypted: false, bytes: 12345 }
   ],
   [
     "audit.backup-restored",

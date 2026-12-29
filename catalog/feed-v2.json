@@ -2,7 +2,7 @@
   "format": "localbase-catalog-feed",
   "schemaVersion": 2,
   "minReaderVersion": 2,
-  "sha256": "20ae41daab29d8f3f1e67a37669c954edac3f19f54f7953c1339330eb1d5e251",
+  "sha256": "8cc4b4095e1325b4bb8f2d1d2b2cdc4703587c5476bee128f64057ead12f77e5",
   "models": [
     {
       "modelId": "qwen3.5-4b-q4_k_m",
@@ -39,6 +39,54 @@
       "commercialStatus": "open",
       "catch": "Apache-2.0. Text only; no vision projector or image/video input.",
       "notes": "bartowski imatrix Q4_K_M GGUF of Qwen/Qwen3.5-4B. GGUF header: architecture qwen35 (linear-attention layers with full attention every 4th layer), 32 layers plus one multi-token-prediction layer, 262,144-token training context. Embedded tokenizer and chat template; the upstream vision projector is not pinned."
+    },
+    {
+      "modelId": "qwen3.5-4b-vision-q4_k_m",
+      "displayName": "Qwen3.5 4B Vision",
+      "kind": "llm",
+      "provider": "Qwen",
+      "family": "Qwen3.5",
+      "version": "3.5",
+      "size": "4B",
+      "quant": "Q4_K_M",
+      "storageGb": 3.38,
+      "source": "https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF",
+      "repositoryRevision": "4168f45a16a1290d65a4ec0fa312ae917a4c15d6",
+      "artifacts": [
+        {
+          "sourcePath": "Qwen_Qwen3.5-4B-Q4_K_M.gguf",
+          "filename": "Qwen_Qwen3.5-4B-Q4_K_M.gguf",
+          "expectedSizeBytes": 3013027808,
+          "sha256": "13c16f426047e2de38cd075bdade4a7bcbc8c774384876f677740cda65f8a983",
+          "role": "primary"
+        },
+        {
+          "sourcePath": "mmproj-Qwen3.5-4B-Q8_0.gguf",
+          "filename": "mmproj-Qwen3.5-4B-Q8_0.gguf",
+          "expectedSizeBytes": 366894560,
+          "sha256": "5a5ba634d46f9888599963bfc52194eadf099e1efdbee46d71957d911cf62654",
+          "role": "supplementary",
+          "source": {
+            "repositoryUrl": "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF",
+            "revision": "8d43d974efc48399cb58957ad49c8b26bf5a109c"
+          }
+        }
+      ],
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "outputModalities": [
+        "text"
+      ],
+      "contextWindowTokens": 262144,
+      "capabilities": [
+        "text-generation",
+        "tool-calling"
+      ],
+      "commercialStatus": "open",
+      "catch": "Apache-2.0. Text and image input through the pinned Q8_0 vision projector. It can misread small print and handwriting.",
+      "notes": "The same weights as qwen3.5-4b-q4_k_m, with the Q8_0 vision projector of Qwen/Qwen3.5-4B from ggml-org/Qwen3.5-4B-GGUF, so a computer that has that model downloads only the projector. Projector header: clip vision encoder (24 blocks, 16-pixel patches, 768-pixel input, qwen3vl_merger projector). The upstream card also lists video input, which this entry does not declare."
     },
     {
       "modelId": "qwen3.6-35b-a3b-iq4_nl_xl",
@@ -3359,6 +3407,48 @@
           "hardware": "Apple M-series 64 GiB, macOS 26"
         }
       ]
+    },
+    {
+      "repo": "bartowski/Qwen_Qwen3.5-4B-GGUF",
+      "revision": "4168f45a16a1290d65a4ec0fa312ae917a4c15d6",
+      "file": "Qwen_Qwen3.5-4B-Q4_K_M.gguf",
+      "modelId": "qwen3.5-4b-vision-q4_k_m",
+      "kind": "llm",
+      "status": "qualified",
+      "memoryPeaks": [
+        {
+          "variant": "Q4_K_M",
+          "launchShape": "ctx=8192;slots=1;kv=q8_0/q8_0",
+          "peakBytes": 4774722273,
+          "backendAcceleratorBytes": 4191472845,
+          "hostBufferBytes": 583249428,
+          "peakRssBytes": 4079435776,
+          "measuredAt": "2026-12-29",
+          "hardware": "Apple M4 Max 64 GiB, macOS 26"
+        }
+      ],
+      "recipe": {
+        "modelId": "qwen3.5-4b-vision-q4_k_m",
+        "files": [
+          {
+            "repositoryUrl": "https://huggingface.co/bartowski/Qwen_Qwen3.5-4B-GGUF",
+            "revision": "4168f45a16a1290d65a4ec0fa312ae917a4c15d6",
+            "path": "Qwen_Qwen3.5-4B-Q4_K_M.gguf",
+            "sizeBytes": 3013027808,
+            "sha256": "13c16f426047e2de38cd075bdade4a7bcbc8c774384876f677740cda65f8a983",
+            "role": "primary"
+          },
+          {
+            "repositoryUrl": "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF",
+            "revision": "8d43d974efc48399cb58957ad49c8b26bf5a109c",
+            "path": "mmproj-Qwen3.5-4B-Q8_0.gguf",
+            "sizeBytes": 366894560,
+            "sha256": "5a5ba634d46f9888599963bfc52194eadf099e1efdbee46d71957d911cf62654",
+            "role": "supplementary"
+          }
+        ],
+        "totalBytes": 3379922368
+      }
     },
     {
       "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",

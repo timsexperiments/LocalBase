@@ -8,7 +8,7 @@ import { type Client, makeClient, newClient } from "../acquire/client.ts"
 import { download, removeQuietly, sha256File, sizeOf, type Writer } from "../acquire/download.ts"
 import { Budget, FREE_SPACE_RESERVE, freeBytes } from "../acquire/limits.ts"
 import { origin, redactorFor } from "../acquire/profiles.ts"
-import { downloadUrl, requiredBytes } from "../catalog/download.ts"
+import { bytesToCome, downloadUrl } from "../catalog/download.ts"
 import { type Artifact, primary, type SpecFields } from "../catalog/spec.ts"
 import { bytesText } from "../memory/gib.ts"
 import { hfEndpoint, hfToken as resolveHfToken } from "../hub/settings.ts"
@@ -19,7 +19,7 @@ import { type Hash, recordPublished, verifyWith } from "./checksums.ts"
 import { DiskSpaceError, InstallError, InterruptedError, MessageError } from "./reason.ts"
 
 export { freeBytes, sha256File, type Writer }
-export { type Hash, verify, verifyWith, withCacheLock } from "./checksums.ts"
+export { type Hash, isVerified, verify, verifyWith, withCacheLock } from "./checksums.ts"
 
 export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
 
@@ -149,7 +149,7 @@ const clientFor = Effect.fnUntraced(function* (o: Options, token: string) {
 const checkDiskSpace = Effect.fnUntraced(function* (s: SpecFields, dir: string, o: Options) {
   const free = yield* Effect.result((o.available ?? freeBytes)(dir))
   if (free._tag === "Failure") return
-  const need = yield* requiredBytes(s, dir)
+  const need = bytesToCome(s, dir)
   const usable = free.success - FREE_SPACE_RESERVE
   if (need === 0 || need <= usable) return
   return yield* new DiskSpaceError({

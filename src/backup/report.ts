@@ -54,11 +54,13 @@ export interface Report {
   readonly target: string
   readonly newRoot: boolean
   readonly manifest: Manifest
+  /** The backup opened with a password. */
+  encrypted: boolean
   /** What the file holds, read from what it holds: its manifest's own list isn't believed. */
   secrets: ReadonlyArray<string>
   /** Held and left off the manifest's own list. */
   secretsUnlisted: Array<string>
-  /** What the file says --exclude-secrets left out, each with a command this version built, or none. */
+  /** What the file says was left out, each with a command this version built, or none. */
   putBack: Array<PutBack>
   /** The catalog.d entries this root's catalog will trust as its own, by id. */
   catalog: Array<CatalogEntry>
@@ -112,6 +114,7 @@ export const emptyReport = (target: string, newRoot: boolean, manifest: Manifest
   target,
   newRoot,
   manifest,
+  encrypted: false,
   secrets: [],
   secretsUnlisted: [],
   putBack: [],

@@ -49,6 +49,22 @@
  },
  {
   "kind": "llm",
+  "modelId": "qwen3.5-4b-vision-q4_k_m",
+  "variant": "Q4_K_M",
+  "shape": {
+   "ctxTokens": 8192,
+   "slots": 1,
+   "cacheTypeK": "q8_0",
+   "cacheTypeV": "q8_0"
+  },
+  "backendAcceleratorBytes": 4191472845,
+  "hostBufferBytes": 583249428,
+  "peakRssBytes": 4079435776,
+  "date": "2026-12-29",
+  "hardware": "Apple M4 Max 64 GiB, macOS 26"
+ },
+ {
+  "kind": "llm",
   "modelId": "qwen3.5-9b-q4_k_m",
   "variant": "Q4_K_M",
   "shape": {

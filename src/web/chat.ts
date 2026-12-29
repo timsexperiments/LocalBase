@@ -10,7 +10,7 @@ import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
 import { chatCandidates } from "../library/chatCandidates.ts"
 import type { Entry, Library } from "../library/library.ts"
-import { capabilitiesFor, has, can } from "../runtime/capabilities.ts"
+import { can, capabilitiesFor } from "../runtime/capabilities.ts"
 import { managesRoles } from "./adminState.ts"
 import type { DefaultChoice } from "../runtime/llm.ts"
 import type { LLMView, UI } from "./core.ts"
@@ -61,7 +61,7 @@ export const chatModels = Effect.fnUntraced(function* (u: UI) {
       context: s.contextWindowTokens ?? 0,
       inputs,
       vision: inputs.includes("image"),
-      tools: has(caps, "tool-calling")
+      tools: can(caps, "tool-calling")
     })
   }
   for (const c of cands)

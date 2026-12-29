@@ -10,7 +10,7 @@ const box = sandbox()
 
 const backupOf = async (cli: Cli): Promise<string> => {
   const file = box.path("b.lbbackup")
-  await cli.ok("backup --output", file)
+  await cli.ok("backup --unencrypted-secrets --output", file)
   return file
 }
 
