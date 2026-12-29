@@ -101,7 +101,8 @@ export const PAGES = [
   "notfound",
   "noaccess",
   "connect",
-  "usage"
+  "usage",
+  "tools"
 ] as const
 
 export const STUDIO_NAMES: Readonly<Record<string, string>> = {
@@ -121,6 +122,7 @@ const templateFuncs: Record<string, TemplateFunc> = {
   asset: assetURL,
   room: roomWords,
   scriptsVersion,
+  canAddTools: (p: PrincipalView | undefined) => p !== undefined && p.Can("tools:manage"),
   canAdmin: (p: PrincipalView | undefined) => p !== undefined && (p.Can("access:read") || p.Can("keys:read")),
   capability: (id: string) => CAPABILITY_LABELS[id] ?? id,
   dict: (...pairs: Array<unknown>) =>

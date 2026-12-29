@@ -39,6 +39,7 @@ The mark is always the same shape, in one color or with its lamp, at 16 px or la
 | Sheets, `.sheet`, `sheet-head`, `confirm` | Everywhere |
 | A document's password, `document-password.js` | Chat, Search |
 | Web search: its sheet, and the question before a search, `chat-web-view.js` | Chat |
+| A person's own tools: their sheet, and the question before a call, `chat-own-view.js` | Chat |
 | Composer, `.composer-box`, `.lab-dock`, `lab-field` | Chat, Studio |
 
 ## Lists and content

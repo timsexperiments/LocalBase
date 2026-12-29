@@ -4,6 +4,7 @@
 import { Database } from "bun:sqlite"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { PERMISSIONS as ALL_PERMISSIONS } from "../../../src/auth/auth.ts"
 import { axeSource } from "../chrome.ts"
 import type { Cli, Gateway } from "../gateway.ts"
 import type { Lab } from "../lab.ts"
@@ -308,8 +309,9 @@ const journeys: ReadonlyArray<{
         "local-base access policy grant <role> --permissions web:search"
       )
       await tab.open("/app/admin?section=people")
+      const newer = ALL_PERMISSIONS.filter((p) => !owner.permissions.includes(p)).length
       const at: number = await tab.evaluate(
-        `[...document.querySelectorAll("[data-open-sheet^=role-]")].findIndex((b) => b.textContent.includes("lacks 6 newer"))`
+        `[...document.querySelectorAll("[data-open-sheet^=role-]")].findIndex((b) => b.textContent.includes("lacks ${newer} newer"))`
       )
       need(at >= 0, "Admin doesn't say that the role lacks newer permissions")
       await tab.evaluate(click(`[data-open-sheet=role-${at}]`))

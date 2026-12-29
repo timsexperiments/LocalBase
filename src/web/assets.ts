@@ -59,6 +59,8 @@ import s_chat_store from "../../assets/web/static/js/chat-store.js" with { type:
 import s_chat_dictation from "../../assets/web/static/js/chat-dictation.js" with { type: "file" }
 import s_chat_settings from "../../assets/web/static/js/chat-settings.js" with { type: "file" }
 import s_chat_menu from "../../assets/web/static/js/chat-menu.js" with { type: "file" }
+import s_own from "../../assets/web/static/js/chat-own.js" with { type: "file" }
+import s_ownView from "../../assets/web/static/js/chat-own-view.js" with { type: "file" }
 import s_chat_web from "../../assets/web/static/js/chat-web.js" with { type: "file" }
 import s_chat_web_view from "../../assets/web/static/js/chat-web-view.js" with { type: "file" }
 import s_chat_picker from "../../assets/web/static/js/chat-picker.js" with { type: "file" }
@@ -114,6 +116,7 @@ import t_running from "../../assets/web/templates/running.html" with { type: "te
 import t_settings from "../../assets/web/templates/settings.html" with { type: "text" }
 import t_studio from "../../assets/web/templates/studio.html" with { type: "text" }
 import t_usage from "../../assets/web/templates/usage.html" with { type: "text" }
+import t_tools from "../../assets/web/templates/tools.html" with { type: "text" }
 import t_voices from "../../assets/web/templates/voices.html" with { type: "text" }
 import t_welcome from "../../assets/web/templates/welcome.html" with { type: "text" }
 import themeText from "../../assets/web/css/theme.css" with { type: "text" }
@@ -170,6 +173,8 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/chat-dictation.js", s_chat_dictation],
   ["js/chat-settings.js", s_chat_settings],
   ["js/chat-menu.js", s_chat_menu],
+  ["js/chat-own.js", s_own],
+  ["js/chat-own-view.js", s_ownView],
   ["js/chat-web.js", s_chat_web],
   ["js/chat-web-view.js", s_chat_web_view],
   ["js/chat-picker.js", s_chat_picker],
@@ -233,6 +238,7 @@ export const TEMPLATE_FILES: Readonly<Record<string, string>> = {
   "settings.html": text(t_settings),
   "studio.html": text(t_studio),
   "usage.html": text(t_usage),
+  "tools.html": text(t_tools),
   "voices.html": text(t_voices),
   "welcome.html": text(t_welcome)
 }

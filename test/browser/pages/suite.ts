@@ -22,6 +22,7 @@ import { SEARCH_JOURNEYS } from "./searchJourneys.ts"
 import { selfTest } from "./selfTest.ts"
 import { STUDIO_JOURNEYS } from "./studioJourneys.ts"
 import { openBrowser } from "./tab.ts"
+import { TOOL_JOURNEYS } from "./toolJourneys.ts"
 import { WEB_JOURNEYS } from "./webJourneys.ts"
 
 const PARTS = ["journeys", "matrix", "people", "gallery", "screenshots"]
@@ -46,7 +47,8 @@ const chosenJourneys = () => {
     ...SEARCH_JOURNEYS,
     ...PDF_JOURNEYS,
     ...OFFICE_JOURNEYS,
-    ...WEB_JOURNEYS
+    ...WEB_JOURNEYS,
+    ...TOOL_JOURNEYS
   ]
   const only = list("E2E_JOURNEYS")
   return only === undefined ? all : all.filter(({ name }) => only.some((part) => name.includes(part)))

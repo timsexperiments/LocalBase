@@ -12,14 +12,14 @@ export const AGENT = "web-page-reader"
 export class NoAnswer extends Data.TaggedError("NoAnswer")<{ readonly cause: unknown }> {}
 
 /** Sends one request, which ends when the fiber does. Redirects are the caller's. */
-export const send = (fetch: Fetch, url: URL, init: RequestInit = {}) =>
+export const send = (fetch: Fetch, url: URL, init: RequestInit = {}, agent = AGENT) =>
   Effect.tryPromise({
     try: (signal) =>
       fetch(url, {
         ...init,
         redirect: "manual",
         signal,
-        headers: { Accept: "*/*", ...init.headers, "Accept-Encoding": "identity", "User-Agent": AGENT }
+        headers: { Accept: "*/*", ...init.headers, "Accept-Encoding": "identity", "User-Agent": agent }
       }),
     catch: (cause) => new NoAnswer({ cause })
   })
