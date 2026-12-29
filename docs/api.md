@@ -44,7 +44,7 @@ A request body can be up to 25 MiB.
 Each entry in `/v1/models` says what the model can do and what limits apply here:
 
 - `context_length` is the limit for one request. `context_budget` explains it: the ceiling you set, the recommended maximum, and the reason for every reduction.
-- `capabilities` lists what the model supports and how that is known: `declared` (the catalog), `detected` (its files) or `runtime` (the running engine).
+- `capabilities` lists what the model supports and how that is known: `declared` (the catalog), `detected` (its files) or `runtime` (the running engine, or a [try on this computer](tools.md#which-models-use-tools)).
 - `memory` is what it needs and whether it fits. It is optional: if a read behind it fails, the list still answers, with an `X-Localbase-Warning` header.
 
 `local-base models show <id>` prints the same for one model.

@@ -28,6 +28,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Find a chat, page or model** with Cmd+K, or Ctrl+K on Windows and Linux. "?" lists the shortcuts: Esc stops a reply, and the up arrow in an empty box edits your last message.
 - **Pin a chat** to the top of the list, and **continue in a new chat** from any reply.
 - **Chat's model list says more:** which models read images or use tools, and whether each fits in memory now.
+- **LocalBase finds out by trying whether a model uses tools.** What a model's file says can be wrong either way. After a model is first loaded and has been left alone for 20 seconds, LocalBase asks it to call a tool that does nothing. Its page then says "Uses tools" or "Can't use tools", and "Tested on this computer". A message of yours never waits for this, and it isn't counted as use. A tool call in a real chat settles it too. See [which models use tools](docs/tools.md#which-models-use-tools).
 - **Dictation in Chat gets names right.** The transcription model is told the names and unusual words in your draft and recent messages. They go nowhere else.
 - **Whisper Large V3 Turbo (compact)** in the catalog, now the best transcription model for most computers. It is a third of the size of the full one.
 - **Models and Transcribe say when your transcription model has left the catalog** and more accurate ones are available. Nothing is switched for you.
@@ -54,11 +55,13 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Security
 
+- **Stored secrets are encrypted,** so a copy of the database no longer gives them away: the Hugging Face token, OTLP headers, tool servers' secrets, sign-in client secrets, the SMTP password and download headers. It is automatic, and the key is a private file outside the data directory. It doesn't protect against software running as your account. A container needs [a folder for the key](docs/secrets.md#in-a-container). Backups still hold secrets as plain text.
+- **`local-base secrets status` and `secrets forget`** say which stored secrets can't be read, and clear them if the key is lost.
 - **The image and speech backends require a key on macOS and Linux.** Before, a web page open on the same computer could use them.
 
 ### Changed
 
-- **Back up before you upgrade: the database changes with this version,** which keeps people's tool servers in it. `local-base upgrade rollback` can't undo that, although the upgrade says it goes back. An older LocalBase refuses the changed database, so going back means [restoring a backup](docs/upgrade.md#after-a-database-change) made before.
+- **Back up before you upgrade: the database changes with this version,** which keeps people's tool servers in it and encrypts its secrets. `local-base upgrade rollback` can't undo that, although the upgrade says it goes back. An older LocalBase refuses the changed database, so going back means [restoring a backup](docs/upgrade.md#after-a-database-change) made before.
 - **Transcription API:** a recording with no speech gives empty text. `verbose_json` no longer has `language_probabilities`, has `detected_language` only with `language=auto`, and has `words` in its segments only when you ask for word times. `prompt` is ignored with word times, or with your own `whisper-server` if it can't detect speech.
 - **Get models has one search box.** It finds tested models as you type, and asks Hugging Face when you send the search. It also takes a link or a name such as `owner/model`. Results are short rows that open to their files.
 - **Pages say whether a model fits in the same three ways,** by the memory free now: "Fits now", "Close other apps first" and "Too big". Hugging Face results used the computer's total memory before. They are estimates, and count the memory of a separate GPU.

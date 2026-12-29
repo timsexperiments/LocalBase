@@ -6,6 +6,7 @@
  */
 import { Config, Data, Effect, Option, Redacted, Result } from "effect"
 import { existsSync, readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { feedUrlProblem, hostnameOf, parseUrl, whatwgUrl } from "../catalog/annotations.ts"
 import { parseHeaders, validateEndpoint } from "../obs/otlpconfig.ts"
 import { isHostName } from "../shared/address.ts"
@@ -223,6 +224,10 @@ export const environment = {
     defaultText: "derived from the machine's ID",
     help: "Identifies this computer for choices saved per device, such as placement"
   }),
+  secretsKeyFile: variable("LOCALBASE_SECRETS_KEY_FILE", path, "", {
+    defaultText: "see [the key](secrets.md#the-key)",
+    help: "File that holds the key to stored secrets, for a container. It is made if it isn't there"
+  }),
   hfToken: variable("HF_TOKEN", secret("secret"), undefined, {
     help: "Hugging Face token, used when none is saved"
   }),
@@ -358,18 +363,25 @@ export const platformVariable = (
   name: "HOME" | "USERPROFILE" | "LOCALAPPDATA" | "TMPDIR" | "XDG_CACHE_HOME" | "XDG_CONFIG_HOME" | "XDG_RUNTIME_DIR"
 ): Effect.Effect<string> => namedVariable(name)
 
+/** Whether a service definition may set a variable. */
+export const isForService = (name: string): boolean =>
+  name.startsWith("OTEL_") || name === environment.secretsKeyFile.name
+
 /** The account's systemd runtime directory, or "". su and cron leave XDG_RUNTIME_DIR unset while it exists. */
 export const linuxRuntimeDir: Effect.Effect<string> = Effect.map(platformVariable("XDG_RUNTIME_DIR"), (set) => {
   const standard = `/run/user/${process.getuid?.()}`
   return set !== "" ? set : existsSync(standard) ? standard : ""
 })
 
-/** The OTEL_* variables that are set, as written, for a service definition to carry. */
-export const otelForService: Effect.Effect<Record<string, string>> = Effect.gen(function* () {
+/** The variables a service definition carries, if they are set: OTEL_*, as written, and where the key to stored secrets is. */
+export const variablesForService: Effect.Effect<Record<string, string>> = Effect.gen(function* () {
   const set: Record<string, string> = {}
   for (const { name } of variables.filter(isOtel)) {
     const value = yield* namedVariable(name)
     if (value !== "") set[name] = value
   }
+  const keyFile = yield* namedVariable(environment.secretsKeyFile.name)
+  // A service starts in another directory.
+  if (keyFile !== "") set[environment.secretsKeyFile.name] = resolve(keyFile)
   return set
 })

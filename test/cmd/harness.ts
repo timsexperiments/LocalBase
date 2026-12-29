@@ -174,6 +174,7 @@ export const writeOwner = (rootDir: string, port: number, over: Record<string, u
     host: "127.0.0.1",
     port,
     instanceToken: "the-token",
+    secrets: 1,
     ...over
   }
   writeFileSync(join(lock, "owner.json"), JSON.stringify(owner), { mode: 0o600 })

@@ -37,6 +37,7 @@ import { type Library, NotFoundError, open as openLibraryAt } from "../library/l
 import { bytesText } from "../memory/gib.ts"
 import type { Inspection } from "../models/inspect.ts"
 import { exportModel, HASH_AUTHORITATIVE, HASH_USER, known, modelValue, TASKS, variantValue } from "../models/model.ts"
+import { SecretKeyError } from "../secrets/keyfile.ts"
 import { marshal, rawJSON } from "../shared/json.ts"
 import { quoted, printableASCII } from "../termsafe/termsafe.ts"
 import { type Cmd, withEnv } from "./common.ts"
@@ -567,7 +568,10 @@ export const authProfilesCommand = (): Cmd => ({
           }
           const p: Profile = { id, origins: c.strings("origin"), headers }
           const saved = yield* Effect.result(saveProfile(e.root.dir, p))
-          if (Result.isFailure(saved)) return yield* inputf(saved.failure.message)
+          if (Result.isFailure(saved)) {
+            const { failure } = saved
+            return yield* failure instanceof SecretKeyError ? failure : inputf(failure.message)
+          }
           const pub = publicProfile(p)
           yield* e.audit.change("auth-profiles", "add", "auth-profile", pub.id)
           c.info`Saved auth profile ${pub.id} (${pub.headerNames.join(", ")}) for ${printableASCII(pub.origins.join(", "))}.`

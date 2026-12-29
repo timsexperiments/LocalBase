@@ -4,7 +4,7 @@
 import type { Grant } from "./grants.ts"
 import type { IssuerLine, Manifest, Unbound } from "./manifest.ts"
 import type { OwnSetting } from "./ownSettings.ts"
-import type { PutBack } from "./putback.ts"
+import type { PutBack } from "../secrets/putback.ts"
 import type { CatalogEntry, DownloadCredential } from "./reports.ts"
 import type { SignIn } from "./signin.ts"
 

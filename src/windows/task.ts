@@ -3,6 +3,7 @@
 import { Effect } from "effect"
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
+import { isForService } from "../conf/environment.ts"
 import { ServiceError } from "../service/errors.ts"
 import type { Observation, Runner } from "../service/manager.ts"
 import type { Metadata } from "../service/render.ts"
@@ -120,8 +121,9 @@ export function taskArguments(): string[] {
     typeof d.installMissing !== "boolean"
   )
     throw Error("Invalid Windows service definition")
-  for (const [name, value] of Object.entries(d.otel))
-    if (name.startsWith("OTEL_") && typeof value === "string") process.env[name] = value
+  // An older version called them otel.
+  for (const [name, value] of Object.entries(d.variables ?? d.otel ?? {}))
+    if (isForService(name) && typeof value === "string") process.env[name] = value
   process.env.LOCALBASE_SERVICE_ID = d.serviceId
   process.env.LOCALBASE_SERVICE_TOKEN = d.token
   return ["--root", root, "serve", ...(d.installMissing ? ["--install-missing"] : [])]

@@ -39,7 +39,7 @@ A stop drains requests for up to 9 seconds, kills whatever is left at 12 and exi
 
 There is one active model for each type: chat (which includes embeddings and decisions), transcription, speech, image and video.
 
-- `runtime/supervisor.ts` is the lifecycle they share: queueing, launch, readiness, switching, crash recovery, eviction and unloading. `runtime/llm.ts` configures it for llama-server, which can serve several requests at once, and `runtime/service.ts` for the others, which serve one at a time.
+- `runtime/supervisor.ts` is the lifecycle they share: queueing, launch, readiness, switching, crash recovery, eviction and unloading. `runtime/llm.ts` configures it for llama-server, which can serve several requests at once, and `runtime/service.ts` for the others, which serve one at a time. Work of LocalBase's own on a loaded model runs in the supervisor's spare time: once nothing has been asked for a while, outside the queue, and ended by the next request. `runtime/toolCheck.ts` uses it to find out whether a model really calls tools, and `model_tool_checks` keeps the result for each file, chat template and engine.
 - `runtime/waitqueue.ts` is the queue for each type. It is first in, first out, even when requests name different models, so a model switch waits for the requests ahead of it.
 - `runtime/llmPlan.ts` and `runtime/plan.ts` turn a model, a backend and the machine into a launch plan: arguments, context size, slots and memory demand.
 - `runtime/binaries.ts` downloads the pinned runtime packages. `runtime/process.ts` starts and watches a process, and `runtime/survivors.ts` finds ones left behind.
@@ -69,6 +69,8 @@ See [the memory reserve](internals/memory-reserve.md) for the figures and the op
 ## Store and data directory
 
 `store/` is SQLite. The schema is in `store/schema.ts`, and a change appends to `MIGRATIONS`. A database another program or an unsupported version made is refused and left as it was.
+
+`secrets/` encrypts stored secrets with AES-256-GCM. Each stored value names its key and is bound to where it belongs (`envelope.ts`), so one can't be moved to another place, and a later version can change the key while old values still open. `vault.ts` alone decides which key is used and whether one may be made. A saved secret goes in `store/secrets.ts` if it is a column, or `secrets/files.ts` if it is in a JSON file.
 
 `root/` owns the data directory: its marker, lock, permissions and paths. `conf/` turns saved settings, environment variables and flags into the configuration in force, and reads and writes the [declarative file](declarative-config.md). `backup/` copies settings out and restores them.
 
@@ -108,7 +110,7 @@ Prompts, replies, request bodies and credentials must not reach a log, a span or
 | --- | --- |
 | An API route | Add it to `gateway/table.ts` with its permission, bind it in `gateway/handlers.ts`, and describe it in `assets/openapi.json`. Then run `bun scripts/openapi-docs.ts` |
 | A command | Add it in `cmd/` and list it in `cmd/app.ts`. Put the work in its domain directory, so the API and the pages can share it |
-| A setting | Add it in `conf/`, and to `store/schema.ts` if it is saved |
+| A setting | Add it in `conf/`, and to `store/schema.ts` if it is saved. If it is a secret, see `secrets/` above |
 | An environment variable | Define it in `conf/environment.ts`, then run `bun scripts/environment-docs.ts`. Nothing else reads `process.env` |
 | A built-in model | See [add a model to the catalog](../CONTRIBUTING.md#add-a-model-to-the-catalog) |
 | A page | Add a module in `web/`, a template in `assets/web/templates`, and register it in `web/ui.ts` |

@@ -161,7 +161,7 @@ const createRoot = (dir: string, installed: Models) =>
         config.active = Object.fromEntries(Object.entries(installed).map(([kind, ids]) => [kind, ids[0] ?? ""]))
         config.parallel = "1"
         config.allowExperimental = true
-        yield* saveConfig(store.sql, config)
+        yield* saveConfig(store, config)
         mkdirSync(root.catalogDir, { recursive: true, mode: 0o700 })
         for (const id of Object.values(installed).flat()) {
           const model = catalog.byId(id)!

@@ -499,7 +499,7 @@
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ManagementError"}}}
           },
           "409": {
-            "description": "Not possible now: `provider_not_configured`, `policy_not_configured`, `email_delivery_not_configured`, `email_delivery_unreadable` (email-delivery.json can't be read; the message says why), `email_delivery_in_use`, `managed_user_exists`, `policy_conflict`, `policy_revision_conflict` or `would_lock_out_admins`.",
+            "description": "Not possible now: `provider_not_configured`, `policy_not_configured`, `email_delivery_not_configured`, `email_delivery_unreadable` (email-delivery.json can't be read; the message says why), `email_delivery_in_use`, `managed_user_exists`, `policy_conflict`, `policy_revision_conflict` or `would_lock_out_admins`. A secret couldn't be encrypted, so nothing was saved: the key to stored secrets is missing or can't be used (`secrets_key_unavailable`).",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ManagementError"}}}
           },
           "413": {"$ref": "#/components/responses/ManagementTooLarge"},
@@ -1055,7 +1055,7 @@
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "409": {
-            "description": "`validate`: no token is saved or set (`hf_token_missing`).",
+            "description": "`validate`: no token is saved or set (`hf_token_missing`). A secret couldn't be encrypted, so nothing was saved: the key to stored secrets is missing or can't be used (`secrets_key_unavailable`).",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "413": {"$ref": "#/components/responses/TooLarge"},
@@ -3326,6 +3326,16 @@
           "405": {
             "$ref": "#/components/responses/MethodNotAllowed"
           },
+          "409": {
+            "description": "A secret couldn't be encrypted, so nothing was saved: the key to stored secrets is missing or can't be used (`secrets_key_unavailable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "422": {
             "description": "The address is on your own network, and that wasn't chosen (`tool_server_own_network`). Only a caller with `system:manage` is told.",
             "content": {
@@ -3530,6 +3540,16 @@
           },
           "405": {
             "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "409": {
+            "description": "A secret couldn't be encrypted, so nothing was saved: the key to stored secrets is missing or can't be used (`secrets_key_unavailable`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "422": {
             "description": "The address is on your own network, and that wasn't chosen (`tool_server_own_network`). Only a caller with `system:manage` is told.",
@@ -6251,6 +6271,7 @@
           "run_not_found",
           "run_result_unavailable",
           "run_stopped",
+          "secrets_key_unavailable",
           "runs_memory_full",
           "service_unavailable",
           "storage_unavailable",

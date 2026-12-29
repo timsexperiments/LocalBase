@@ -139,6 +139,7 @@ export const describeMismatch = (m: Mismatch): string => {
   if (m.runtime !== undefined) {
     facts.push(m.runtime ? "the running engine reports it" : "the running engine doesn't report it")
   }
+  if (m.verified !== undefined) facts.push(m.verified ? "it worked when tried here" : "it failed when tried here")
   const joined =
     facts.length === 2
       ? `${facts[0]}, but ${facts[1]}`
@@ -158,7 +159,7 @@ export const describeMismatch = (m: Mismatch): string => {
   }
   const decider =
     m.verified !== undefined
-      ? "a runtime round-trip"
+      ? "the try"
       : m.runtime !== undefined
         ? "the running engine"
         : m.detected !== undefined

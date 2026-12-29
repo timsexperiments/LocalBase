@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { isObject } from "../shared/guards.ts"
 import { now } from "./settings.ts"
-import { changesOf } from "./sqlite.ts"
+import { changesOf, sqliteMessage } from "./sqlite.ts"
 
 type Sql = SqlClient.SqlClient
 
@@ -97,10 +97,16 @@ export interface ToolCheck {
 /** This many clean answers without a call say that a model can't. */
 export const TOOL_MISSES = 3
 
+/** undefined, too, in a database that an older version made and that is only being read. */
 export const toolCheckFor = (sql: Sql, modelId: string, sha: string) =>
   Effect.map(
     sql<{ uses_tools: number | null; misses: number; tries: number }>`SELECT uses_tools, misses, tries
-		FROM model_tool_checks WHERE model_id = ${modelId} AND artifact_sha256 = ${sha}`,
+		FROM model_tool_checks WHERE model_id = ${modelId} AND artifact_sha256 = ${sha}`.pipe(
+      Effect.catchIf(
+        (e) => sqliteMessage(e).includes("no such table: model_tool_checks"),
+        () => Effect.succeed([])
+      )
+    ),
     ([row]): ToolCheck | undefined =>
       row && {
         usesTools: row.uses_tools === null ? undefined : row.uses_tools === 1,

@@ -11,6 +11,7 @@ import { isDecision, isEmbedding, type Spec, videoRefusal, windowsVideoPreview }
 import { struct } from "../shared/json.ts"
 import type { OtelConfig } from "../obs/otelresolve.ts"
 import { parseHeaders, sanitizedEndpoint, validateEndpoint } from "../obs/otlpconfig.ts"
+import { usable } from "../secrets/envelope.ts"
 import { fitFor } from "../runtime/fit.ts"
 import { type Config, KINDS } from "../store/config.ts"
 import { isHostName } from "../shared/address.ts"
@@ -293,7 +294,7 @@ export const publicConfig = (c: Config, eff?: OtelConfig): Record<string, unknow
     activeVideoModel: active("video"),
     ctxMode: c.ctxMode,
     ctxSize: c.ctxSize,
-    hfTokenConfigured: c.hfToken !== "",
+    hfTokenConfigured: usable(c.hfToken) !== "",
     host: c.gatewayHost,
     imageModelsDir: dir("image"),
     llmHost: c.llmHost,

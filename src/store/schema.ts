@@ -282,6 +282,11 @@ const TOOLS: ReadonlyArray<string> = [
   )`
 ]
 
+/** A row says that the file was rewritten after its secrets were encrypted, so no page still holds one as text. */
+const SECRET_STORAGE: ReadonlyArray<string> = [
+  `CREATE TABLE secret_storage (id INTEGER PRIMARY KEY CHECK (id = 1), rewritten_at TEXT NOT NULL)`
+]
+
 /** Whether a model calls tools, found by trying it or using it: see src/runtime/toolCheck.ts. */
 const TOOL_CHECKS: ReadonlyArray<string> = [
   `CREATE TABLE model_tool_checks (
@@ -297,7 +302,7 @@ const TOOL_CHECKS: ReadonlyArray<string> = [
   )`
 ]
 
-export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL, TOOLS, TOOL_CHECKS]
+export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL, TOOLS, SECRET_STORAGE, TOOL_CHECKS]
 
 export const SCHEMA_VERSION = MIGRATIONS.length
 

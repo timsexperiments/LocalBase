@@ -204,9 +204,20 @@ describe("an import", () => {
     // What a reply gets here, not the 100,000 that its file allows.
     expect(offered.find((m) => m.id === "able")?.context).toBe(8192)
     const page = async (id: string) => (await app.get(`/app/models/m/${id}`)).main
-    const unknown = "don’t say whether it can use tools"
-    expectText(await page("able"), ['aria-label="Capabilities"'], [unknown])
-    expectText(await page("plain"), [], ['aria-label="Capabilities"', unknown])
-    expectText(await page("unsaid"), [unknown], ['aria-label="Capabilities"'])
+    const [uses, cannot, unknown] = ["Uses tools", "Can’t use tools", "Not known yet if it uses tools"] as const
+    const tested = "Tested on this computer"
+    expectText(await page("able"), [uses], [cannot, unknown, tested, "Tool calling"])
+    expectText(await page("plain"), [cannot], [uses, unknown, tested])
+    expectText(await page("unsaid"), [unknown], [cannot, tested])
+    const { model: able } = (await run(library.importedById("able")))!
+    const { sha256 } = able.variants[0]!.artifacts.find((a) => a.role === "weights")!
+    const subject = { modelId: "able", artifactSha256: sha256, engine: "e", template: "t" }
+    for (const known of [undefined, undefined, false]) {
+      await run(library.store.beginToolTry(subject))
+      await run(library.store.recordToolMiss(subject))
+      expectText(await page("able"), known === false ? [cannot, tested] : [uses], known === false ? [uses] : [tested])
+    }
+    await run(library.store.recordToolsWork(subject))
+    expectText(await page("able"), [uses, tested], [cannot])
   })
 })

@@ -244,6 +244,35 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "a model that was found not to use tools since the page loaded still answers",
+    run: async ({ tab, web }) => {
+      await searchingChat(tab, "auto", "From memory.")
+      const from = web.searches.length
+      let refused = 0
+      const stop = await tab.intercept("*/_localbase/runs/v1/chat/completions", (body) => {
+        if (!body.includes('"search_web"')) return undefined
+        refused++
+        const error = {
+          code: "unsupported_model_capability",
+          message: "It does not support tool calling.",
+          param: "tools"
+        }
+        return { status: 400, body: { error } }
+      })
+      try {
+        await sendMessage(tab, "What are the tides today?")
+        await ended(tab, "From memory.")
+        need(refused === 1, `it was offered tools ${refused} times`)
+        need(web.searches.length === from, "something was searched for")
+        const warned: string = await tab.evaluate(`document.querySelector("[data-error-box]").textContent`)
+        need(warned.includes("can’t use tools, so it answers without searching the web."), `the page says ${warned}`)
+      } finally {
+        await stop()
+        await forget(tab)
+      }
+    }
+  },
+  {
     name: "a reply searches, reads and cites, and a reload keeps its searches and sources",
     run: async ({ tab, web, checks }) => {
       const kept = await keepChats(tab, true)

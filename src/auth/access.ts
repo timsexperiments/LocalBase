@@ -6,6 +6,7 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { marshal, marshalIndent } from "../shared/json.ts"
 import { writePrivateChecked } from "../safefile/safefile.ts"
+import { openSecrets, sealSecrets } from "../secrets/files.ts"
 import { canonical, isPermission } from "./auth.ts"
 import { validIssuer, validOrigin } from "./urls.ts"
 import { byteLen } from "./web.ts"
@@ -167,7 +168,7 @@ export const loadAccess = Effect.fnUntraced(function* (rootDir: string) {
     })
   }
   a.permissions = canonical(a.permissions)
-  return a
+  return yield* openSecrets(rootDir, "ui-access.json", a)
 })
 
 /** Atomically writes a 0600 file of v, indented, with a newline. */
@@ -177,7 +178,7 @@ export const saveAccess = Effect.fnUntraced(function* (rootDir: string, a: Brows
   a.permissions = canonical(a.permissions)
   const invalid = validateAccess(a)
   if (invalid !== undefined) return yield* new InvalidAccessError({ message: invalid })
-  yield* writePrivate(accessPath(rootDir), accessValue(a))
+  yield* writePrivate(accessPath(rootDir), yield* sealSecrets(rootDir, "ui-access.json", accessValue(a)))
 })
 
 /** Removes a configuration file; false if it was absent. */

@@ -3,7 +3,7 @@
 /**
  * What a root holds that is secret, and the reads of a root's database a backup makes.
  */
-import { Effect, Schema, type Types } from "effect"
+import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import * as fs from "node:fs"
 import { basename, join } from "node:path"
@@ -11,63 +11,45 @@ import { isObject } from "../shared/guards.ts"
 import { isNotExist, readOwnedRegular } from "../safefile/safefile.ts"
 import * as Store from "../store/store.ts"
 import { dsn } from "../store/handle.ts"
-import { count, exec, isBusy, isUnfinishedWrite, openConn, retryBusy, rows, withConn, withReadOnly } from "./db.ts"
+import { count, exec, isBusy, isUnfinishedWrite, openConn, retryBusy, withConn, withReadOnly } from "./db.ts"
 import { BackupError, failure, messageOf, wrap } from "./errors.ts"
 import { type Options } from "./options.ts"
 import {
   KIND_DOWNLOAD,
-  KIND_HF_TOKEN,
   KIND_OIDC,
-  KIND_OTLP_HEADERS,
   KIND_SMTP,
-  KIND_TOOL,
+  columnSecret,
   putBackCommand,
+  type RemovedSecret,
+  removedSecret,
   secretName
-} from "./putback.ts"
-import { text, sparseText, sparseTexts } from "../shared/schema.ts"
+} from "../secrets/putback.ts"
+import { isSealed, usable } from "../secrets/envelope.ts"
+import { openFields, type SecretFile } from "../secrets/files.ts"
+import { plain, type Vault } from "../secrets/vault.ts"
+import { secretColumns, setSecretColumn } from "../store/secrets.ts"
 
 /**
- * Names something --exclude-secrets took out, and how to put it back. It never holds a
- * value. A restore builds its command from the fields, checked, and never prints restore, which a file
- * can say anything in.
- */
-export const RemovedSecretSchema = Schema.Struct({
-  name: text,
-  restore: text,
-  kind: sparseText,
-  id: sparseText,
-  /** A sign-in provider's name, for --name. */
-  label: sparseText,
-  issuer: sparseText,
-  clientId: sparseText,
-  origins: sparseTexts,
-  /** Names only. */
-  headers: sparseTexts
-})
-export type RemovedSecret = Types.Mutable<typeof RemovedSecretSchema.Type>
-
-const nothingRemoved = Schema.decodeSync(RemovedSecretSchema)({})
-
-export const removedSecret = (r: Partial<RemovedSecret>): RemovedSecret => ({ ...nothingRemoved, ...r })
-
-/**
- * What a root holds that is secret. With --exclude-secrets, reduced holds the files that keep what still
- * validates, and dropped the ones left out altogether: a blank client secret would stop the gateway, since a
- * refused file stops serve.
+ * What a root holds that is secret, decrypted: a backup is read where the root's key isn't. reduced holds the
+ * files that change on their way into a backup, and dropped the ones left out altogether: a blank client secret
+ * would stop the gateway, since a refused file stops serve.
  */
 export interface SecretSet {
   names: Array<string>
   removed: Array<RemovedSecret>
   readonly reduced: Map<string, Uint8Array>
   readonly dropped: Set<string>
+  /** The names of those left out because they can't be decrypted. */
+  readonly unreadable: Array<string>
 }
 
-const found = (s: SecretSet, r: RemovedSecret, exclude: boolean): void => {
+const found = (s: SecretSet, r: RemovedSecret, exclude: boolean, unreadable = false): void => {
   r.name = secretName(r)
-  if (!exclude) {
+  if (!exclude && !unreadable) {
     s.names.push(r.name)
     return
   }
+  if (unreadable && !exclude) s.unreadable.push(r.name)
   // This root's own data, so the command is the same whether or not a restore could check it.
   r.restore = putBackCommand(r, false).command
   s.removed.push(r)
@@ -89,82 +71,98 @@ const readJSONIfThere = (path: string) =>
     return doc as Json
   }).pipe(Effect.catchIf(isNotExist, () => Effect.succeed(undefined)))
 
-const readAccess = (s: SecretSet, rootDir: string, exclude: boolean) =>
+/** A file's JSON with its secrets opened, or undefined if the root doesn't have it. */
+const readOpened = (rootDir: string, rel: SecretFile, vault: Vault) =>
+  Effect.gen(function* () {
+    const doc = yield* readJSONIfThere(join(rootDir, rel))
+    return doc === undefined ? undefined : yield* openFields(vault, rel, doc)
+  })
+
+/** Puts a file in a backup as it reads decrypted. One that says the same goes in as it is. */
+const reduce = (s: SecretSet, rootDir: string, rel: SecretFile, doc: Json) =>
+  Effect.gen(function* () {
+    if (JSON.stringify(yield* readJSONIfThere(join(rootDir, rel))) !== JSON.stringify(doc))
+      s.reduced.set(rel, jsonBody(doc))
+  })
+
+const jsonBody = (doc: Json) => new TextEncoder().encode(JSON.stringify(doc, null, 2) + "\n")
+
+const readAccess = (s: SecretSet, rootDir: string, exclude: boolean, vault: Vault) =>
   Effect.gen(function* () {
     const rel = "ui-access.json"
-    const doc = yield* readJSONIfThere(join(rootDir, rel))
+    const doc = yield* readOpened(rootDir, rel, vault)
     if (doc === undefined) return
     const provider = get(doc, "provider")
     const regs = items(get(provider, "registrations"))
     const kept: Array<unknown> = []
     for (const item of regs) {
-      const id = str(get(item, "id"))
       const secret = str(get(item, "clientSecret")) || str(get(get(item, "clientAuthentication"), "clientSecret"))
-      if (secret === "") {
-        kept.push(item)
-        continue
+      if (secret !== "") {
+        const oidc = removedSecret({
+          kind: KIND_OIDC,
+          id: str(get(item, "id")),
+          label: str(get(item, "name")),
+          issuer: str(get(item, "issuer")),
+          clientId: str(get(item, "clientId"))
+        })
+        found(s, oidc, exclude, isSealed(secret))
       }
-      const oidc = removedSecret({
-        kind: KIND_OIDC,
-        id,
-        label: str(get(item, "name")),
-        issuer: str(get(item, "issuer")),
-        clientId: str(get(item, "clientId"))
-      })
-      found(s, oidc, exclude)
+      if (secret === "" || (!exclude && !isSealed(secret))) kept.push(item)
     }
-    if (!exclude || kept.length === regs.length) return
-    if (kept.length === 0) {
-      s.dropped.add(rel)
-      return
-    }
-    const next = { ...doc, provider: { ...(provider as Json), registrations: kept } }
-    s.reduced.set(rel, new TextEncoder().encode(JSON.stringify(next, null, 2) + "\n"))
+    if (kept.length === 0 && regs.length > 0) s.dropped.add(rel)
+    else if (regs.length > 0)
+      yield* reduce(s, rootDir, rel, { ...doc, provider: { ...(provider as Json), registrations: kept } })
   })
 
-const readEmail = (s: SecretSet, rootDir: string, exclude: boolean) =>
+const readEmail = (s: SecretSet, rootDir: string, exclude: boolean, vault: Vault) =>
   Effect.gen(function* () {
     const rel = "email-delivery.json"
-    const doc = yield* readJSONIfThere(join(rootDir, rel))
-    if (str(get(get(doc, "authentication"), "password")) === "") return
-    found(s, removedSecret({ kind: KIND_SMTP }), exclude)
-    if (exclude) s.dropped.add(rel)
+    const doc = yield* readOpened(rootDir, rel, vault)
+    const password = str(get(get(doc, "authentication"), "password"))
+    if (doc === undefined || password === "") return
+    found(s, removedSecret({ kind: KIND_SMTP }), exclude, isSealed(password))
+    if (exclude || isSealed(password)) s.dropped.add(rel)
+    else yield* reduce(s, rootDir, rel, doc)
   })
 
-const readProfiles = (s: SecretSet, rootDir: string, exclude: boolean) =>
+const readProfiles = (s: SecretSet, rootDir: string, exclude: boolean, vault: Vault) =>
   Effect.gen(function* () {
     const rel = "credentials/auth-profiles.json"
-    const doc = yield* readJSONIfThere(join(rootDir, rel))
+    const doc = yield* readOpened(rootDir, rel, vault)
     if (doc === undefined) return
+    const kept: Array<unknown> = []
     for (const p of items(get(doc, "profiles"))) {
       const origins = items(get(p, "origins")).filter((o) => typeof o === "string")
       const h = get(p, "headers")
       const headers = isObject(h) ? Object.keys(h).sort() : []
-      found(
-        s,
-        removedSecret({
-          kind: KIND_DOWNLOAD,
-          id: str(get(p, "id")),
-          origins,
-          headers
-        }),
-        exclude
-      )
+      const unreadable = isObject(h) && Object.values(h).some((v) => isSealed(str(v)))
+      const profile = removedSecret({ kind: KIND_DOWNLOAD, id: str(get(p, "id")), origins, headers })
+      found(s, profile, exclude, unreadable)
+      if (!unreadable) kept.push(p)
     }
-    // A profile holds nothing but its secret values, so the file goes whole.
-    if (exclude) s.dropped.add(rel)
+    // A profile holds nothing but its secret values, so without them the file goes whole.
+    if (exclude || (kept.length === 0 && items(get(doc, "profiles")).length > 0)) s.dropped.add(rel)
+    else yield* reduce(s, rootDir, rel, { ...doc, profiles: kept })
   })
 
-export const readSecrets = (rootDir: string, dbPath: string, exclude: boolean, o: Options) =>
+/** The secrets in a database, each as it is after its key opened it. */
+export const databaseSecrets = (dbPath: string, o: Options, vault: Vault) =>
+  withReadOnly(dbPath, o, ({ sql }) =>
+    Effect.gen(function* () {
+      const all = yield* secretColumns(sql)
+      return yield* Effect.forEach(all, (s) =>
+        Effect.map(vault.open(s.value, s.context), (value) => ({ ...s, unreadable: isSealed(value) }))
+      )
+    }).pipe(Effect.mapError(wrap("reading the settings")))
+  )
+
+export const readSecrets = (rootDir: string, dbPath: string, exclude: boolean, o: Options, vault: Vault) =>
   Effect.gen(function* () {
-    const s: SecretSet = { names: [], removed: [], reduced: new Map(), dropped: new Set() }
-    const { hf, otel } = yield* configSecrets(dbPath, o)
-    if (hf) found(s, removedSecret({ kind: KIND_HF_TOKEN }), exclude)
-    if (otel) found(s, removedSecret({ kind: KIND_OTLP_HEADERS }), exclude)
-    for (const id of yield* toolSecrets(dbPath, o)) found(s, removedSecret({ kind: KIND_TOOL, id }), exclude)
-    yield* readAccess(s, rootDir, exclude)
-    yield* readEmail(s, rootDir, exclude)
-    yield* readProfiles(s, rootDir, exclude)
+    const s: SecretSet = { names: [], removed: [], reduced: new Map(), dropped: new Set(), unreadable: [] }
+    for (const c of yield* databaseSecrets(dbPath, o, vault)) found(s, columnSecret(c), exclude, c.unreadable)
+    yield* readAccess(s, rootDir, exclude, vault)
+    yield* readEmail(s, rootDir, exclude, vault)
+    yield* readProfiles(s, rootDir, exclude, vault)
     s.names.sort()
     return s
   })
@@ -228,20 +226,6 @@ export const busyMessage = (rootDir: string, retry: string, err: unknown): strin
   return `The database on ${rootDir} is busy: the gateway or another command is writing to it. Nothing was changed. Try again in a moment: ${retry}. If it keeps happening, stop the gateway, or whatever else is writing. (This was while ${step}.)`
 }
 
-/** Which of the config's secret columns are set. */
-export const configSecrets = (dbPath: string, o: Options) =>
-  withReadOnly(dbPath, o, ({ sql }) =>
-    Effect.gen(function* () {
-      const read = (column: string) =>
-        Effect.gen(function* () {
-          return (yield* count(sql, `SELECT COUNT(*) FROM config WHERE ${column} != ''`)) > 0
-        }).pipe(Effect.mapError(wrap("reading the settings")))
-      const hf = yield* read("hf_token")
-      const otel = yield* read("otel_headers")
-      return { hf, otel }
-    })
-  )
-
 /** The version of a root's database. */
 export const databaseVersion = (dbPath: string, o: Options) =>
   withReadOnly(dbPath, o, ({ sql }) => Store.schemaVersion(sql)).pipe(Effect.mapError(wrap("reading the database")))
@@ -251,15 +235,6 @@ export const hasTools = (sql: SqlClient.SqlClient) =>
   Effect.map(
     count(sql, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'tool_servers'`),
     (n) => n > 0
-  )
-
-/** The ids of the tool servers that have a secret. */
-const toolSecrets = (dbPath: string, o: Options) =>
-  withReadOnly(dbPath, o, ({ sql }) =>
-    Effect.gen(function* () {
-      if (!(yield* hasTools(sql))) return []
-      return (yield* rows(sql, `SELECT id FROM tool_servers WHERE secret <> '' ORDER BY id`)).map((r) => String(r[0]))
-    }).pipe(Effect.mapError(wrap("reading the tool servers")))
   )
 
 /** Rows that are not settings. They are dropped when a backup is written and again on restore. */
@@ -286,7 +261,7 @@ export const UPDATE_CACHE: ReadonlyArray<string> = ["update.latest", "update.url
  * The ids a restored root would want installed. A root that isn't configured has none.
  */
 export const selectedModels = (dbPath: string, o: Options) =>
-  withReadOnly(dbPath, o, ({ sql }) => Store.loadConfig(sql)).pipe(
+  withReadOnly(dbPath, o, ({ sql }) => Store.loadConfig({ sql, secrets: plain })).pipe(
     Effect.map((cfg) => {
       const seen = new Set<string>()
       const out: Array<string> = []
@@ -338,9 +313,10 @@ const removeIfThere = (path: string) =>
 
 /**
  * Makes the database's copy for a backup. VACUUM INTO is a consistent copy that blocks no reader, and a
- * second one leaves out the pages of what was just removed, so a removed secret is not left in free pages.
+ * second one leaves out the pages of what was just removed, so a removed secret is not left in free pages. The
+ * secrets are decrypted in it, since the key stays here, and one that can't be is left out.
  */
-export const copyDatabase = (from: string, to: string, stage: string, exclude: boolean, o: Options) =>
+export const copyDatabase = (from: string, to: string, stage: string, exclude: boolean, o: Options, vault: Vault) =>
   Effect.gen(function* () {
     // VACUUM INTO takes an empty file, and keeps its mode. The system SQLite takes one only as a URI.
     const first = join(stage, "database-first")
@@ -361,11 +337,8 @@ export const copyDatabase = (from: string, to: string, stage: string, exclude: b
           const clean = Effect.gen(function* () {
             // A backup names no path. Restore sets this to the root it restores into.
             yield* exec(sql, `UPDATE config SET root = ''`)
-            if (exclude) {
-              for (const column of ["hf_token", "otel_headers"]) {
-                yield* exec(sql, `UPDATE config SET ${column} = ''`)
-              }
-              if (yield* hasTools(sql)) yield* exec(sql, `UPDATE tool_servers SET secret = ''`)
+            for (const s of yield* secretColumns(sql)) {
+              yield* setSecretColumn(sql, s, exclude ? "" : usable(yield* vault.open(s.value, s.context)))
             }
           })
           yield* clean.pipe(Effect.mapError(wrap("cleaning the copy")))
