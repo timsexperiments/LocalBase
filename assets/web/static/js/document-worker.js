@@ -1,6 +1,6 @@
 // Runs a document's reader in a worker of its own that ends with the file. The page sends the worker
 // { open: bytes, … } and then { read: section, room }, one at a time. The worker answers with { done } or
-// { failed: code, detail }. Meanwhile it may ask something, and is sent { answer }.
+// { failed: code, detail }. Meanwhile it may send a { question }, and is sent its { answer }.
 
 export const coded = (code, detail) => Object.assign(new Error(code), { code, detail });
 
@@ -31,7 +31,8 @@ export async function openInWorker(script, message, { signal, answer }) {
     started = true;
     if ("done" in data) settle.resolve(data.done);
     else if ("failed" in data) settle.reject(coded(data.failed, data.detail));
-    else answer?.(data).then((given) => { if (!stopped) worker.postMessage({ answer: given }); }, stop);
+    // pdf.js sends messages of its own, which mean nothing here.
+    else if ("question" in data) answer(data.question).then((given) => { if (!stopped) worker.postMessage({ answer: given }); }, stop);
   });
   worker.addEventListener("error", () => stop(coded(started ? "damaged" : "unavailable")));
 
