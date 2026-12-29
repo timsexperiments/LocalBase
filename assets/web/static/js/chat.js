@@ -68,7 +68,7 @@ const loadExtra = () => (coming ??= import("./chat-reply.js").then((module) => v
 const marks = /<[|｜]|<[^\s<>]*(?:tool|func)|\[TOOL|^\s*\{/i;
 /** What a message says, without such calls: {text, reasoning, open}. */
 function partsOf(m) {
-  if (m.role === "user" || !(m.pending || marks.test(m.text) || marks.test(m.reasoning))) return m;
+  if (m.role === "user" || !(m.pending || m.cut || m.interrupted || marks.test(m.text) || marks.test(m.reasoning))) return m;
   if (extra) return extra.partsOf(m);
   if (failed && Date.now() - failed < 3000) return m;
   late ??= loadExtra().then(() => 0, () => Date.now()).then((when) => {
@@ -612,10 +612,10 @@ function messageNode(m) {
     if (canRetry(m))
       actions.append(iconButton("Try again", "Try again for this reply", () => retry(active)));
     if (m.text) actions.append(iconButton("Continue in a new chat", "Continue in a new chat", () => continueInNew(m)));
-    if (!m.text && !m.interrupted && !m.reasoning) {
+    if (!m.text && !m.interrupted && !m.cut && !m.artifacts?.length) {
       const none = document.createElement("span");
       none.className = "text-sm text-muted";
-      none.textContent = waiting.has(active.id) ? "The reply is arriving in another tab, or is next in line." : "No response received.";
+      none.textContent = waiting.has(active.id) ? "The reply is arriving in another tab, or is next in line." : m.reasoning ? "The model thought about this, but gave no answer." : "No response received.";
       actions.append(none);
     }
     actions.prepend(...versionNav(m, "reply"));
@@ -634,6 +634,12 @@ const page = {
   get chat() { return active; },
   get chats() { return conversations; },
   get catalog() { return catalog; },
+  goOn: () => retry(active, true),
+  answerPlainly() {
+    active.think = "off";
+    save(active, "think");
+    retry(active);
+  },
   searchAndRetry(mode) {
     active.search = mode;
     renderWeb();
@@ -841,7 +847,8 @@ async function openPicker() {
   const { openPicker: open } = await import("./chat-picker.js");
   open({
     models,
-    chosen: active.model,
+    chat: active,
+    changed: () => save(active, "think"),
     choose(id) {
       active.model = id;
       strip.refused(null);
@@ -1113,10 +1120,16 @@ async function elsewhere(chat) {
   return true;
 }
 
-/** Gets the reply to a chat's last message. `instead` is the earlier version it stands beside. */
-async function reply(conversation, model, instead) {
+/**
+ * Gets the reply to a chat's last message. `instead` is the earlier version it stands beside, or with `from` the
+ * same one, which it goes on from and then replaces.
+ */
+async function reply(conversation, model, instead, from) {
   let history = [...conversation.messages];
-  const answer = { id: uuid(), role: "assistant", text: "", pending: true };
+  const { text = "", reasoning, web: found, artifacts, cut: was } = from ?? {};
+  const answer = { id: uuid(), role: "assistant", text, reasoning, web: structuredClone(found), artifacts, cut: was, pending: true };
+  const nothing = () => (from ? answer.text === text && answer.reasoning === reasoning && answer.web?.steps.length === found?.steps.length : isEmpty(answer));
+  let cut;
   addMessage(conversation, answer);
   const controller = new AbortController();
   const work = { controller, answer };
@@ -1159,7 +1172,7 @@ async function reply(conversation, model, instead) {
   let compaction = conversation.compaction;
   let sizes;
   const compactHistory = async (context, force) => {
-    const plan = sizes.planFor({ chat: conversation, model, messages: history, compaction, context, force, instructions: instructionsOf(conversation) });
+    const plan = sizes.planFor({ chat: conversation, model, messages: history, compaction, context, force, from, instructions: instructionsOf(conversation) });
     if (!plan) return false;
     setPhase("compacting");
     const result = await (await loadFolding()).compact({ model, messages: history, compaction, ...plan, context, signal: controller.signal, post });
@@ -1176,7 +1189,7 @@ async function reply(conversation, model, instead) {
   const detached = await runs.supported();
   let ended = null;
   const runPost = (body, signal) => runs.response({
-    create: { route: "chat/completions", body, place: placeOf(conversation, answer) },
+    create: { route: "chat/completions", body, place: placeOf(conversation, answer, from) },
     signal,
     onEnd: (run) => {
       ended = run;
@@ -1208,6 +1221,13 @@ async function reply(conversation, model, instead) {
     const { runChat } = await loadTurn();
     const chat = () => runChat({
       web,
+      context: sizes.contextWindow(storage, model),
+      goOn: from && sizes.goingOn(from, sizes.contextWindow(storage, model)),
+      think: sizes.thinks(conversation, model),
+      cut({ limits, counts, ...rest }) {
+        answer.rest = rest;
+        cut = sizes.cutOf({ storage, model, messages: history, text: answer.text, limits, counts });
+      },
       preferences: conversation.settings,
       instructions: instructionsOf(conversation),
       model: full,
@@ -1247,7 +1267,11 @@ async function reply(conversation, model, instead) {
       const size = e instanceof Error && !streamed && !controller.signal.aborted ? sizes.overflowContext(e.message) : null;
       if (!size) throw e;
       sizes.learnContext(storage, model.id, size);
-      if (!(await compactHistory(size, true))) throw e;
+      if (!(await compactHistory(size, true))) {
+        if (!from) throw e;
+        Object.assign(from, { cut: "full", at: Date.now() });
+        throw new Error("The model has no room left to go on with this answer.");
+      }
       protocol = await chat();
     }
     // What was read isn't sent again: the reply says what mattered.
@@ -1258,29 +1282,26 @@ async function reply(conversation, model, instead) {
       Object.assign(answer, interruptReply(answer, steered ? "Interrupted" : "Stopped"));
       delete answer.protocol;
       outcome = steered ? "" : "Stopped";
-      if (!steered && instead && isEmpty(answer)) dropMessage(conversation, answer, instead);
+      if (!steered && instead && nothing()) dropMessage(conversation, answer, instead);
     } else {
       outcome = "Reply failed";
       const message = e instanceof TypeError ? "LocalBase couldn’t be reached. Check the connection and retry." : e.message;
-      if (isEmpty(answer)) dropMessage(conversation, answer, instead);
+      const none = nothing();
+      if (none) dropMessage(conversation, answer, instead);
       else answer.interrupted = true;
       // A session that ended (here or at the edge) needs a reload, not a retry.
       queueMicrotask(() => fail(conversation, () => e instanceof SessionRequiredError
         ? showError(message, () => location.reload(), "Reload")
-        : ended?.status === "interrupted" && answer.text
-          ? showError(message, () => continueReply(conversation), "Continue")
-          : answer.text
-            // The reply is still there, with its own Try again; this only says what happened.
-            ? showError(isRefusal(e) ? message : "The reply stopped before it finished.")
-            : showFailure(e, () => retry(conversation))));
+        : answer.text && !none
+          // The reply is still there, with its own Continue and Try again; this only says what happened.
+          ? showError(ended?.status === "interrupted" || isRefusal(e) ? message : "The reply stopped before it finished.")
+          : showFailure(e, () => retry(conversation, !!from))));
     }
   } finally {
     clearInterval(tick);
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
-    delete answer.pending;
-    delete answer.pendingText;
-    settle(conversation, work);
+    settle(conversation, work, cut, from);
     if (outcome === "Reply finished" && conversation === active) offerSaving().catch(() => {});
     if (outcome && (outcome !== "Reply failed" || conversation !== active)) announce(conversation === active ? outcome + (extra?.said(answer, page) ?? "") : `${outcome} in ${conversation.title}`);
     // Pick up model changes made elsewhere after each send.
@@ -1306,10 +1327,20 @@ async function offerSaving() {
 
 const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifacts?.length && !answer.web;
 
-/** The work of a chat has ended. A message that steered it may have started the next already. */
-function settle(conversation, work) {
+/**
+ * The work of a chat has ended. A message that steered it may have started the next already. `cut` says that its
+ * answer ran out of room, and `from` is the one it went on from.
+ */
+function settle(conversation, work, cut, from) {
   if (live.get(conversation.id) === work) live.delete(conversation.id);
-  if (work.answer) work.answer.at = Date.now();
+  const { answer } = work;
+  if (answer) {
+    answer.at = Date.now();
+    answer.cut = cut;
+    delete answer.pending;
+    delete answer.pendingText;
+    if (from && conversation.all.includes(answer)) dropMessage(conversation, from, answer);
+  }
   // A tab that waits for this reply finds it saved.
   save(conversation).finally(() => {
     work.over = true;
@@ -1325,17 +1356,9 @@ function settle(conversation, work) {
 }
 
 // Where a run's "Generating…" pill returns to, and what re-attaching fills.
-function placeOf(conversation, answer) {
-  return { href: `/app/chat?conversation=${conversation.id}`, label: conversation.title, conversation: conversation.id, answer: answer.id };
-}
-
-// A reply stopped by the gateway (restart, memory, time limit) keeps its
-// text; Continue asks for the rest as a new turn.
-function continueReply(conversation) {
-  if (liveHere() || conversation !== active) return;
-  errorBox.replaceChildren();
-  cancelEdit();
-  send("Continue from where you stopped.");
+// had is how much of the answer was there before the run.
+function placeOf(conversation, answer, from) {
+  return { href: `/app/chat?conversation=${conversation.id}`, label: conversation.title, conversation: conversation.id, answer: answer.id, from: from?.id, had: [answer.text.length, answer.reasoning?.length ?? 0] };
 }
 
 // Finds the replies that were running or finished while this page was away: the open chat's first, and
@@ -1386,14 +1409,17 @@ async function reattach(run, conversation, answer) {
     setBusy();
     return render(follow);
   }
-  const { text, reasoning, web, interrupted, at } = answer;
-  const before = { text, reasoning, web, interrupted, at };
+  const { text, reasoning, web, interrupted, cut, at } = answer;
+  const before = { text, reasoning, web, interrupted, cut, at };
+  const from = conversation.all.find((m) => m.id === run.place.from);
+  let ranOut;
   const putBack = () => {
     Object.assign(answer, before);
     delete work.answer; // it didn't end now
   };
-  Object.assign(answer, { text: "", pending: true, pendingText: "Reconnecting…" });
-  delete answer.reasoning;
+  const [words, thoughts] = run.place.had ?? [0, 0];
+  Object.assign(answer, { text: text.slice(0, words), reasoning: reasoning?.slice(0, thoughts) || undefined, pending: true, pendingText: "Reconnecting…" });
+  delete answer.cut;
   delete answer.interrupted;
   delete answer.at;
   if (conversation === active) render();
@@ -1416,9 +1442,9 @@ async function reattach(run, conversation, answer) {
     }, (t) => {
       answer.reasoning = (answer.reasoning ?? "") + t;
       update();
-    });
+    }, (why) => (ranOut = why === "length" ? "room" : undefined));
     // It was about to use a tool, and what follows was never asked for.
-    if (calls.length) answer.interrupted = true;
+    if (calls.length && !ranOut) answer.interrupted = true;
     if (text.length > answer.text.length && text.startsWith(answer.text)) putBack();
     announce(conversation === active ? "Reply finished" : `Reply finished in ${conversation.title}`);
   } catch (e) {
@@ -1432,14 +1458,14 @@ async function reattach(run, conversation, answer) {
       if (!isNew && (at || removed)) putBack();
       else answer.interrupted = true;
       if (!removed) fail(conversation, () => ended?.status === "interrupted" && answer.text
-        ? showError(e.message, () => continueReply(conversation), "Continue")
+        ? showError(e.message)
         : showFailure(e, () => retry(conversation)));
     }
   } finally {
     if (frame) cancelAnimationFrame(frame);
     delete answer.pending;
     delete answer.pendingText;
-    settle(conversation, work);
+    settle(conversation, work, ranOut, from);
     if (ended) {
       collected.add(answer.id);
       runs.dismiss(run.id).catch(() => {});
@@ -1452,12 +1478,7 @@ async function reattach(run, conversation, answer) {
 async function continueInNew(last) {
   await filesReady;
   const from = active;
-  const kept = from.messages.slice(0, from.messages.indexOf(last) + 1);
-  const { model, instructions, settings, search, compaction } = from;
-  const title = `${from.title.replace(/ \(continued\)$/, "").slice(0, 48)} (continued)`;
-  const chat = { ...fresh(), title, model, instructions, settings, search, ...(kept.some((m) => m.id === compaction?.through) ? { compaction } : {}) };
-  for (const { pick, ...m } of kept)
-    addMessage(chat, { ...m, ...(m.attachments ? { attachments: m.attachments.map(({ stored, ...a }) => ({ ...a, id: uuid() })) } : {}) });
+  const chat = (await import("./chat-copy.js")).copyUpTo(last, from, fresh());
   conversations.unshift(chat);
   save(chat);
   open(chat.id);
@@ -1465,8 +1486,8 @@ async function continueInNew(last) {
   announce("Continuing in a new chat");
 }
 
-/** Another answer to the last message. The one there is stays, as an earlier version. */
-async function retry(conversation) {
+/** Another answer to the last message. The one there is stays, as an earlier version, or is gone on from. */
+async function retry(conversation, goOn) {
   await filesReady;
   if (liveHere() || conversation !== active || tooMany()) return;
   errorBox.replaceChildren();
@@ -1476,7 +1497,7 @@ async function retry(conversation) {
   const old = last?.role === "assistant" ? last : undefined;
   if (old) branchAt(conversation, old);
   used(conversation);
-  reply(conversation, model, old);
+  reply(conversation, model, old, goOn && old);
 }
 
 // Folds all but the newest turn into a summary on request.

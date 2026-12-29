@@ -146,14 +146,18 @@ const defineFakeBackends = (root: string, bin: string) => {
   }
 }
 
-/** Automatic backend selection reads the architecture from the file's header. */
+/** Automatic backend selection reads the architecture from the file's header, and Chat what its template can do. */
 const ggufHeader = () =>
-  newGGUF(0, 2)
+  newGGUF(0, 3)
     .str("general.architecture")
     .put(u32(8))
     .str("qwen3")
     .str("qwen3.context_length")
     .put(u32(4), u32(262144))
+    .kv(
+      "tokenizer.chat_template",
+      "{% for tool in tools %}{{ tool }}{% endfor %}{% if enable_thinking %}<think>{% endif %}"
+    )
     .bytes()
 
 /** What a model can be shown is read from its projector's header. */

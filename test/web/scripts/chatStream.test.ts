@@ -60,6 +60,15 @@ describe("a chat stream", () => {
     })
   })
 
+  test("says why the model stopped, with the engine's counts", async () => {
+    const timings = { predicted_n: 9 }
+    const said: Array<unknown> = []
+    const end = { choices: [{ index: 0, delta: {}, finish_reason: "length" }], timings }
+    const ended = (...why: Array<unknown>) => said.push(why)
+    await chat.streamText(events(delta({ content: "Hi" }), end, "[DONE]"), () => {}, undefined, ended)
+    expect(said).toEqual([["length", timings]])
+  })
+
   test.each([
     ["an error event", events({ error: { message: "Out of memory.", code: "model_too_large" } }), "Out of memory."],
     ["a stream cut short", events(delta({ content: "Hi" })), "Connection ended before the response finished."],

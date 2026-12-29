@@ -29,11 +29,26 @@ interface ChatModel {
   readonly inputs: ReadonlyArray<string>
   /** undefined when it isn't known yet */
   readonly tools: boolean | undefined
+  /** It can answer with or without thinking first. */
+  readonly thinks: boolean
   readonly context: number
 }
 
 /** A model for the page's JSON; an unknown context is left out. */
-const chatModelJSON = (m: ChatModel) => ({ ...m, context: m.context === 0 ? undefined : m.context })
+const chatModelJSON = (m: ChatModel) => ({
+  ...m,
+  thinks: m.thinks || undefined,
+  context: m.context === 0 ? undefined : m.context
+})
+
+/** The context a reply gets: its share of what the engine is started with, which can be far less than the model allows. */
+const plannedContext = Effect.fnUntraced(function* (llm: LLMView, id: string, ready: boolean) {
+  const running = llm.running()
+  if (running.modelId === id && running.plan !== undefined) return running.plan.budget.effective_context
+  if (!ready || llm.plan === undefined) return 0
+  const planned = yield* Effect.result(llm.plan(id))
+  return Result.isSuccess(planned) ? planned.success.budget.effective_context : 0
+})
 
 const defaultChoiceJSON = (c: DefaultChoice | undefined) => {
   return { modelId: c?.modelId ?? "", preferredModelId: c?.preferred ?? "", reason: c?.reason || undefined }
@@ -58,10 +73,11 @@ export const chatModels = Effect.fnUntraced(function* (u: UI) {
       name: CatalogSpec.name(s),
       ready: c.ready,
       default: c.id === def.modelId,
-      context: s.contextWindowTokens ?? 0,
+      context: (yield* plannedContext(llm, c.id, c.ready)) || (s.contextWindowTokens ?? 0),
       inputs,
       vision: inputs.includes("image"),
-      tools: can(caps, "tool-calling")
+      tools: can(caps, "tool-calling"),
+      thinks: caps.switchesThinking
     })
   }
   for (const c of cands)
@@ -72,23 +88,17 @@ export const chatModels = Effect.fnUntraced(function* (u: UI) {
 
 const importedChatModel = Effect.fnUntraced(function* (llm: LLMView, library: Library, e: Entry, ready: boolean) {
   const caps = yield* library.capabilities(e)
-  // A reply gets its share of what the engine is started with, which can be far less than the file allows.
-  const running = llm.running()
-  let plan = running.modelId === e.model.id ? running.plan : undefined
-  if (plan === undefined && ready && llm.plan !== undefined) {
-    const planned = yield* Effect.result(llm.plan(e.model.id))
-    if (Result.isSuccess(planned)) plan = planned.success
-  }
   const inputs = [...caps.inputModalities]
   const model: ChatModel = {
     id: e.model.id,
     name: e.model.name === "" ? e.model.id : e.model.name,
     inputs,
     tools: can(caps, "tool-calling"),
+    thinks: caps.switchesThinking,
     ready,
     default: false,
     vision: inputs.includes("image"),
-    context: plan?.budget.effective_context ?? 0
+    context: yield* plannedContext(llm, e.model.id, ready)
   }
   return model
 })

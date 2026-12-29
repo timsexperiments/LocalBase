@@ -41,12 +41,13 @@ const startPage = new Function(
   const scrollToEnd = nothing, announce = nothing, warn = nothing, loadCatalog = nothing, offerSaving = async () => {};
   const setInterval = nothing, clearInterval = nothing, requestAnimationFrame = nothing, cancelAnimationFrame = nothing;
   const CSS = { escape: String }, list = { querySelector: nothing }, storage = undefined, catalog = [], permissions = [];
-  const showError = say, showFailure = (e) => say(e.message), retry = nothing, continueReply = nothing;
+  const showError = say, showFailure = (e) => say(e.message), retry = nothing;
   const post = nothing, media = undefined, mediaUrls = [], isRefusal = () => false;
   const loadExtra = async () => {}, extra = { withoutCalls: (messages) => messages, said: () => "" }, page = {};
-  const contextSizes = async () => ({ contextWindow: nothing, overflowContext: nothing, planFor: nothing });
+  const contextSizes = async () => ({ contextWindow: nothing, overflowContext: nothing, planFor: nothing, thinks: nothing, goingOn: nothing, cutOf: () => "room" });
   const instructionsOf = nothing, canChat = true, taken = new Set(), SessionRequiredError = class {};
-  const runChat = async ({ post, signal, append, reasoning }) => streamText(await post({}, signal), append, reasoning);
+  const runChat = async ({ post, signal, append, reasoning, cut }) =>
+    streamText(await post({}, signal), append, reasoning, (why) => why === "length" && cut({}));
   const loadTurn = async () => ({ runChat });
   const live = new Map(), waiting = new Set(), problems = new Map();
   let conversations = loaded.chats, persistent = loaded.saving, active = conversations[0], follow = true;
@@ -336,6 +337,95 @@ describe("a reply followed again", () => {
     })
     expect([shown.text, shown.interrupted, kept.text]).toEqual(["half and half", undefined, "half and half"])
     expect(shown.at).toBeGreaterThan(7)
+  })
+})
+
+describe("going on from a reply that ran out of room", () => {
+  const CUT = { id: "a", role: "assistant", parent: "q", text: "one ", reasoning: "why", cut: "room", at: 7 }
+  const ended = (why: string) => ({ choices: [{ index: 0, delta: {}, finish_reason: why }] })
+  /** A page whose last reply was cut, going on from it with this stream. */
+  const goingOn = async (response: () => Response, stop = false) => {
+    databases = new FakeDatabases()
+    globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+    await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT])])
+    const { store } = scripts[0]!
+    const places: Array<any> = []
+    const page: any = startPage(
+      store,
+      core,
+      {
+        ACTIVE: new Set(),
+        supported: async () => true,
+        dismiss: async () => {},
+        response: async ({ create }: any) => {
+          places.push(create.place)
+          if (stop) {
+            page.live.get("c").controller.abort()
+            throw new DOMException("Stopped", "AbortError")
+          }
+          return response()
+        }
+      },
+      { locks: lockManager().of({}) },
+      await store.loadChats(),
+      () => {}
+    )
+    const old = page.chat.messages[1]
+    core.branchAt(page.chat, old)
+    await page.reply(page.chat, { id: "m" }, old, old)
+    await turns(20)
+    const [, last, ...more] = databases.rows(DATABASE, "chats").get("c").messages
+    const { text, reasoning, cut, interrupted } = last
+    return { kept: { text, reasoning, cut, interrupted }, more, places }
+  }
+
+  test("adds to it, and one reply is left", async () => {
+    const { kept, more, places } = await goingOn(() => events(delta({ content: "two" }), ended("stop"), "[DONE]"))
+    expect([kept, more]).toEqual([{ text: "one two", reasoning: "why" }, []] as any)
+    expect(places[0]).toMatchObject({ from: "a", had: [4, 3] })
+  })
+
+  test("can run out again", async () => {
+    const { kept, more } = await goingOn(() => events(delta({ content: "two" }), ended("length"), "[DONE]"))
+    expect([kept.text, kept.cut, more]).toEqual(["one two", "room", []])
+  })
+
+  test("keeps what came when it breaks off", async () => {
+    const { kept, more } = await goingOn(() => events(delta({ content: "two" })))
+    expect([kept.text, kept.cut, kept.interrupted, more]).toEqual(["one two", undefined, true, []])
+  })
+
+  test.each([
+    ["fails", () => events({ error: { message: "No." } }), false],
+    ["is stopped", () => events("[DONE]"), true]
+  ])("leaves it as it was when it %s before a word", async (_, response, stop) => {
+    const { kept, more } = await goingOn(response, stop)
+    expect([kept.text, kept.cut, kept.interrupted, more]).toEqual(["one ", "room", undefined, []])
+  })
+
+  test("is found again after a reload, with what was there before", async () => {
+    databases = new FakeDatabases()
+    globals({ indexedDB: databases, localStorage: new MemoryStorage() })
+    const now = { ...CUT, id: "b", text: "one tw", at: undefined }
+    await saving.startSaving([chatOf([{ id: "q", role: "user", text: "hi", parent: null }, CUT, now])])
+    const { store } = scripts[0]!
+    const place = { conversation: "c", answer: "b", from: "a", had: [4, 3] }
+    const runs = {
+      ACTIVE: new Set(),
+      supported: async () => true,
+      list: async () => [{ id: "r", status: "completed", place }],
+      dismiss: async () => {},
+      response: async ({ onEnd }: any) => {
+        onEnd({ id: "r", status: "completed" })
+        return events(delta({ content: "two" }), ended("stop"), "[DONE]")
+      }
+    }
+    const page = startPage(store, core, runs, { locks: lockManager().of({}) }, await store.loadChats(), () => {})
+    await page.collect()
+    do await turns(20)
+    while (page.live.size)
+    const [, ...left] = databases.rows(DATABASE, "chats").get("c").messages
+    expect(left.map((m: any) => [m.id, m.text, m.reasoning, m.cut])).toEqual([["b", "one two", "why", undefined]])
   })
 })
 

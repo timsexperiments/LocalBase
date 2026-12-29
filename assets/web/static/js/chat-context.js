@@ -82,10 +82,57 @@ export function promptBudget(context, maxTokens) {
   return Math.floor(Math.min(context * compactionRatio, context - reserve));
 }
 
-/** What to fold of a chat before its next message. Room is always kept for the tools and the system message. */
-export const planFor = ({ chat, model, instructions, context, ...given }) => planCompaction({
+/** The longest reply Chat asks for: a model that never stops ends here. */
+const mostReply = 32_768;
+/** What a reply may always have, as the estimates can be wrong. The engine stops where its context ends. */
+const leastReply = 4096;
+/** The most a model may think in one go. */
+const mostThinking = 8192;
+
+/**
+ * The limits of one request: a reply gets the room its context has left, or what the person set. Thinking gets
+ * at most half of that, and the engine then has the model answer, so there is room for the answer.
+ */
+export function replyLimits({ context, messages, tools = [], chosen }) {
+  const room = context - estimateTokens(messages) - (tools.length ? estimateTextTokens(JSON.stringify(tools)) : 0);
+  const limit = chosen ?? Math.min(mostReply, Math.max(leastReply, room));
+  return { max_tokens: limit, reasoning_budget_tokens: Math.min(mostThinking, Math.floor(Math.min(limit, Math.max(512, room)) / 2)) };
+}
+
+/** Whether a chat's model is to think first, or undefined for one that can't be told. */
+export const thinks = (chat, model) => (model?.thinks ? chat.think === "on" : undefined);
+
+/**
+ * What a reply that ended for want of room can do: "room", go on once it is asked to, or "full", as it fills
+ * the context by itself. `counts` are the engine's, which show the real context if that is what ended it.
+ */
+export function cutOf({ storage, model, messages, text, limits, counts }) {
+  const used = (counts?.prompt_n ?? 0) + (counts?.cache_n ?? 0) + (counts?.predicted_n ?? 0);
+  if (counts && used && counts.predicted_n < limits.max_tokens) learnContext(storage, model.id, used);
+  const question = messages.findLast(({ role }) => role === "user");
+  const needs = estimateTokens([...(question ? [question] : []), { role: "assistant", content: text }]);
+  return needs > contextWindow(storage, model) * 0.9 ? "full" : "room";
+}
+
+/**
+ * The messages that have the engine go on from a reply, as if it had never stopped. `rest` is what that reply did
+ * before its last words, known only on the page that got it, and left out when it takes too much. Thoughts are sent
+ * closed, so the model writes its answer next; what matters most is at their end.
+ */
+export function goingOn({ text, reasoning = "", rest }, context) {
+  const whole = rest && estimateTokens(rest.messages) < context / 4 ? rest : { messages: [], text, reasoning };
+  const characters = Math.max(0, Math.floor((context / 2 - estimateTokens(whole.messages) - estimateTextTokens(whole.text)) * 3));
+  const thoughts = whole.reasoning.slice(Math.max(0, whole.reasoning.length - characters));
+  return { messages: whole.messages, last: { role: "assistant", content: whole.text, ...(thoughts ? { reasoning_content: thoughts } : {}) } };
+}
+
+/**
+ * What to fold of a chat before its next message. Room is always kept for the tools and the system message, and
+ * for `from`, a reply that is gone on with.
+ */
+export const planFor = ({ chat, model, instructions, context, from, ...given }) => planCompaction({
   ...given,
-  overhead: toolOverhead + estimateTextTokens(instructions) + (chat.own ? ownRoom(context) : 0),
+  overhead: toolOverhead + estimateTextTokens(instructions) + (chat.own ? ownRoom(context) : 0) + (from ? estimateTextTokens(from.text) : 0),
   budget: promptBudget(context, modelGenerationSettings(chat.settings ?? {}, model.id).llm.max_tokens),
 });
 

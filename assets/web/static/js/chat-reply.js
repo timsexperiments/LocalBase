@@ -3,9 +3,11 @@
 // message, or when one holds such a call.
 import { partsOf } from "./chat-markup.js";
 import { blockOf, button, focusLog, keyed, legible, make, rowNode } from "./chat-steps.js";
+import { thinks } from "./chat-context.js";
 import { defaultSearch } from "./chat-store.js";
 import { canMake } from "./chat-tools.js";
 import { otherModel, unavailable } from "./chat-web.js";
+import { modelGenerationSettings } from "./tools.js";
 
 export { partsOf, withoutCalls } from "./chat-markup.js";
 export { patch } from "./chat-steps.js";
@@ -49,7 +51,7 @@ function notesOf(m, page) {
   return [...new Map(notes.map((n) => [n.line, n])).values()].slice(0, 3);
 }
 /** The same in words, for who can't see them appear. */
-export const said = (m, page) => notesOf(m, page).map(({ line }) => ` ${line}`).join("");
+export const said = (m, page) => [cutNote(m, page), ...notesOf(m, page)].map((note) => (note?.line ? ` ${note.line}` : "")).join("");
 
 // Few and plain: a hint that is missing is better than a wrong one. It must be how the message begins.
 const politely = "(?:(?:hey|hi|ok|okay|please|now|can you|could you|would you|will you|i want you to|i need you to|i['\u2019]d like you to)[\\s,!]+)*";
@@ -67,7 +69,50 @@ export function usualSearch(chats) {
   return defaultSearch() ?? (modes.has("auto") && !modes.has("ask") ? "auto" : "ask");
 }
 
-/** Adds to a reply's article what it says of tools it didn't get. `again` tells whether it can be tried again. */
+/**
+ * What to say of a reply that stopped before its end, and what can be done: {line, goOn, plain}, goOn being the
+ * label of the button that goes on from it, and `plain` that answering without thinking would help. Undefined
+ * for a reply with nothing to say.
+ */
+export function cutNote(m, { chat, models }) {
+  const goOn = m.text ? "Continue" : m.reasoning ? "Answer now" : undefined;
+  if (m.interrupted) return m.text ? { goOn } : undefined;
+  if (!m.cut) return undefined;
+  const model = models.find((x) => x.id === chat.model);
+  const set = modelGenerationSettings(chat.settings ?? {}, chat.model).llm.max_tokens;
+  const why = set ? ` Chat settings allow ${set.toLocaleString("en")} tokens for an answer, thinking included.` : "";
+  if (!m.text) return {
+    line: `${m.reasoning ? "The model used all its room for thinking, so there is no answer yet." : "The model ran out of room before it wrote an answer."}${why}`,
+    goOn, plain: !!m.reasoning && thinks(chat, model) === true,
+  };
+  if (m.cut === "full") return { line: "This answer ran out of room and stops here. It fills all the model can hold, so it can’t go on. Ask for the rest in parts, or for a shorter answer." };
+  return { line: `This answer ran out of room and stops here.${why}`, goOn };
+}
+
+/** Adds that to a reply's article. Only the last reply can be gone on with. */
+function addCut(body, m, page, again) {
+  const note = cutNote(m, page);
+  if (!note || (!note.line && !again)) return;
+  const box = keyed("cut", make("div", "steps mt-1 mb-2 grid justify-items-start gap-1"));
+  if (note.line) box.append(rowNode({ id: "cut", kind: "note", state: "note", line: note.line }));
+  const offer = (label, act) => {
+    const b = button("btn btn-quiet", label);
+    b.addEventListener("click", () => {
+      act();
+      focusLog();
+    });
+    return b;
+  };
+  if (again) box.append(make("div", "flex flex-wrap gap-2",
+    ...(note.goOn ? [offer(note.goOn, page.goOn)] : []),
+    ...(note.plain ? [offer("Try again without thinking", page.answerPlainly)] : [])));
+  body.after(box);
+}
+
+/**
+ * Adds to a reply's article why it stopped early and what it says of tools it didn't get. `again` tells whether it
+ * can be tried again.
+ */
 export function finish(article, m, page, again) {
   const body = article.querySelector(".reply");
   const { raw, open } = partsOf(m);
@@ -75,6 +120,7 @@ export function finish(article, m, page, again) {
     if (open) body.after(make("div", "steps", rowNode({ id: m, kind: "tool", state: "working", line: "Asking for a tool…" })));
     return;
   }
+  addCut(body, m, page, again);
   const notes = notesOf(m, page);
   if (!notes.length) return;
   const box = keyed("note", make("div", "steps mt-1 mb-2 grid justify-items-start gap-1"));

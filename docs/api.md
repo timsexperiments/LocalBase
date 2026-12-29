@@ -51,7 +51,7 @@ Each entry in `/v1/models` says what the model can do and what limits apply here
 
 ## Chat
 
-- Without `max_tokens` or `max_completion_tokens`, a reply stops at 4096 tokens. `LOCALBASE_DEFAULT_MAX_TOKENS` changes that.
+- Without `max_tokens` or `max_completion_tokens`, a reply stops at 4096 tokens. `LOCALBASE_DEFAULT_MAX_TOKENS` changes that. The Chat page sends its own limit.
 - Tools work only on models with the `tool-calling` capability.
 - **A message carries its own media.** `image_url.url` must be a `data:` URL, and audio and files must hold base64, an id or a `data:` URL. A web address answers 400 `remote_media_not_allowed`, even in an earlier message.
 

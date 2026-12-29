@@ -36,7 +36,7 @@ export function markdown(chat, model) {
       partsOf(m).calls.length > 0 && "*The model asked for a tool here, and nothing ran.*",
       m.attachments?.length && `Files: ${m.attachments.map(({ name }) => name).join(", ")}`,
       m.role === "assistant" && sources(m, known),
-      m.interrupted && "*The reply was cut off here.*")),
+      (m.interrupted || m.cut) && "*The reply was cut off here.*")),
   ].join("\n\n") + "\n";
 }
 

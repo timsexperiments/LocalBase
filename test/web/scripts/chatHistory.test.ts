@@ -21,6 +21,14 @@ const file = { id: "f", name: "a.png", kind: "image", size: 3 }
 describe("a saved chat", () => {
   const reread = (chat: object) => store.parseChat(JSON.parse(JSON.stringify(store.storedChat(chat))))
 
+  test("keeps why a reply stopped early and whether its model thinks first, and nothing else for them", () => {
+    const cut = (id: string, value: unknown) => message(id, "assistant", "part", { cut: value, rest: { text: "x" } })
+    const back = reread(chatOf([cut("1", "room"), cut("2", "full"), cut("3", "else")], { think: "on" }))
+    expect([back.think, ...back.all.map((m: any) => m.cut)]).toEqual(["on", "room", "full", undefined])
+    expect(back.all[0].rest).toBeUndefined()
+    expect(reread(chatOf([message("1", "user", "hi")], { think: "yes" })).think).toBeUndefined()
+  })
+
   test("comes back with every version, and names its files without their content", () => {
     const attached = message("1", "user", "see", { attachments: [{ ...file, url: "data:secret" }], extra: "x" })
     const chat = chatOf([], { pinned: true, extra: "x" })

@@ -17,6 +17,7 @@ import { MODEL_JOURNEYS } from "./modelsJourneys.ts"
 import { OFFICE_JOURNEYS } from "./officeJourneys.ts"
 import { PDF_JOURNEYS } from "./pdfJourneys.ts"
 import { report, type Results } from "./report.ts"
+import { ROOM_JOURNEYS } from "./roomJourneys.ts"
 import { takeScreenshots } from "./screenshots.ts"
 import { SEARCH_JOURNEYS } from "./searchJourneys.ts"
 import { selfTest } from "./selfTest.ts"
@@ -50,6 +51,7 @@ const chosenJourneys = () => {
     ...OFFICE_JOURNEYS,
     ...WEB_JOURNEYS,
     ...TOOL_JOURNEYS,
+    ...ROOM_JOURNEYS,
     ...STEP_JOURNEYS
   ]
   const only = list("E2E_JOURNEYS")

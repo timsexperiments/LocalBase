@@ -72,7 +72,11 @@ export const addWithTemplate = async (l: Library, id: string, template?: string)
 }
 /** Three to compare: one that has tools, one that doesn't, and one that doesn't say. */
 export const addEachKind = async (l: Library) => {
-  await addWithTemplate(l, "able", "{% for tool in tools %}{{ tool }}{% endfor %}")
+  await addWithTemplate(
+    l,
+    "able",
+    "{% for tool in tools %}{{ tool }}{% endfor %}{% if enable_thinking %}<think>{% endif %}"
+  )
   await addWithTemplate(l, "plain", "{{ messages[0]['content'] }}")
   await addWithTemplate(l, "unsaid")
 }
