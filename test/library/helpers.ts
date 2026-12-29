@@ -7,10 +7,11 @@ import { join } from "node:path"
 import { importedDir, resolve } from "../../src/acquire/acquire.ts"
 import type { Hooks, Job } from "../../src/library/jobs.ts"
 import { type Library, open as openLibrary } from "../../src/library/library.ts"
-import { artifact, model, type Source, source, variant } from "../../src/models/model.ts"
+import { artifact, model, ROLE_WEIGHTS, type Source, source, variant } from "../../src/models/model.ts"
 import { init, open as openRoot } from "../../src/root/root.ts"
 import { open as openStore } from "../../src/store/handle.ts"
 import { ggufBytes } from "../acquire/helpers.ts"
+import { writeGGUF } from "../gguf/builder.ts"
 import { loadWithFormer } from "../catalog/former.ts"
 import * as effects from "../effects.ts"
 import { afterTest, tempDir } from "../tempDirs.ts"
@@ -54,6 +55,22 @@ export const addImport = async (l: Library, id: string, task: string, from: Part
   const variants = [variant({ id: "q4", artifacts: [file] })]
   await run(l.addDefinition(model({ id, name: `My ${id}`, tasks: [task], variants })))
   if (here) placeImport(l, id)
+}
+
+/** Adds an import to chat with whose file has this chat template, or none. */
+export const addWithTemplate = async (l: Library, id: string, template?: string) => {
+  const weights = artifact({ filename: "w.gguf", required: true, role: ROLE_WEIGHTS, sha256: "a".repeat(64) })
+  const variants = [variant({ id: "q4", artifacts: [weights] })]
+  await run(l.addDefinition(model({ id, name: `My ${id}`, tasks: ["chat"], variants })))
+  placeImport(l, id)
+  const more = template === undefined ? {} : { "tokenizer.chat_template": template }
+  writeGGUF(join(importedDir(l.root.dir, id), "w.gguf"), { "general.architecture": "llama", ...more })
+}
+/** Three to compare: one that has tools, one that doesn't, and one that doesn't say. */
+export const addEachKind = async (l: Library) => {
+  await addWithTemplate(l, "able", "{% for tool in tools %}{{ tool }}{% endfor %}")
+  await addWithTemplate(l, "plain", "{{ messages[0]['content'] }}")
+  await addWithTemplate(l, "unsaid")
 }
 
 const CHUNK = new Uint8Array(16 << 10)

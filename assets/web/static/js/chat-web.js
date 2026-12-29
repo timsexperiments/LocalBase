@@ -74,10 +74,10 @@ export const otherModel = (models, manages) => {
   : `None of the models in Chat can use tools. ${manages ? "Add one that does under Models." : `${askOwner} add one that does.`}`;
 };
 
-/** Why a chat that is set to search can't, or undefined. */
+/** Why a chat that is set to search can't, or undefined. A model whose tools aren't known gets to try. */
 export const whyNot = (ready, model, models, manages) =>
   !ready ? "Web search isn’t available to you any more, so this reply comes without it."
-  : !model.tools ? `${model.name} can’t use tools, so it answers without searching the web. ${otherModel(models, manages)}`
+  : model.tools === false ? `${model.name} can’t use tools, so it answers without searching the web. ${otherModel(models, manages)}`
   : undefined;
 
 /**

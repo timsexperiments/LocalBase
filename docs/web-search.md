@@ -30,7 +30,7 @@ A role made by an older version may lack other permissions too. See [roles from 
 
 ## Use it
 
-Choose the globe in a chat's message box and turn on **Search the web in this chat**. It is off in new chats unless you choose **Start new chats with this on**. The model must be able to use tools: the model list says which can.
+Choose the globe in a chat's message box and turn on **Search the web in this chat**. It is off in new chats unless you choose **Start new chats with this on**. The model must be able to use tools: the model list says which can. For a model you added, LocalBase reads this from the chat template in its file, and asks the engine when the model first runs. Until it is known, the list says so and the model may try.
 
 - **Search by itself:** the model searches when it needs to, and you see the words it used.
 - **Ask me first:** you see the words before they leave, and can change them or say no. The model then opens results without asking.

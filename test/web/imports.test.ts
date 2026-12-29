@@ -9,7 +9,17 @@ import { dir as backendsDir } from "../../src/backends/definition.ts"
 import { resolveImport } from "../../src/library/imports.ts"
 import type { Library } from "../../src/library/library.ts"
 import { LOCAL_PATH_IMPORTS_KEY, PRIVATE_IMPORTS_KEY } from "../../src/store/settings.ts"
-import { addImport, newTestLibrary, run, serve, setEnv, slowSource, startImport, tempDir } from "../library/helpers.ts"
+import {
+  addEachKind,
+  addImport,
+  newTestLibrary,
+  run,
+  serve,
+  setEnv,
+  slowSource,
+  startImport,
+  tempDir
+} from "../library/helpers.ts"
 import { host, INSTALLABLE, INSTALLED, MISSING } from "../../src/backends/host.ts"
 import { marshalModel, model } from "../../src/models/model.ts"
 import { failureOf } from "../effects.ts"
@@ -180,5 +190,21 @@ describe("an import", () => {
     ])
     const connect = (await app.get("/app/connect")).main
     expect([...connect.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1])).toEqual([CHAT_MODEL, "ready"])
+  })
+
+  test("has what its file says it can do, and no guess where it says nothing", async () => {
+    const library = await newTestLibrary()
+    await addEachKind(library)
+    const app = openApp(await libraryComputer(library, []))
+    const chat = /id="chat-models">(.*?)<\/script>/.exec((await app.get("/app/chat")).body)?.[1] ?? "[]"
+    const offered = JSON.parse(chat) as Array<{ id: string; tools?: boolean }>
+    const tools = Object.fromEntries(offered.map((m) => [m.id, m.tools]))
+    expect(tools).toMatchObject({ able: true, plain: false })
+    expect(tools["unsaid"]).toBeUndefined()
+    const page = async (id: string) => (await app.get(`/app/models/m/${id}`)).main
+    const unknown = "don’t say whether it can use tools"
+    expectText(await page("able"), ['aria-label="Capabilities"'], [unknown])
+    expectText(await page("plain"), [], ['aria-label="Capabilities"', unknown])
+    expectText(await page("unsaid"), [unknown], ['aria-label="Capabilities"'])
   })
 })
