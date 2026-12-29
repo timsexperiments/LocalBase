@@ -11,9 +11,11 @@ export interface RunOptions {
   readonly env?: Record<string, string>
   /** stdout and stderr together. */
   readonly combined?: boolean
+  /** Also what a program printed that exited with an error. */
+  readonly anyExit?: boolean
 }
 
-/** The program's output when it ran and exited 0, else undefined. Interrupting it stops the program. */
+/** The program's output when it ran and exited 0 (or `anyExit`), else undefined. Interrupting it stops the program. */
 export const output = (
   spawner: Spawner,
   command: string,
@@ -33,7 +35,7 @@ export const output = (
         [Stream.mkString(Stream.decodeText(options.combined === true ? handle.all : handle.stdout)), handle.exitCode],
         { concurrency: 2 }
       )
-      return Number(code) === 0 ? out : undefined
+      return Number(code) === 0 || options.anyExit === true ? out : undefined
     })
   ).pipe(Effect.orElseSucceed(() => undefined))
 

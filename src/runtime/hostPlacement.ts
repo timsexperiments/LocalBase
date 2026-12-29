@@ -14,7 +14,7 @@ import { type GPUMemory, gpuMemoryNowWith, plannedGpu } from "../memory/specs.ts
 import { AUTO, CPU_ONLY, type Device, DISCRETE, type Request, UNIFIED } from "../placement/placement.ts"
 import type { Store } from "../store/handle.ts"
 import { resolveBinary } from "./binaries.ts"
-import { seesGpu } from "./gpuPin.ts"
+import { seesGpu, whisperSeesGpu } from "./gpuPin.ts"
 import type { PlacementSource } from "./llm.ts"
 import { cpuOnlyBackend, gpuAccelerator, type Target } from "./target.ts"
 import type { ChildProcessSpawner } from "effect/process"
@@ -39,21 +39,37 @@ export const helpText = (bin: string): string => {
   return `${r.stdout ?? ""}${r.stderr ?? ""}`
 }
 
-/** The installed llama-server: `own` when it names one; undefined when there is none. */
-const installedLlamaServer = (runtimesDir: string, own: string): string | undefined => {
-  const bin = own !== "" ? own : resolveBinary(runtimesDir, "llama-server")
+/** The installed engine: `own` when it names one; undefined when there is none. */
+const installed = (runtimesDir: string, name: string, own: string): string | undefined => {
+  const bin = own !== "" ? own : resolveBinary(runtimesDir, name)
   return typeof bin === "string" ? bin : undefined
 }
 
-/** The GPU models would be planned for, when the installed llama-server can't use it. */
+/**
+ * The GPU models would be planned for, when an installed engine can't use it, and which models that engine
+ * runs. `own` are the person's own programs, by executable.
+ */
 export const unusableGpu = Effect.fnUntraced(function* (
-  engine: Pick<HostPlacementOptions, "runtimesDir" | "llamaServer">,
+  runtimesDir: string,
+  own: Readonly<Record<string, string>>,
   gpus: ReadonlyArray<GPUMemory>
 ) {
   const gpu = plannedGpu(gpus)
-  const bin = installedLlamaServer(engine.runtimesDir, engine.llamaServer)
-  if (gpu === undefined || bin === undefined) return undefined
-  return (yield* seesGpu(bin, gpus, gpu)) === false ? gpu : undefined
+  if (gpu === undefined) return undefined
+  const cannot = (name: string, sees: (bin: string) => ReturnType<typeof whisperSeesGpu>) => {
+    const bin = installed(runtimesDir, name, own[name] ?? "")
+    return bin === undefined ? Effect.succeed(false) : Effect.map(sees(bin), (seen) => seen === false)
+  }
+  const [chat, transcription] = yield* Effect.all(
+    [
+      cannot("llama-server", (bin) => seesGpu(bin, gpus, gpu)),
+      cannot("whisper-server", (bin) => whisperSeesGpu(bin, gpu))
+    ],
+    { concurrency: 2 }
+  )
+  if (!chat && !transcription) return undefined
+  const models = !chat ? "transcription" : transcription ? "chat, embedding and transcription" : "chat and embedding"
+  return { name: gpu.name, models }
 })
 
 export const hostPlacement = (
@@ -80,7 +96,7 @@ export const hostPlacement = (
     const listsGpus = (t: Target | undefined): string | undefined => {
       if (t !== undefined && (t.backend.adapter !== "llama-server/v1" || gpuAccelerator(t) !== "vulkan"))
         return undefined
-      return installedLlamaServer(o.runtimesDir, t?.backend.launch?.command || o.llamaServer)
+      return installed(o.runtimesDir, "llama-server", t?.backend.launch?.command || o.llamaServer)
     }
     let told = false
     const unusable = Effect.fnUntraced(function* (t: Target | undefined, gpu: GPUMemory) {

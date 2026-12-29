@@ -57,10 +57,11 @@ test.each([
 })
 
 test("doctor's verdict doesn't count an NVIDIA GPU the engine can't use", () => {
-  const verdict = hardwareStatus(specs({ ramGb: 32, nvidiaGpus }), nvidiaGpus[0]!.name)
-  expect(verdict).toStartWith(
-    `⚠️ The engine can't use ${nvidiaGpus[0]!.name}, so chat and embedding models run on the CPU`
-  )
+  const verdict = hardwareStatus(specs({ ramGb: 32, nvidiaGpus }), {
+    name: nvidiaGpus[0]!.name,
+    models: "transcription"
+  })
+  expect(verdict).toStartWith(`⚠️ The engine can't use ${nvidiaGpus[0]!.name}, so transcription models run on the CPU`)
 })
 
 test("a refusal's message has its figures", () => {

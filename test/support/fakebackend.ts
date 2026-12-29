@@ -72,10 +72,15 @@ for (let i = 0; i < args.length; i++) {
     const asked = args[++i]!
     gpu = gpus.find(({ device, pci }) => asked === device || asked === pci)
     if (gpu === undefined && asked !== "none") {
-      say(`error: no GPU is ${asked}`)
+      say(
+        flag === "--device"
+          ? `error: no GPU is ${asked}`
+          : "error: --require-gpu-pci requires exactly one matching discrete Vulkan GPU"
+      )
       process.exit(1)
     }
   }
+  if (flag === "--model" && args[i + 1] === "") process.exit(3)
   if (flag === "--host" || flag === "--listen-ip") host = args[++i]!
   else if (flag === "--port" || flag === "--listen-port") port = args[++i]!
   else if (flag === "--request-path") requestPath = args[++i]!
