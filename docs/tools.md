@@ -25,6 +25,14 @@ Remove the server under its **⋯** menu when you're done.
 
 Adding needs the permission `tools:manage`, "Add their own tools to Chat". Give it to a role in Admin.
 
+**A role made by an older version doesn't have it, an administrator's included.** You can only give a role what you may do yourself, so when nobody in Admin can, run this on the computer that runs LocalBase, with your role's name:
+
+```sh
+local-base access policy grant admin --permissions tools:manage
+```
+
+See [roles from an older version](authentication.md#roles-from-an-older-version). API keys made earlier don't have it either.
+
 | Field | What to enter |
 | --- | --- |
 | Name | Yours to choose. Chat shows it, and the model sees it |
@@ -85,4 +93,4 @@ Removing a server deletes its secret. All of someone's servers go when an admini
 | It doesn't speak the protocol | The address may be the site's own page. Look for one ending in `/mcp`. A server that only offers the older "HTTP+SSE" transport doesn't work |
 | It says that the tool may have run | The call was sent, and no answer came. Look in the app itself before you try again |
 | The model answers without the tool | Name the tool in your message, turn off the ones you don't need, or try a larger model |
-| No wrench in Chat | You have no tool servers yet, or not the permission |
+| No wrench in Chat, or no **Tools** in the menu | You have no tool servers yet, or not the [permission](#add-a-server) |

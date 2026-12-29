@@ -14,7 +14,7 @@ export interface Lab {
   /** Starts a gateway with its own root. Its log is checked when the run ends. */
   readonly startGateway: (
     name: string,
-    options?: Pick<GatewayOptions, "env" | "prepareRoot" | "withoutModels">
+    options?: Pick<GatewayOptions, "env" | "prepareRoot" | "withoutModels" | "withoutVideo">
   ) => Promise<Gateway>
   /** Starts Chrome with a profile of its own and returns its DevTools address. */
   readonly startChrome: (name: string, flags?: ReadonlyArray<string>) => Promise<string>

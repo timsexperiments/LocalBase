@@ -3,7 +3,7 @@
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
-import { chmodSync, existsSync, mkdirSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { recordActive } from "../../src/conf/active.ts"
@@ -128,6 +128,8 @@ test("web search is turned on and off, and the audit doesn't say where its servi
   expect(await setting(cli, WEB_SEARCH_KEY)).toBe("http://192.168.1.20:8080")
   await cli.ok("configure --no-create-key")
   expect(await setting(cli, WEB_SEARCH_KEY)).toBe("http://192.168.1.20:8080")
+  // Turning it off doesn't take the sign-in settings.
+  writeFileSync(join(cli.dir, "ui-access.json"), "{")
   await cli.ok("configure --no-create-key --web-search=")
   expect(await setting(cli, WEB_SEARCH_KEY)).toBe("")
   const lines = cli.audit().slice(from)

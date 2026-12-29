@@ -56,10 +56,28 @@ const cutTo = (text, tokens) => {
   return size <= tokens ? text : `${text.slice(0, Math.floor((text.length * tokens) / size)).replace(/[\ud800-\udbff]$/, "")}\n[The rest is left out.]`;
 };
 
+const askOwner = "Whoever runs this LocalBase can";
+const grant = (permission) => `To add it, run this on the computer that runs LocalBase, with your role’s name: local-base access policy grant <role> --permissions ${permission}`;
+const notSetUp = "Web search isn’t set up on this LocalBase.";
+/** Why nobody or not this person can search, by the state the page came with: a sentence, and a link to what they can do. */
+export const unavailable = (state) => ({
+  manage: { text: notSetUp, href: "/app/settings#web-search", label: "Set it up" },
+  denied: { text: `Web search isn’t allowed for this account. ${askOwner} allow it.` },
+  "denied-role": { text: `Web search isn’t allowed for this account, because its role doesn’t have it. ${grant("web:search")}` },
+  "unset-role": { text: `${notSetUp} Your role doesn’t let you set it up. ${grant("system:manage")}` },
+}[state] ?? { text: `${notSetUp} ${askOwner} set it up.` });
+
+/** What to do about a model that can't use tools: choose one Chat has, or for who `manages` models, get one. */
+export const otherModel = (models, manages) => {
+  const able = models.find((m) => m.ready && m.tools);
+  return able ? `Choose one that “Uses tools”, such as ${able.name}.`
+  : `None of the models in Chat can use tools. ${manages ? "Add one that does under Models." : `${askOwner} add one that does.`}`;
+};
+
 /** Why a chat that is set to search can't, or undefined. */
-export const whyNot = (ready, model) =>
+export const whyNot = (ready, model, models, manages) =>
   !ready ? "Web search isn’t available to you any more, so this reply comes without it."
-  : !model.tools ? `${model.name} can’t use tools, so it answers without searching the web. Choose a model that “Uses tools”.`
+  : !model.tools ? `${model.name} can’t use tools, so it answers without searching the web. ${otherModel(models, manages)}`
   : undefined;
 
 /**

@@ -85,7 +85,7 @@ const accessData = Effect.fnUntraced(function* (u: UI, r: Req, data: PageData) {
   data.State = st
   data.DefaultRole = st.policy?.defaultRole ?? ""
   data.Users = userViews(st, u.caller(r))
-  data.RoleViews = roleViews(st)
+  data.RoleViews = roleViews(st, u.caller(r))
   data.InviteRoles = inviteRoles(st)
   if (st.policy !== undefined) data.PolicyJSON = marshalIndent(policyValue(st.policy))
   data.ProviderPerms = pickerGroups(st.Config?.Permissions ?? DEFAULT_PERMISSIONS)

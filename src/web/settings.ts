@@ -14,6 +14,7 @@ import { computerName } from "./funcs.ts"
 import { type Req, type Res, httpError } from "./http.ts"
 import { encodeJSON, field, optionalString, parseInteger, parseJSON, record, str, strings } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
+import { managesRoles } from "./adminState.ts"
 
 /** What each permission lets a person do, in order. */
 export const PERMISSION_LABELS: ReadonlyArray<readonly [string, string]> = [
@@ -89,6 +90,7 @@ export const settings = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     if (u.d.llm !== undefined) data.Context = yield* contextData(u, "", "")
   }
   if (Auth.can(p, "system:manage")) data.WebSearch = yield* webSearchData(u, r, "", "")
+  else data.SearchNeedsRole = yield* managesRoles(u.d.store, p)
   if (Auth.can(p, "models:read") && u.d.llm !== undefined) data.Defaults = yield* defaultsData(u, r, "", "")
   if (Auth.can(p, "models:read")) data.Updates = yield* updateData(u, r, "", "")
   yield* u.render(r, w, "settings", data)
@@ -205,12 +207,27 @@ const found = (n: number) =>
     ? "The search service answers, but it found nothing for the word “wikipedia”. Check that its search engines are on."
     : `It works: ${n} ${n === 1 ? "result" : "results"} for the word “wikipedia”.`
 
-/** What saving the address did, and who may search because of it. */
-const savedSearch = (a: Readonly<Record<string, unknown>>) => {
+/** What saving the address did, who may search because of it, and what is left to do for that. */
+const savedSearch = (a: Readonly<Record<string, unknown>>, p: Auth.Principal): string => {
+  const mayGive = Auth.can(p, "access:manage")
+  const maySearch = Auth.can(p, "web:search")
   const roles = Array.isArray(a.roles) ? a.roles.map(str).join(", ") : ""
   if (roles !== "") return `Saved. These roles may now search the web: ${roles}. You can change that in Admin.`
   if (a.waiting === true)
     return "Saved. Someone who manages access must let people search, in Admin or by saving this address too."
+  if (a.nobody === "roles") {
+    const none = "Saved, but no role may search the web yet, so nobody who signs in can."
+    if (!mayGive) return `${none} Someone who manages access can allow it in Admin.`
+    if (maySearch) return `${none} In Admin, open a role and tick “Search the web in Chat”.`
+    return `${none} You can only give what you may do yourself, so run this on the computer that runs LocalBase:`
+  }
+  if (a.nobody === "sign-in") {
+    const none = "Saved, but nobody who signs in may search the web yet."
+    if (mayGive && maySearch)
+      return `${none} In Admin, under Access, tick “Search the web in Chat” in the sign-in provider’s permissions.`
+    return `${none} On the computer that runs LocalBase, run the local-base access command that set up sign-in again, with web:search added to --permissions.`
+  }
+  if (!maySearch) return "Saved. Some people may now search the web in a chat, but your account may not."
   return "Saved. People who may search the web can now turn it on in a chat."
 }
 
@@ -219,7 +236,8 @@ export const webSearch = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const action = r.postFormValue("action")
   const address = r.postFormValue("address").trim()
   if (action !== "save" && action !== "test" && action !== "clear") return httpError(w, "Bad Request", 400)
-  const { notice, failure } = yield* u
+  const p = u.caller(r)
+  const { notice, command, failure } = yield* u
     .api(r, "POST", WEB_SEARCH, action === "clear" ? { action } : { action, address }, record)
     .pipe(
       Effect.match({
@@ -228,15 +246,19 @@ export const webSearch = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
             action === "test"
               ? found(typeof a.results === "number" ? a.results : 0)
               : action === "save"
-                ? savedSearch(a)
+                ? savedSearch(a, p)
                 : "Web search is off.",
+          command: action === "save" && !Auth.can(p, "web:search") ? str(a.command) : "",
           failure: ""
         }),
-        onFailure: (e) => ({ notice: "", failure: e.message })
+        onFailure: (e) => ({ notice: "", command: "", failure: e.message })
       })
     )
   const typed = action === "test" || failure !== "" ? address : ""
-  yield* u.fragment(w, "settings", "web-search", yield* webSearchData(u, r, notice, failure, typed))
+  yield* u.fragment(w, "settings", "web-search", {
+    ...(yield* webSearchData(u, r, notice, failure, typed)),
+    Command: command
+  })
 })
 
 // ---- the default chat models

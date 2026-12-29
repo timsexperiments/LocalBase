@@ -3,6 +3,8 @@
 /** Setting up web search, searching, and reading only what was found, without a trace of the words. */
 import { afterEach, expect, test } from "bun:test"
 import { Effect } from "effect"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { DEFAULT_KEY_SCOPES, PERMISSIONS } from "../../../src/auth/auth.ts"
 import { cleanupStack } from "../../fixture.ts"
 import { ACCESS, access, applyPolicy, bindEmail, cloudflare, HOST, outcome, post, role } from "../admin/admin.ts"
@@ -170,10 +172,21 @@ test("the first address lets the roles that may do everything else search, once"
     return roles.filter((r) => r.permissions.includes("web:search")).map((r) => r.name)
   }
   expect(await may()).toEqual([])
+  // Made while web search was there to give, it was left without on purpose.
+  const forget = () => Effect.runPromise(g.store.sql`DELETE FROM settings WHERE key = 'access.roles-known'`)
+  const offered = async () => ((await access(g)).roles as Array<any>).map((r) => r.newerPermissions)
+  expect(await offered()).toEqual([undefined, undefined])
+  // As a version from before web search left it.
+  await forget()
+  expect(await offered()).toEqual([undefined, ["web:search"]])
   // Someone who may not change who may do what changes nothing of it.
   const manager = await g.key("system:manage")
   const save = { action: "save", address: searxng().address }
-  expect((await g.post(SETUP, save, manager)).json).toEqual({ address: save.address, waiting: true })
+  expect((await g.post(SETUP, save, manager)).json).toEqual({
+    address: save.address,
+    waiting: true,
+    nobody: "roles"
+  })
   expect(await may()).toEqual([])
   const from = g.audits().length
   const saved = await g.as(HOST, "POST", SETUP, JSON.stringify(save))
@@ -188,4 +201,73 @@ test("the first address lets the roles that may do everything else search, once"
   await post(g, ACCESS, [HOST, applyPolicy(roles, [bindEmail("full", "owner@example.test")]), "200"])
   await setUp(g)
   expect(await may()).toEqual([])
+})
+
+test("a role that held everything before web search gets it, whatever permissions came after", async () => {
+  const g = await newGateway()
+  await post(g, ACCESS, [HOST, cloudflare("inference:chat"), "200"])
+  const roles = [
+    role("full", ...PERMISSIONS.filter((p) => p !== "web:search")),
+    role("limited", ...PERMISSIONS.filter((p) => p !== "web:search" && p !== "system:manage"))
+  ]
+  await post(g, ACCESS, [HOST, applyPolicy(roles, [bindEmail("full", "owner@example.test")]), "200"])
+  await Effect.runPromise(g.store.sql`DELETE FROM settings WHERE key = 'access.roles-known'`)
+  const all = PERMISSIONS as unknown as Array<string>
+  all.push("later:made-up")
+  try {
+    const save = { action: "save", address: searxng().address }
+    expect((await g.as(HOST, "POST", SETUP, JSON.stringify(save))).json.roles).toEqual(["full"])
+  } finally {
+    all.pop()
+  }
+})
+
+test("web search can be turned off when the sign-in settings can't be read", async () => {
+  const g = await newGateway()
+  await setUp(g)
+  const token = await g.key("system:manage")
+  writeFileSync(join(g.root.dir, "ui-access.json"), "{")
+  expect((await g.post(SETUP, { action: "clear" }, token)).json).toEqual({ address: null })
+})
+
+test("saving says when nobody who signs in may search, and names the command to who may change roles", async () => {
+  const g = await newGateway()
+  const save = JSON.stringify({ action: "save", address: searxng().address })
+  const saved = async (as = HOST) => {
+    const { address: _, ...rest } = (await g.as(as, "POST", SETUP, save)).json
+    return rest
+  }
+  expect(await saved()).toEqual({})
+  await post(g, ACCESS, [HOST, cloudflare("inference:chat"), "200"])
+  expect(await saved()).toEqual({ nobody: "sign-in" })
+  const roles = [
+    role("deputy", "access:manage"),
+    role("admin", "access:read", "access:manage"),
+    role("chat", "inference:chat", "models:read", "inference:image")
+  ]
+  await post(g, ACCESS, [HOST, applyPolicy(roles, [bindEmail("admin", "owner@example.test")]), "200"])
+  expect(await saved()).toEqual({
+    nobody: "roles",
+    command: "local-base access policy grant admin --permissions web:search"
+  })
+  expect(await saved({ ...HOST, permissions: ["system:manage"] })).toEqual({ nobody: "roles" })
+  const able = [...roles.slice(0, 2), role("chat", "inference:chat", "web:search")]
+  await post(g, ACCESS, [HOST, applyPolicy(able, [bindEmail("admin", "owner@example.test")]), "200"])
+  expect(await saved()).toEqual({})
+})
+
+test("a person who manages access can't give a role what they don't hold, however old it is", async () => {
+  const g = await newGateway()
+  await post(g, ACCESS, [HOST, cloudflare("inference:chat"), "200"])
+  const bindings = [bindEmail("full", "owner@example.test")]
+  const without = PERMISSIONS.filter((p) => p !== "web:search")
+  await post(g, ACCESS, [HOST, applyPolicy([role("full", ...without)], bindings), "200"])
+  await Effect.runPromise(g.store.sql`DELETE FROM settings WHERE key = 'access.roles-known'`)
+  const owner = { ...HOST, permissions: without }
+  await post(g, ACCESS, [
+    owner,
+    applyPolicy([role("full", ...PERMISSIONS)], bindings),
+    "403 exceeds_caller_permissions",
+    "web:search"
+  ])
 })

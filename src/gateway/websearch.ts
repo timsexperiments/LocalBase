@@ -7,6 +7,7 @@
  */
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
+import { loadAccess } from "../auth/access.ts"
 import { can, ownerId, type Principal } from "../auth/auth.ts"
 import type { Store } from "../store/handle.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
@@ -27,6 +28,8 @@ type Response = HttpServerResponse.HttpServerResponse
 
 export interface Options {
   readonly store: Pick<Store, "setting" | "sql">
+  /** Where the sign-in settings are; "" for none. */
+  readonly rootDir: string
   readonly caller: Effect.Effect<Principal, never, Request>
   readonly audit: Pick<AuditHost, "auditActor" | "changes">
 }
@@ -90,15 +93,20 @@ export class WebSearch {
     const { action, address: given } = yield* readSetup
     const save = Effect.fnUntraced({ self: this }, function* (address: string) {
       const managesAccess = can(yield* this.o.caller, "access:manage")
-      const { roles, waiting } = yield* setWebSearch(this.o.store.sql, address, managesAccess).pipe(
-        Effect.mapError(() => ApiError.serviceUnavailable("Configuration"))
-      )
+      // Turning it off never waits on the sign-in settings: only who may search from now on does.
+      const signIn = address === "" || this.o.rootDir === "" ? Effect.succeed(undefined) : loadAccess(this.o.rootDir)
+      const { roles, waiting, nobody, command } = yield* Effect.flatMap(signIn, (cfg) =>
+        setWebSearch(this.o.store.sql, address, managesAccess, cfg)
+      ).pipe(Effect.mapError(() => ApiError.serviceUnavailable("Configuration")))
       const actor = yield* this.o.audit.auditActor
       for (const { id } of roles) yield* this.o.audit.changes.changed(ALLOWED.area, actor, { ...ALLOWED, targetId: id })
       const answer = {
         address: address || null,
         ...(roles.length > 0 ? { roles: roles.map(({ name }) => name) } : {}),
-        ...(waiting ? { waiting } : {})
+        ...(waiting ? { waiting } : {}),
+        ...(nobody === undefined ? {} : { nobody }),
+        // It names a role, which is for those who may change roles.
+        ...(command === undefined || !managesAccess ? {} : { command })
       }
       return ApiError.json(200, answer, NO_STORE)
     })

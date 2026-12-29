@@ -116,6 +116,48 @@ test("a binding must name a configured provider, and a refused one stores nothin
   await cli.refused(unknown, `access bindings adopt --issuer ${C}`)
 })
 
+test("a role older than some permissions is shown with the command that adds them, and that adds them", async () => {
+  const cli = await accessRoot(oidc("a", A), starter)
+  const command = "access policy grant admin"
+  expect(await cli.json("access policy show")).not.toHaveProperty("newerPermissions")
+  expect(await cli.ok(command)).toContain("no permission is newer than the role admin")
+  // As a version from before the later permissions left it.
+  await cli.store((st) =>
+    Effect.all([
+      st.sql`DELETE FROM auth_role_permissions WHERE permission IN ('web:search', 'system:manage')`,
+      st.sql`DELETE FROM settings WHERE key = 'access.roles-known'`
+    ])
+  )
+  expect(await cli.ok("access policy show")).toContain(
+    `web:search, system:manage. Unless that is on purpose, add them with: local-base ${command}`
+  )
+  expect(await cli.json("access policy show")).toMatchObject({
+    newerPermissions: { admin: ["web:search", "system:manage"] }
+  })
+
+  expect(await cli.ok("configure --no-create-key --web-search http://192.168.1.20:8080")).toContain(
+    `No role was let search the web, so nobody who signs in can yet. To let one: local-base ${command} --permissions web:search`
+  )
+  await cli.fails("Unknown browser access role: owner", "access policy grant owner")
+  await cli.refused("permissions: Invalid option", `${command} --permissions everything`)
+  const from = cli.audit().length
+  expect(await cli.json(command)).toEqual({ role: "admin", added: ["web:search", "system:manage"] })
+  expect(cli.audit().length).toBe(from + 1)
+  expect(await cli.json(command)).toMatchObject({ added: [] })
+  expect(cli.audit().length).toBe(from + 1)
+  expect(await cli.json(`access policy test --issuer ${A} --subject s --email owner@example.com`)).toMatchObject({
+    permissions: expect.arrayContaining(["web:search", "system:manage"])
+  })
+  expect(await cli.ok("configure --no-create-key --web-search http://192.168.1.20:8080")).not.toContain("nobody")
+})
+
+test("setting up search says what to do when people sign in without roles", async () => {
+  const cli = await accessRoot(`${oidc("a", A)} --permissions inference:chat,models:read`)
+  expect(await cli.ok("configure --no-create-key --web-search http://192.168.1.20:8080")).toContain(
+    "with --permissions inference:chat,models:read,web:search, then local-base restart"
+  )
+})
+
 test("policy test says what an identity gets, and clear needs no provider", async () => {
   const cli = await accessRoot()
   const asOwner = `access policy test --issuer ${A} --subject s --email owner@example.com`

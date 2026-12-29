@@ -281,6 +281,50 @@ describe("settings", () => {
       sends: [SEARCH, { action: "save", address: "http://searx.test" }],
       says: ["Someone who manages access must"]
     },
+    "a search service that no role may use, saved by who can't change that here": {
+      app: {
+        as: ["models:read", "system:manage", "access:read", "access:manage"],
+        api: {
+          [SEARCH]: { address: "http://searx.test", nobody: "roles", command: "local-base access policy grant admin" }
+        }
+      },
+      post: "/app/settings/web-search",
+      form: { action: "save", address: "http://searx.test" },
+      sends: [SEARCH, {}],
+      says: [
+        "no role may search the web yet",
+        "run this on the computer",
+        "local-base access policy grant admin</code>"
+      ]
+    },
+    "a search service that no role may use, saved by who can": {
+      app: { api: { [SEARCH]: { address: "http://searx.test", nobody: "roles", command: "unneeded" } } },
+      post: "/app/settings/web-search",
+      form: { action: "save", address: "http://searx.test" },
+      sends: [SEARCH, {}],
+      says: ["In Admin, open a role and tick “Search the web in Chat”."]
+    },
+    "a search service that no role may use, saved by who doesn't manage access": {
+      app: { as: ["models:read", "system:manage"], api: { [SEARCH]: { address: "x", nobody: "roles" } } },
+      post: "/app/settings/web-search",
+      form: { action: "save", address: "http://searx.test" },
+      sends: [SEARCH, {}],
+      says: ["Someone who manages access can allow it in Admin."]
+    },
+    "a search service that nobody who signs in may use": {
+      app: { as: ["models:read", "system:manage"], api: { [SEARCH]: { address: "x", nobody: "sign-in" } } },
+      post: "/app/settings/web-search",
+      form: { action: "save", address: "http://searx.test" },
+      sends: [SEARCH, {}],
+      says: ["with web:search added to --permissions"]
+    },
+    "a search service that others may use": {
+      app: { as: ["models:read", "system:manage"], api: { [SEARCH]: { address: "x" } } },
+      post: "/app/settings/web-search",
+      form: { action: "save", address: "http://searx.test" },
+      sends: [SEARCH, {}],
+      says: ["your account may not"]
+    },
     "a test of a search service": {
       app: { api: { [SEARCH]: { results: 1 }, "GET /_localbase/web-search": { address: null } } },
       post: "/app/settings/web-search",

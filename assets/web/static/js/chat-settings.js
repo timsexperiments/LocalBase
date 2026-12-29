@@ -1,6 +1,7 @@
 // The sheet of a chat's own settings. chat.js loads this the first time it is opened.
 import { defaultInstructions, instructionsLimit, keys } from "./chat-store.js";
 import { settingsFields } from "./generation.js";
+import { unavailable } from "./chat-web.js";
 import { generationTools, modelName, toolModels } from "./chat-tools.js";
 import { modelGenerationSettings } from "./tools.js";
 
@@ -47,10 +48,10 @@ function instructions(label, value, placeholder, hint, set) {
 function webNote(chat) {
   const state = document.querySelector("#composer").dataset.web;
   if (state === "ready") return note(`Web search is ${chat.search ? "on" : "off"} in this chat. The globe beside the message box changes it.`);
-  if (state === "denied") return note("Web search isn’t allowed for this account. Whoever manages this LocalBase can allow it.");
-  const text = note("Web search isn’t set up on this LocalBase. ");
-  if (state === "manage") text.append(Object.assign(make("a", "text-link", "Set it up"), { href: "/app/settings#web-search" }));
-  return text;
+  const { text, href, label } = unavailable(state);
+  const why = note(`${text} `);
+  if (href) why.append(Object.assign(make("a", "text-link", label), { href }));
+  return why;
 }
 
 /** Whether this chat uses the person's own tools, and where they are added. */

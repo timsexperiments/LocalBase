@@ -149,7 +149,12 @@ export class Server implements AuditHost {
         records,
         models: self.models,
         tools: new Tools({ store: cfg.store, caller: self.principal }),
-        webSearch: new WebSearch({ store: cfg.store, caller: self.principal, audit: self }),
+        webSearch: new WebSearch({
+          store: cfg.store,
+          rootDir: cfg.root?.dir ?? "",
+          caller: self.principal,
+          audit: self
+        }),
         runs: self.runs,
         audit: self,
         withSpawner: (route) => Effect.provideContext(route, context) as Route
