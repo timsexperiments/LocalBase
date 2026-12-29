@@ -297,6 +297,31 @@ export const picturePdf = () =>
     }
   )
 
+/** A page of text, a scan, and a scan with a stamp typed on it, packed the way fax machines and scanners do. */
+export const scanPdf = () => {
+  const resources = "/Font << /F 3 0 R >> /XObject << /P 10 0 R >>"
+  const scan = "q 595 0 0 842 0 0 cm /P Do Q"
+  // Each of the 16 rows is eight white dots, then eight black ones.
+  const bits = "10011000101".repeat(16)
+  const data = Buffer.from(bits.match(/.{8}/g)!.map((byte) => parseInt(byte, 2)))
+  return pdf(
+    [
+      { content: show([literal("The minutes of the meeting.")]), resources },
+      { content: scan, resources },
+      { content: `${scan} ${show([literal("Received 4 May")])}`, resources }
+    ],
+    {
+      more: [
+        {
+          dictionary:
+            "/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K 0 /Columns 16 /Rows 16 /EndOfBlock false >>",
+          data
+        }
+      ]
+    }
+  )
+}
+
 /** A line of 300,000 dots, too small to run off the page. */
 export const dotsPdf = () =>
   pdf([{ content: `BT /F 0.001 Tf 50 700 Td (${".".repeat(300_000)}x) Tj ET` }], { compress: true })

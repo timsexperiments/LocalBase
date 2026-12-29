@@ -11,12 +11,14 @@ import {
   hostilePdfs,
   JAPANESE,
   picturePdf,
+  scanPdf,
   shiftJisPdf,
   textPdf,
   tickedPdf,
   unicodePdf,
   unsurePdf
 } from "../pdfs.ts"
+import { SEEING } from "../gateway.ts"
 import { click, fill, IS_SENDING, type Journey, need, openNewChat, replyIncludes, sendMessage } from "./journey.ts"
 import type { Tab } from "./tab.ts"
 
@@ -130,7 +132,11 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
         () => "Sixty letters or so of a report that goes on and on for ever."
       ).join("\n")
       for (const [name, bytes, says] of [
-        ["scan.pdf", textPdf([null, null]), "scan.pdf has no readable text"],
+        [
+          "scan.pdf",
+          textPdf([null, null]),
+          "scan.pdf is a scan, which is pictures of pages. Qwen3.5 4B can’t see pictures. To have them read, choose Qwen3.6"
+        ],
         ["broken.pdf", damagedPdf(), "broken.pdf can’t be read"],
         ["empty.pdf", new Uint8Array(), "empty.pdf can’t be read"],
         ["long.pdf", textPdf(Array.from({ length: 60 }, () => page)), "pages of 60 would fill that"]
@@ -143,7 +149,7 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
 
       await choose("partly.pdf", textPdf(["Words", null, null, "More words", null]))
       await tab.until("the PDF", attached("partly.pdf"))
-      const note = "Pages 2–3 and 5 of partly.pdf have no readable text"
+      const note = "Pages 2–3 and 5 of partly.pdf are scans, which weren’t read. Qwen3.5 4B can’t see pictures."
       await tab.until("which pages had none", `${ERRORS}.includes(${JSON.stringify(note)})`)
       await tab.capture("chat-pdf-partly")
 
@@ -158,6 +164,62 @@ export const PDF_JOURNEYS: ReadonlyArray<Journey> = [
       await choose("unsure.pdf", unsurePdf())
       await tab.until("that a value may be missing", `${ERRORS}.includes("typed into it may be missing")`)
       need((await sendAndSee(tab)).includes("Membership\n\nnotes: First line\nSecond line"), "typed lines ran together")
+    }
+  },
+  {
+    name: "a model that sees reads the scanned pages of a PDF, what it read is marked, and Cancel stops it",
+    run: async ({ tab, dir }) => {
+      const requests = await tab.recordRequests()
+      await tab.open(`/app/chat?new=1&model=${SEEING}`)
+      await tab.until("the page", `!!document.querySelector("[data-attach-input]")`)
+      const choose = chooser(tab, dir, "[data-attach-input]")
+      const asked: Array<string> = []
+      let answer: () => Promise<undefined> = async () => undefined
+      const stop = await tab.intercept("*/v1/chat/completions", (body) => {
+        asked.push(body)
+        return answer()
+      })
+
+      let release = () => {}
+      const held = new Promise<undefined>((done) => (release = () => done(undefined)))
+      answer = () => held
+      await choose("minutes.pdf", scanPdf())
+      await tab.until("how far it is", `/Reading minutes.pdf.*page 2 of 3/s.test(${NOTE})`)
+      for (let i = 0; i < 100 && asked.length === 0; i++) await Bun.sleep(100)
+      need(asked.length === 1, `the model was asked ${asked.length} times`)
+      await tab.capture("chat-scan-reading")
+      await tab.evaluate(click("[data-composer-note] button"))
+      await tab.until("the reading to end", `${NOTE} === ""`)
+      release()
+      await Bun.sleep(300)
+      need(await tab.evaluate(`${ATTACHED}.length === 0 && ${ERRORS} === ""`), "a cancelled scan came back")
+
+      answer = async () => undefined
+      await choose("minutes.pdf", scanPdf())
+      await tab.until("the scan", attached("minutes.pdf (read from a scan)"), 30_000)
+      const note = "Pages 2–3 of minutes.pdf are scans, read by Qwen3.6"
+      await tab.until("that a model read it", `${ERRORS}.includes(${JSON.stringify(note)})`)
+      await tab.capture("chat-scan-read")
+      await stop()
+      need(asked.length === 3, `the model was asked ${asked.length} times`)
+      need(
+        asked.every((body) => body.includes("data:image/jpeg;base64,/9j/")),
+        "the model was not sent a picture"
+      )
+      need(
+        requests.some((url) => /\/vendor\/pdfjs-[\d.]+\/jbig2/.test(url)),
+        "the scans were not unpacked"
+      )
+
+      const sent = await sendAndSee(tab)
+      const mark = ": a scan, read by a model that can get words and numbers wrong]"
+      const read = `hello from ${SEEING} (max_tokens=2000)`
+      for (const text of [
+        "[Page 1]\n\nThe minutes of the meeting.",
+        `[Page 2${mark}\n\n${read}`,
+        `[Page 3${mark}\n\nReceived 4 May\n\n${read}`
+      ])
+        need(sent.includes(text), `the model was sent ${JSON.stringify(sent)}, without ${JSON.stringify(text)}`)
     }
   },
   {

@@ -19,10 +19,19 @@ import { newGGUF, u32 } from "../gguf/builder.ts"
 import { hasExited, type Processes, waitUntilServing } from "./processes.ts"
 
 export const CHAT = "qwen3.5-4b-q4_k_m"
+/** A chat model that reads pictures, which CHAT doesn't. */
+export const SEEING = "qwen3.6-35b-a3b-iq4_nl_xl"
 type Models = Record<"llm" | "stt" | "tts" | "image" | "video", Array<string>>
 const NO_MODELS: Models = { llm: [], stt: [], tts: [], image: [], video: [] }
 export const MODELS: Models = {
-  llm: [CHAT, "qwen3.8-27b-q4_k_m", "qwen3-embedding-0.6b-q8_0", "qwen3-embedding-4b-q4_k_m", "clef-flash-q4_k_m"],
+  llm: [
+    CHAT,
+    "qwen3.8-27b-q4_k_m",
+    "qwen3-embedding-0.6b-q8_0",
+    "qwen3-embedding-4b-q4_k_m",
+    "clef-flash-q4_k_m",
+    SEEING
+  ],
   stt: ["whisper-base-q8_0"],
   tts: ["qwen3-tts-1.7b-base-q4_k_m"],
   image: ["dreamshaper-8-lcm", "juggernaut-xl-v9"],
