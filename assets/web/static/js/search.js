@@ -5,7 +5,7 @@
 // it. Leaving the page, by a link or by closing it, forgets them.
 import { LIMITS, capPassages, closest, joinFiles, marks, readFrom, splitParts, splitText } from "./search-core.js";
 
-const NOT_TEXT = "Choose a PDF, or a UTF-8 text or code file. Office documents and archives are not supported.";
+const NOT_TEXT = "Choose a PDF, a Word, Excel or PowerPoint file, or a UTF-8 text or code file.";
 const UNREACHABLE = "Can't reach LocalBase right now. Check the connection and try again.";
 // More text than the passages that are searched can hold.
 const DOCUMENT_BYTES = 8 * 1024 * 1024;

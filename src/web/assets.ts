@@ -72,6 +72,14 @@ import s_refused from "../../assets/web/static/js/refused.js" with { type: "file
 import s_chat_files from "../../assets/web/static/js/chat-files.js" with { type: "file" }
 import s_documents from "../../assets/web/static/js/documents.js" with { type: "file" }
 import s_document_worker from "../../assets/web/static/js/document-worker.js" with { type: "file" }
+import s_document_office from "../../assets/web/static/js/document-office.js" with { type: "file" }
+import s_document_office_worker from "../../assets/web/static/js/document-office-worker.js" with { type: "file" }
+import s_office from "../../assets/web/static/js/office.js" with { type: "file" }
+import s_office_zip from "../../assets/web/static/js/office-zip.js" with { type: "file" }
+import s_office_xml from "../../assets/web/static/js/office-xml.js" with { type: "file" }
+import s_office_word from "../../assets/web/static/js/office-word.js" with { type: "file" }
+import s_office_excel from "../../assets/web/static/js/office-excel.js" with { type: "file" }
+import s_office_powerpoint from "../../assets/web/static/js/office-powerpoint.js" with { type: "file" }
 import s_document_pdf from "../../assets/web/static/js/document-pdf.js" with { type: "file" }
 import s_document_pdf_worker from "../../assets/web/static/js/document-pdf-worker.js" with { type: "file" }
 import s_promise_with_resolvers from "../../assets/web/static/js/promise-with-resolvers.js" with { type: "file" }
@@ -174,6 +182,14 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/chat-files.js", s_chat_files],
   ["js/documents.js", s_documents],
   ["js/document-worker.js", s_document_worker],
+  ["js/document-office.js", s_document_office],
+  ["js/document-office-worker.js", s_document_office_worker],
+  ["js/office.js", s_office],
+  ["js/office-zip.js", s_office_zip],
+  ["js/office-xml.js", s_office_xml],
+  ["js/office-word.js", s_office_word],
+  ["js/office-excel.js", s_office_excel],
+  ["js/office-powerpoint.js", s_office_powerpoint],
   ["js/document-pdf.js", s_document_pdf],
   ["js/document-pdf-worker.js", s_document_pdf_worker],
   ["js/promise-with-resolvers.js", s_promise_with_resolvers],
@@ -288,8 +304,8 @@ export const serveAsset = (r: Req, w: Res): void => {
   if (bytes === undefined) return notFound(w)
   const type = TYPES[name.slice(name.lastIndexOf(".") + 1)] ?? "application/octet-stream"
   w.headers.set("Content-Type", type)
-  // It parses files from anywhere. The page hands it all it needs, so past its scripts it may reach nothing.
-  if (name === "js/document-pdf-worker.js")
+  // They parse files from anywhere. The page hands them all they need, so past their scripts they may reach nothing.
+  if (/^js\/document-.*-worker\.js$/.test(name))
     w.headers.set("Content-Security-Policy", "default-src 'none'; script-src 'self'")
   const immutable = folder === scriptsVersion() || r.queryGet("v") === versionOf(name) || name.startsWith("fonts/")
   // Another version's address must never keep these bytes: that version may be installed again.
