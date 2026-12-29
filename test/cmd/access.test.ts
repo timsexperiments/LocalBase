@@ -6,6 +6,8 @@ import { dirname, join } from "node:path"
 import { Effect } from "effect"
 import { createLocalSession, findLocalSession } from "../../src/auth/local.ts"
 import { createSession, findSession } from "../../src/auth/users.ts"
+import { COMPUTER } from "../../src/store/keyMakers.ts"
+import { createAPIKey } from "../../src/store/keys.ts"
 import { type Cli, sandbox } from "./harness.ts"
 
 const box = sandbox()
@@ -94,6 +96,20 @@ test("an invitation gives the sign-in page, sends nothing unasked, and never sho
   const said = await cli.ok(`${invite("three@example.com")} --send-email`)
   expect(said).toContain("Invited three@example.com, but the email could not be sent. Sign in at ")
   expect(said).not.toContain(SECRET)
+})
+
+test("removing someone names the keys they made, and how to end them", async () => {
+  const cli = await accessRoot(oidc("a", A), starter, invite("sam@example.com"))
+  const sam = { ...COMPUTER, kind: "person", issuer: A, subject: "s", email: "sam@example.com" } as const
+  const id = await cli.store((st) => Effect.map(createAPIKey(st.sql, "laptop", [], 0, sam), (made) => made.key.id))
+  await cli.ok("keys create --name mine")
+  const listed = await cli.ok("keys list")
+  expect(listed).toMatch(/laptop.*made by=sam@example\.com/)
+  expect(listed).toMatch(/mine.*made by=this computer/)
+  const said = await cli.ok("access users remove --email sam@example.com")
+  expect(said).toContain("API keys keep working until you revoke them.")
+  expect(said).toContain(`laptop: local-base keys revoke ${id}`)
+  expect(said).not.toContain("mine")
 })
 
 test("a binding must name a configured provider, and a refused one stores nothing", async () => {

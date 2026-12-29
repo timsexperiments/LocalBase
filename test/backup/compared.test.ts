@@ -6,7 +6,10 @@ import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
-import { loadPolicy } from "../../src/auth/policyStore.ts"
+import { type Identity, resolvePolicy } from "../../src/auth/decision.ts"
+import { inviteUser, removeUser, replaceUserRoles, setUserStatus } from "../../src/auth/users.ts"
+import { stage } from "../../src/backup/restore.ts"
+import { applyPolicy, loadPolicy } from "../../src/auth/policyStore.ts"
 import { Refused } from "../../src/backup/backup.ts"
 import { GRANTS_CHANGED_CAUTION, GRANTS_UNKNOWN_CAUTION, readGrants } from "../../src/backup/grants.ts"
 import {
@@ -16,18 +19,22 @@ import {
   readOwnSettings
 } from "../../src/backup/ownSettings.ts"
 import type { Report } from "../../src/backup/report.ts"
-import { grantLines, ownSettingLines, signInLines } from "../../src/backup/reportText.ts"
+import { grantLines, ownSettingLines, reportLines, signInLines } from "../../src/backup/reportText.ts"
 import { readEveryone, SIGN_IN_CHANGED_CAUTION, SIGN_IN_UNKNOWN_CAUTION } from "../../src/backup/signin.ts"
 import { SPEECH_MARKING_KEY, speechMarking } from "../../src/runtime/speech.ts"
+import { keyMakers } from "../../src/store/keyMakers.ts"
 import { makeClient } from "../../src/store/sqlite.ts"
 import type { Store } from "../../src/store/store.ts"
 import { Checker } from "../../src/upgrade/check.ts"
 import {
   ALL_SECRETS,
   cleanUpAfterAll,
+  create,
   entryOf,
   fail,
   ISSUER_A,
+  KEPT_KEY,
+  newRoot,
   ok,
   reportOf,
   restored,
@@ -114,7 +121,20 @@ describe("who has which role", () => {
       ],
       [`anyone at example.com, signing in through ${ISSUER_A}`]
     ],
-    ["someone who has signed in", [...user("u", "active"), signedIn("u")], [`subject them at ${ISSUER_A}`]],
+    [
+      "someone who has signed in, whose address another account at that provider may have next,",
+      [
+        ...user("u", "active"),
+        signedIn("u"),
+        `INSERT INTO invitation_issuers (user_id, issuer) VALUES ('u', '${ISSUER_A}')`
+      ],
+      [`subject them at ${ISSUER_A}`, `u@example.com, invited, signing in through ${ISSUER_A}`]
+    ],
+    [
+      "someone who signed in to an older version",
+      [...user("u", "active"), signedIn("u")],
+      [`subject them at ${ISSUER_A}`, `u@example.com, invited, signing in through ${ISSUER_A}`]
+    ],
     [
       "someone invited",
       [...user("u", "pending"), `INSERT INTO invitation_issuers (user_id, issuer) VALUES ('u', '${ISSUER_A}')`],
@@ -193,6 +213,144 @@ What each role gives, and who has it:
   owner: access:manage, keys:manage (this root's can't be read)
     subject the-owner at ${ISSUER_A}`
     }
+  })
+})
+
+test("what this root recorded of its people and keys wins over the file", async () => {
+  const link = (id: string, subject: string) =>
+    `INSERT INTO auth_identities VALUES ('${id}', 'u', '${ISSUER_A}', '${subject}', NULL, 'x', 'x')`
+  const madeBy = (email: string) =>
+    `INSERT OR REPLACE INTO api_key_makers VALUES ('${KEPT_KEY}', 'made', 'person', '', '${ISSUER_A}', 's', '${email}')`
+  const { db } = await restored({
+    both: [...OWNED, ...user("u", "active"), link("1", "now"), madeBy("real@example.com")],
+    file: [link("2", "no longer"), madeBy("other@example.com")]
+  })
+  await withStore(db, (st) =>
+    Effect.gen(function* () {
+      expect(yield* st.sql`SELECT subject FROM auth_identities`.values).toEqual([["now"]])
+      expect((yield* keyMakers(st.sql)).get(KEPT_KEY)?.made?.email).toBe("real@example.com")
+    })
+  )
+})
+
+describe("someone removed and invited again since the backup", () => {
+  const SAM = "sam@example.com"
+  const OTHER = "https://other.example.com"
+  const who = (subject: string, issuer = ISSUER_A, verifiedEmail = SAM) => ({ issuer, subject, verifiedEmail })
+  const can = (st: Store, id: Identity) => Effect.map(resolvePolicy(st, id, true), (d) => d?.permissions ?? [])
+  const bySubject = (role: string, subject: string) => ({
+    ...noBinding,
+    kind: "subject",
+    role,
+    issuer: ISSUER_A,
+    subject
+  })
+  const noBinding = { email: "", domain: "" }
+  const role = (name: string, ...permissions: Array<string>) => ({ name, description: "", permissions })
+  const roles = [role("chat", "inference:chat"), role("boss", "access:manage"), role("everyone", "models:read")]
+  const policy = (...more: typeof roles) => ({
+    roles: [...roles, ...more],
+    bindings: [bySubject("boss", "tim")],
+    defaultRole: "everyone"
+  })
+
+  /** Sam, invited as boss and signed in, is backed up; then `since` happens; then the backup is restored. */
+  const restoring = async <E>(since: (st: Store) => Effect.Effect<unknown, E>) => {
+    const { r } = await newRoot()
+    await withStore(r.db, (st) =>
+      Effect.gen(function* () {
+        yield* applyPolicy(st, policy())
+        yield* inviteUser(st, SAM, ["boss"], ISSUER_A)
+        yield* can(st, who("old"))
+      })
+    )
+    const file = (await create(r, false)).output
+    await withStore(r.db, since)
+    const staged = await ok(stage(file, r.dir, true, []))
+    await ok(staged.commit())
+    return { report: staged.report, db: r.db }
+  }
+  const boss = (report: Report) => report.grants.find((g) => g.role === "boss")!.who.map((w) => w.value)
+
+  test.each([
+    ["claimed", ISSUER_A, true, "active"],
+    ["claimed through another provider", OTHER, true, "active"],
+    ["not claimed yet", ISSUER_A, false, "pending"]
+  ])("has the new record: %s", async (_, issuer, claimed, status) => {
+    const { report, db } = await restoring((st) =>
+      Effect.gen(function* () {
+        yield* removeUser(st, SAM)
+        yield* inviteUser(st, SAM, ["chat"], issuer)
+        if (claimed) yield* can(st, who("new", issuer))
+      })
+    )
+    expect(report).toMatchObject({
+      peopleInvitedAgain: [{ email: SAM, status, roles: ["chat"], missing: [] }],
+      userStatusesKept: 0,
+      returningUsers: 0
+    })
+    expect(reportLines(report).join("\n")).toContain(`  ${SAM} (${status}): chat`)
+    expect(boss(report)).toEqual([`subject tim at ${ISSUER_A}`])
+    await withStore(db, (st) =>
+      Effect.gen(function* () {
+        // The old account first, with its address and with another: nothing, not even the default role.
+        if (claimed) expect(yield* can(st, who("old"))).toEqual([])
+        expect(yield* can(st, who("old", ISSUER_A, "renamed@example.com"))).toEqual([])
+        expect(yield* can(st, who("new", issuer))).toEqual(["inference:chat", "models:read"])
+        expect(yield* st.sql.unsafe("PRAGMA foreign_key_check").values).toEqual([])
+      })
+    )
+  })
+
+  test("keeps being shut out, if removed or disabled once more", async () => {
+    for (const end of [removeUser, (st: Store, email: string) => setUserStatus(st, email, "disabled")]) {
+      const { report, db } = await restoring((st) =>
+        Effect.gen(function* () {
+          yield* removeUser(st, SAM)
+          yield* inviteUser(st, SAM, ["chat"], ISSUER_A)
+          yield* can(st, who("new"))
+          yield* end(st, SAM)
+        })
+      )
+      expect(boss(report)).toEqual([`subject tim at ${ISSUER_A}`])
+      await withStore(db, (st) =>
+        Effect.gen(function* () {
+          for (const subject of ["old", "new"]) expect(yield* can(st, who(subject))).toEqual([])
+        })
+      )
+    }
+  })
+
+  test("loses a role the backup doesn't have, and the report says so", async () => {
+    const { report } = await restoring((st) =>
+      Effect.gen(function* () {
+        yield* applyPolicy(st, policy(role("later", "keys:read")))
+        yield* removeUser(st, SAM)
+        yield* inviteUser(st, SAM, ["chat", "later"], ISSUER_A)
+      })
+    )
+    expect(reportLines(report).join("\n")).toContain("chat. Loses later, which this backup doesn't have")
+  })
+
+  test("by an older version, which kept their record, has the new account and not the old", async () => {
+    const { report, db } = await restoring((st) =>
+      Effect.gen(function* () {
+        // As the upgrade leaves it: one record, with the old account on a removed one beside it.
+        const [[id]] = (yield* st.sql`SELECT user_id FROM auth_user_emails WHERE email = ${SAM}`.values) as [[string]]
+        yield* st.sql`INSERT INTO auth_users VALUES (${id + "-1"}, 'removed', 'x', 'x')`
+        yield* st.sql`UPDATE auth_identities SET user_id = ${id + "-1"}`
+        yield* st.sql`UPDATE invitation_issuers SET issuer = ${OTHER}`
+        yield* st.sql`INSERT INTO auth_identities VALUES ('n', ${id}, ${OTHER}, 'new', ${SAM}, 'x', 'x')`
+        yield* replaceUserRoles(st, SAM, ["chat"])
+      })
+    )
+    expect(report.peopleInvitedAgain).toMatchObject([{ email: SAM, status: "active", roles: ["chat"] }])
+    await withStore(db, (st) =>
+      Effect.gen(function* () {
+        expect(yield* can(st, who("old"))).toEqual([])
+        expect(yield* can(st, who("new", OTHER, "renamed@example.com"))).toEqual(["inference:chat", "models:read"])
+      })
+    )
   })
 })
 

@@ -10,6 +10,7 @@ import { KeyNotFoundError, StoreError } from "./errors.ts"
 import { now } from "./settings.ts"
 import { dropOrphans } from "./tools.ts"
 import { transaction } from "./transactions.ts"
+import { COMPUTER, type KeyMaker, recordKeyMaker } from "./keyMakers.ts"
 import { KEY_LOOKUP, KEY_ROW_COLUMNS } from "./keyQuery.ts"
 
 type Sql = SqlClient.SqlClient
@@ -111,7 +112,8 @@ export const createAPIKey = Effect.fnUntraced(function* (
   sql: Sql,
   name: string,
   scopes: ReadonlyArray<string>,
-  expiresDays = 0
+  expiresDays = 0,
+  maker: KeyMaker = COMPUTER
 ) {
   if (name.trim() === "") return yield* new StoreError({ message: "API key name must not be empty" })
   if (expiresDays < 0) {
@@ -130,8 +132,9 @@ export const createAPIKey = Effect.fnUntraced(function* (
     expiresAt: expiresDays > 0 ? new Date(Date.now() + expiresDays * DAY_MS).toISOString() : undefined,
     revokedAt: undefined
   }
-  yield* sql`INSERT INTO api_keys (id, name, prefix, key_hash, scopes, created_at, last_rotated_at, expires_at, revoked_at)
+  const insert = sql`INSERT INTO api_keys (id, name, prefix, key_hash, scopes, created_at, last_rotated_at, expires_at, revoked_at)
 		VALUES (${k.id}, ${k.name}, ${k.prefix}, ${k.keyHash}, ${JSON.stringify(scopes)}, ${k.createdAt}, ${k.lastRotatedAt}, ${k.expiresAt ?? null}, NULL)`
+  yield* transaction(sql, Effect.andThen(insert, recordKeyMaker(sql, k.id, "made", maker)))
   return { key: k, raw }
 })
 
@@ -158,13 +161,14 @@ export const revokeAPIKey = (sql: Sql, id: string) =>
   )
 
 /** Replaces the secret: the record and the new raw key. */
-export const rotateAPIKey = Effect.fnUntraced(function* (sql: Sql, id: string) {
+export const rotateAPIKey = Effect.fnUntraced(function* (sql: Sql, id: string, maker: KeyMaker = COMPUTER) {
   const k = yield* apiKeyById(sql, id)
   const { raw, prefix } = newRawKey()
   k.prefix = prefix
   k.keyHash = hashKey(raw)
   k.lastRotatedAt = now()
-  yield* sql`UPDATE api_keys SET prefix = ${k.prefix}, key_hash = ${k.keyHash}, last_rotated_at = ${k.lastRotatedAt} WHERE id = ${id}`
+  const update = sql`UPDATE api_keys SET prefix = ${k.prefix}, key_hash = ${k.keyHash}, last_rotated_at = ${k.lastRotatedAt} WHERE id = ${id}`
+  yield* transaction(sql, Effect.andThen(update, recordKeyMaker(sql, id, "rotated", maker)))
   return { key: k, raw }
 })
 
