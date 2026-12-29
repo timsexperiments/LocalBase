@@ -76,6 +76,8 @@ See [the memory reserve](internals/memory-reserve.md) for the figures and the op
 
 `websearch/` asks the SearXNG an administrator chose, and reads pages from its results as text, for Chat. The browser runs the tool loop (`chat-web.js`), and the gateway makes every request to the web.
 
+What a reply did besides writing is drawn by `chat-steps.js`: searches, pages, a person's own tools, and pictures, speech and video. Its `patch()` draws a changed reply over the one on the page, so what is open or focused stays so. `chat-markup.js` finds tool calls that a model wrote as text, in the forms of the chat templates of current models, and `chat-reply.js` says what the model tried. A call counts only when the engine returns it as one: nothing found in text is ever run.
+
 `tools/` is the client for the tool servers people add for their own chats, over the Model Context Protocol. `gateway/tools.ts` keeps them, checks who may use which, and refuses a call that its person hasn't allowed. In the browser, `chat-own.js` offers them to the model.
 
 `auth/` covers API keys, browser sessions, OpenID Connect, Cloudflare Access, magic links, the local sign-in link and the policy that maps people to roles. Permissions are listed in `auth/auth.ts`. `audit/` records who changed what. The [threat model](internals/threat-model.md) says what this defends against.
