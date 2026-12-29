@@ -92,7 +92,7 @@ import s_pdfjs_worker from "../../assets/web/static/vendor/pdfjs-worker-6.5.438.
 import s_pdfjs_cmaps from "../../assets/web/static/vendor/pdfjs-cmaps-6.5.438.gz" with { type: "file" }
 import s_pdfjs_jbig2 from "../../assets/web/static/vendor/pdfjs-6.5.438/jbig2_nowasm_fallback.js" with { type: "file" }
 import s_pdfjs_openjpeg from "../../assets/web/static/vendor/pdfjs-6.5.438/openjpeg_nowasm_fallback.js" with { type: "file" }
-import s_pdfjs_scans_license from "../../assets/web/static/vendor/pdfjs-6.5.438/LICENSE" with { type: "file" }
+import s_pdfjs_scans_license from "../../assets/web/static/vendor/pdfjs-scans-LICENSE" with { type: "file" }
 import s_read_picture from "../../assets/web/static/js/read-picture.js" with { type: "file" }
 import s_pdfjs_license from "../../assets/web/static/vendor/pdfjs-LICENSE" with { type: "file" }
 import s_pdfjs_cmaps_license from "../../assets/web/static/vendor/pdfjs-cmaps-LICENSE" with { type: "file" }
@@ -217,7 +217,7 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["vendor/pdfjs-cmaps-6.5.438.gz", s_pdfjs_cmaps],
   ["vendor/pdfjs-6.5.438/jbig2_nowasm_fallback.js", s_pdfjs_jbig2],
   ["vendor/pdfjs-6.5.438/openjpeg_nowasm_fallback.js", s_pdfjs_openjpeg],
-  ["vendor/pdfjs-6.5.438/LICENSE", s_pdfjs_scans_license],
+  ["vendor/pdfjs-scans-LICENSE", s_pdfjs_scans_license],
   ["vendor/pdfjs-LICENSE", s_pdfjs_license],
   ["vendor/pdfjs-cmaps-LICENSE", s_pdfjs_cmaps_license]
 ]

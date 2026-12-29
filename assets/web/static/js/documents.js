@@ -118,7 +118,7 @@ const askOnPage = async (...asked) => (await import("./document-password.js")).a
 /**
  * The text of a document, with a line such as [Page 3] before each section, and notes to show about
  * what isn't in it. `sections` says where each section's own text is: { name, start, end }. Only that
- * tells a mark from words of the document that look like one.
+ * tells a mark from words of the document that look like one. `scanned` is true when a model read some of it.
  * Throws the reason it can't be used, or signal's own when that stopped it.
  * onProgress gets the section being read, 0 until the first, how many there are and what one is called.
  * `see` is for scanned pages: { name, read(jpeg, signal) } of a model that reads them, giving { text, partial },
@@ -253,7 +253,7 @@ export async function readDocument(file, { maxBytes, signal, onProgress, askPass
     const list = (numbers) => (!kind.section ? "" : names ? nameList(kind.section, numbers.map(called)) : sectionList(kind.section, numbers));
     const notes = Object.entries(found).filter(([, numbers]) => numbers.length)
       .map(([code, numbers]) => says[code](name, list(numbers), kind, numbers.length > 1));
-    return { text: all, sections, notes, scanned: found.seen.length > 0 };
+    return { text: all, sections, notes, ...(found.seen.length && { scanned: true }) };
   } catch (e) {
     halt.signal.throwIfAborted();
     throw e instanceof Error && !e.code ? e : new Error((says[e?.code] ?? says.damaged)(name, e?.detail, kind));

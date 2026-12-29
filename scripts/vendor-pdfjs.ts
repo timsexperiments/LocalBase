@@ -103,7 +103,7 @@ try {
         [`pdfjs-${VERSION}/openjpeg_nowasm_fallback.js`, "wasm/openjpeg_nowasm_fallback.js"]
       ] as const
     ).map(([name, from]) => [name, file(from), file(from)] as const),
-    [`pdfjs-${VERSION}/LICENSE`, scanLicenses, scanLicenses],
+    ["pdfjs-scans-LICENSE", scanLicenses, scanLicenses],
     [`pdfjs-worker-${VERSION}.min.mjs`, changed, changed],
     [`pdfjs-cmaps-${VERSION}.gz`, pack, gzipSync(pack, { level: 9 })]
   ]
