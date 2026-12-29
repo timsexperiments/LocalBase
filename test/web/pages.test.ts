@@ -3,6 +3,8 @@
 /** What each page says, and to whom: one row a state of a page. */
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
+import type { LLMPlan } from "../../src/runtime/plan.ts"
+import type { LLMView } from "../../src/web/core.ts"
 import { WEB_SEARCH_KEY } from "../../src/store/settings.ts"
 import { applyPolicy } from "../../src/auth/policyStore.ts"
 import { byEmail, policy, role } from "../auth/helpers.ts"
@@ -266,6 +268,16 @@ describe("chat", () => {
       ["Not known yet if it uses tools"],
       ["Can’t use tools"]
     )
+  })
+
+  test("a model's context is a reply's share of it here, as far as that is known", async () => {
+    const context = async (plan: NonNullable<LLMView["plan"]>) => {
+      const own = await computer({ installed: [CHAT_MODEL], selected: { llm: [CHAT_MODEL] } })
+      const app = openApp({ ...own, llm: { ...own.llm!, plan } })
+      return JSON.parse(/id="chat-models">(.*?)<\/script>/.exec((await app.get("/app/chat")).body)![1]!)[0].context
+    }
+    const plan = { budget: { effective_context: 8192 } } as LLMPlan
+    expect([await context(() => Effect.succeed(plan)), await context(() => Effect.fail("no"))]).toEqual([8192, 262_144])
   })
 
   shows([

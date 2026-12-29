@@ -1,6 +1,6 @@
-# Documents in Chat and Search
+# Documents and recordings in Chat and Search
 
-You can attach PDFs and Word, Excel and PowerPoint files in Chat, and search them in Studio's Search. They are read in your browser, and only their text goes to your LocalBase, with one exception: the [scanned pages](#scanned-pages) of a PDF in Chat.
+You can attach PDFs and Word, Excel and PowerPoint files in Chat, and search them in Studio's Search. They are read in your browser, and only their text goes to your LocalBase, with one exception: the [scanned pages](#scanned-pages) of a PDF in Chat. Chat also takes [recordings](#recordings).
 
 | Kind | Files | What marks a place |
 | --- | --- | --- |
@@ -37,7 +37,34 @@ Your browser draws each scanned page and sends the picture to the chat's model o
 - **If the model fails on a page**, the pages it has read are kept. The rest are named, with the reason. To try again, remove the file and attach it once more.
 - **Search doesn't read scans.** It says which pages have no text, and which also hold a large picture.
 
+## Recordings
+
+Attach a recording in Chat and ask about it: what was decided, who is to do what, or what was said about the price, and when. The transcription model you have installed writes it out once, when you attach it, and the chat's model gets the text. This works with every chat model.
+
+Your browser takes the sound out of the file and sends it to your LocalBase in parts of up to a minute. Only the text is kept with the chat. The attachment is marked as a transcript, for you and for the model that answers.
+
+- **Times:** each line begins with the time it was said at, such as [12:40], about every 15 seconds and after most pauses. Ask for the time to find the place in the recording. Beside a pause, a time can be a few seconds early, and now and then about ten. LocalBase doesn't play the recording.
+- **Only words are written out.** Tone, music and other sounds are not, nor who is speaking: the model can only tell that from what is said.
+- **Check what matters in the recording itself.** A transcription model can get words, names and numbers wrong. A larger one makes fewer mistakes. When something is said again and again, as in a chorus, any of them can miscount it or leave out what is said in between.
+- **Where it is uncertain:** around long pauses, LocalBase has a part written out twice to get the times right. If words are then missing, it keeps the fuller version, and marks that part with its time, in the text and in a note.
+- **Without speech** there is nothing to attach, and LocalBase says so. A minute or more without speech is marked in the text and named. Very quiet speech can be missed.
+- **If the model fails on the way**, LocalBase tries that part once more if the reason may pass, such as a full queue. Otherwise what it has written is kept, and LocalBase says from where the rest is missing. Cancel ends it at any time.
+
+| | Chrome | Safari |
+| --- | --- | --- |
+| `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac`, `.ogg`, `.opus`, `.webm` | Yes | Yes |
+| The sound of a video: `.mp4` | Yes | Yes |
+| `.mov` | Yes | No |
+
+Firefox hasn't been tried. A browser that can't read a file says so, and that file isn't attached.
+
+A recording can be up to 90 minutes and 500 MiB. A few files don't tell the browser how long they are, such as `.aac` in Safari, and of an `.mp3` or `.aac` it may only guess it. If the length is unknown, or the guess is over 90 minutes, the file can be up to 20 MiB. How much of it fits depends on the chat's model: a context of 32,768 tokens has room for a bit over an hour of steady talk, and one of 8,192 for about 13 minutes. LocalBase says so before it starts. What fits is attached, and the rest is named.
+
+On an M4 Max, Whisper Large V3 Turbo (compact) writes out an hour in about three minutes, and Whisper Base in under one. With many pauses it takes up to twice as long. A browser unpacks the whole file first. In Chrome that takes 3 GB of memory for an hour in mono, and 5 GB in stereo, for a few seconds. A phone or a small computer may not have that, so use shorter pieces there.
+
 ## Limits
+
+Choose up to four files at once. If one can't be read, the others are still attached, and LocalBase names it with the reason.
 
 A document can be up to 50 MiB, with 2,000 pages, sheets or slides. Chat takes up to 128 KiB of text from one file. When there is more, the file isn't attached, and LocalBase says how much of it would have fitted. Search takes up to 8 MiB of text and searches the first 2,000 passages.
 

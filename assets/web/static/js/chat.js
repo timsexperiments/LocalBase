@@ -519,7 +519,7 @@ function chips(attachments, remove) {
     info.className = "grid min-w-0";
     const name = document.createElement("span");
     name.className = "truncate font-semibold";
-    const [, file, how] = /^(.*?)(?: \((read from a scan)\))?$/s.exec(a.name); // chat-files.js adds it
+    const [, file, how] = /^(.*?)(?: \((read from a scan|transcript)\))?$/s.exec(a.name); // chat-files.js adds it
     name.textContent = file;
     name.title = a.name;
     const size = document.createElement("span");
@@ -1087,11 +1087,16 @@ async function attach(files) {
       mine.abort();
       input.focus();
     });
-    const { added, notes } = await readAttachments(files, model, draft, { retained, models, signal: mine.signal, onProgress });
+    const { added, notes } = await readAttachments(files, model, draft, {
+      retained, models, signal: mine.signal, onProgress,
+      hears: dictateButton?.dataset.model,
+      chat: { chat: active, storage, instructions: instructionsOf(active) },
+    });
     if (mine !== reading) return;
     draft = [...draft, ...added];
-    announce(`Attached ${added.map((a) => a.name).join(", ")}`);
     for (const note of notes) warn(note);
+    // Last and as one, because an announcement takes the place of the one before.
+    announce([`Attached ${added.map((a) => a.name).join(", ")}.`, ...notes].join(" "));
   } catch (e) {
     if (!mine.signal.aborted) showError(e instanceof Error ? e.message : "Could not read the files. Choose them again.");
   } finally {

@@ -1,10 +1,11 @@
-// Chat attachments: text, code, PDF and Office files for every
+// Chat attachments: text, code, PDF and Office files and recordings for every
 // chat model, PNG/JPEG/WebP images for models that accept images. Files are
 // read in the browser (chat-files.js) and sent inline. A model
 // here is the page's chat model JSON: {inputs: ["text", "image", …]}.
 
 export const textExtensions = ["txt", "md", "csv", "tsv", "json", "jsonl", "yaml", "yml", "xml", "log", "js", "jsx", "ts", "tsx", "py", "go", "rs", "java", "c", "h", "cpp", "css", "html", "sql", "sh", "toml"];
 export const imageTypes = ["image/png", "image/jpeg", "image/webp"];
+export const recordingExtensions = ["mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "webm", "mp4", "m4v", "mov"];
 export const attachmentLimits = {
   count: 4,
   imageBytes: 5 * 1024 * 1024,
@@ -27,7 +28,7 @@ export function attachmentStorageError(attachments) {
 export const supports = (model, kind) => !!model?.inputs?.includes(kind);
 
 export function attachmentAccept(model) {
-  return [...(supports(model, "text") ? [...textExtensions, "pdf", "docx", "docm", "xlsx", "xlsm", "pptx", "pptm"].map((e) => `.${e}`) : []), ...(supports(model, "image") ? imageTypes : [])].join(",");
+  return [...(supports(model, "text") ? [...[...textExtensions, "pdf", "docx", "docm", "xlsx", "xlsm", "pptx", "pptm", ...recordingExtensions].map((e) => `.${e}`), "audio/*"] : []), ...(supports(model, "image") ? imageTypes : [])].join(",");
 }
 
 export function attachmentError(attachments, model) {

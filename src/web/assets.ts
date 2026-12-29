@@ -97,6 +97,7 @@ import s_pdfjs_cmaps from "../../assets/web/static/vendor/pdfjs-cmaps-6.5.438.gz
 import s_pdfjs_jbig2 from "../../assets/web/static/vendor/pdfjs-6.5.438/jbig2_nowasm_fallback.js" with { type: "file" }
 import s_pdfjs_openjpeg from "../../assets/web/static/vendor/pdfjs-6.5.438/openjpeg_nowasm_fallback.js" with { type: "file" }
 import s_pdfjs_scans_license from "../../assets/web/static/vendor/pdfjs-scans-LICENSE" with { type: "file" }
+import s_read_recording from "../../assets/web/static/js/read-recording.js" with { type: "file" }
 import s_read_picture from "../../assets/web/static/js/read-picture.js" with { type: "file" }
 import s_pdfjs_license from "../../assets/web/static/vendor/pdfjs-LICENSE" with { type: "file" }
 import s_pdfjs_cmaps_license from "../../assets/web/static/vendor/pdfjs-cmaps-LICENSE" with { type: "file" }
@@ -212,6 +213,7 @@ export const STATIC_FILES: ReadonlyArray<readonly [string, string]> = [
   ["js/office-powerpoint.js", s_office_powerpoint],
   ["js/document-pdf.js", s_document_pdf],
   ["js/read-picture.js", s_read_picture],
+  ["js/read-recording.js", s_read_recording],
   ["js/document-pdf-worker.js", s_document_pdf_worker],
   ["js/promise-with-resolvers.js", s_promise_with_resolvers],
   ["js/document-password.js", s_document_password],
