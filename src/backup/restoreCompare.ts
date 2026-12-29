@@ -15,6 +15,7 @@ import { exec, isBusy, nullText, openReadOnly, retryBusy, rows, text, withConn }
 import { messageOf, refuse, wrap } from "./errors.ts"
 import { returningBindings } from "./issuers.ts"
 import { type Options, targetReadDone } from "./options.ts"
+import { comparePeople } from "./people.ts"
 import { readableDatabase } from "./secrets.ts"
 import type { KeyChange, Report } from "./report.ts"
 
@@ -180,19 +181,6 @@ export const activeKeys = (sql: SqlClient.SqlClient) =>
 export const sortKeys = <A extends { readonly id: string }>(keys: Array<A>): Array<A> =>
   keys.sort((a, b) => compareBytes(a.id, b.id))
 
-export interface ComparedUser {
-  readonly status: string
-  readonly email: string
-}
-
-export const readComparedUsers = (sql: SqlClient.SqlClient) =>
-  Effect.gen(function* () {
-    const out = new Map<string, ComparedUser>()
-    const query = `SELECT u.id, u.status, COALESCE(e.email, '') FROM auth_users u LEFT JOIN auth_user_emails e ON e.user_id = u.id`
-    for (const r of yield* rows(sql, query)) out.set(text(r[0]), { status: text(r[1]), email: text(r[2]) })
-    return out
-  })
-
 /**
  * Keeps the keys of the root being replaced as they are, and says so. Restoring must not revive a key someone
  * revoked or rotated because it leaked, and a file mustn't add one to a root that has its own. Keys named in
@@ -228,44 +216,10 @@ export const compareWithTarget = (
         const now = yield* readComparedKeys(cur)
         const compared = yield* compareKeys(staged, now, yield* keyMakers(cur), rep, bringBack)
         rep.returningBindings = yield* returningBindings(staged, cur)
-        const usersNow = yield* readComparedUsers(cur)
-        const usersBacked = yield* readComparedUsers(staged)
-        // An id survives within one root's lineage. The address is the fallback.
-        const byEmail = new Map<string, ComparedUser>()
-        for (const u of usersNow.values()) if (u.email !== "") byEmail.set(u.email, u)
-        for (const [id, u] of usersBacked) {
-          const was = usersNow.get(id) ?? (u.email !== "" ? byEmail.get(u.email) : undefined)
-          if (was === undefined) {
-            if (u.status !== "removed") rep.returningUsers++
-          } else if (was.status === u.status) {
-            // the same
-          } else if (was.status === "removed" || was.status === "disabled") {
-            yield* exec(staged, `UPDATE auth_users SET status = ? WHERE id = ?`, [was.status, id])
-            rep.userStatusesKept++
-          } else {
-            rep.usersGoingBackToAnOlderStatus++
-          }
-        }
-        yield* dropUnlinked(staged, cur, usersNow)
+        yield* comparePeople(staged, cur, rep)
         return compared
       })
     )
-  })
-
-/** An account this root no longer links to a person must not come back as theirs. */
-const dropUnlinked = (
-  staged: SqlClient.SqlClient,
-  cur: SqlClient.SqlClient,
-  usersNow: ReadonlyMap<string, ComparedUser>
-) =>
-  Effect.gen(function* () {
-    const linked = `SELECT issuer, subject, user_id FROM auth_identities`
-    const now = new Set((yield* rows(cur, linked)).map((r) => JSON.stringify(r.map(text))))
-    for (const r of yield* rows(staged, linked)) {
-      const [issuer = "", subject = "", user = ""] = r.map(text)
-      if (!usersNow.has(user) || now.has(JSON.stringify([issuer, subject, user]))) continue
-      yield* exec(staged, `DELETE FROM auth_identities WHERE issuer = ? AND subject = ?`, [issuer, subject])
-    }
   })
 
 /**

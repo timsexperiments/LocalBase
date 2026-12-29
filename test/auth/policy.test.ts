@@ -231,7 +231,7 @@ describe("invitations", () => {
       ])
     db.run(`INSERT INTO auth_roles VALUES ('r', 'chat', '', 'x', 'x')`)
     db.run(`INSERT INTO auth_role_permissions VALUES ('r', 'inference:chat')`)
-    db.run(`INSERT INTO auth_settings VALUES ('default', NULL, 'x')`)
+    db.run(`INSERT INTO auth_settings VALUES ('default', 'r', 'x')`)
     // Invited again and not back yet; back through another provider; and through the same one with another account.
     person("waiting", "pending", t2!, B)
     linked("waiting", A, "waiting-old", t1!)
@@ -251,6 +251,7 @@ describe("invitations", () => {
         permissionsOf(st, identity(issuer, subject, `${name}@example.com`), false)
       expect(await run(st.sql`SELECT subject FROM auth_identities ORDER BY subject`.values)).toEqual([
         ["moved-new"],
+        ["moved-old"],
         ["ordinary"],
         ["switched-new"],
         ["waiting-old"]
@@ -263,7 +264,14 @@ describe("invitations", () => {
       })
       for (const claim of [false, true])
         expect(await permissionsOf(st, identity(A, "waiting-old", "waiting@example.com"), claim)).toEqual([])
-      expect(await who(A, "moved-old", "moved")).toEqual([])
+      // Not even the default role, whatever its address is now.
+      for (const claim of [false, true])
+        for (const name of ["moved", "renamed"])
+          expect(await permissionsOf(st, identity(A, "moved-old", `${name}@example.com`), claim)).toEqual([])
+      expect((await run(loadGuard(st, through(A, B)))).canManage(identity(A, "moved-old", "renamed@example.com"))).toBe(
+        false
+      )
+      expect(await run(st.sql.unsafe("PRAGMA foreign_key_check").values)).toEqual([])
       const chat = ["inference:chat"]
       expect(await permissionsOf(st, identity(B, "them", "waiting@example.com"))).toEqual(chat)
       expect(await who(B, "moved-new", "moved")).toEqual(chat)

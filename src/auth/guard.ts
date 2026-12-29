@@ -53,7 +53,7 @@ export const ERR_SELF_LOCKOUT = new AccessError({
 export const ERR_SELF_RECORD = new AccessError({
   code: "would-lock-out-admins",
   message:
-    "You can't disable or forget your own account. Ask another administrator, or use `local-base access` on the host."
+    "You can't disable or remove your own account. Ask another administrator, or use `local-base access` on the host."
 })
 export const ERR_SELF_KEY = new AccessError({
   code: "would-lock-out-admins",
@@ -142,7 +142,8 @@ export class Guard {
     if (own !== undefined && own.status !== "removed") return own
     const u = this.user(id.verifiedEmail)
     // An email link's subject is the record it was sent for, and never another's.
-    if (own !== undefined) return own.id !== id.subject && u?.status === "pending" && u.issuer === id.issuer ? u : own
+    const anothers = this.users.some((x) => x.id === id.subject && x.id !== u?.id)
+    if (own !== undefined) return !anothers && u?.status === "pending" && u.issuer === id.issuer ? u : own
     return u !== undefined && (refusedStatus(u.status) || u.issuer === id.issuer) ? u : undefined
   }
 
@@ -313,10 +314,17 @@ export class Guard {
     return undefined
   }
 
-  /** Judges signing out an address, whether or not it has a record. */
-  checkSignOut(holds: ReadonlyArray<string>, email: string): AccessError | undefined {
-    const u = this.user(email) ?? guardUser({ email: toLower(email) })
-    return missing(holds, this.userReach(u)).length > 0 ? ERR_WIDER_USER : undefined
+  /** Judges signing out an address, with a record or without, and the accounts whose sessions that ends. */
+  checkSignOut(
+    holds: ReadonlyArray<string>,
+    email: string,
+    accounts: ReadonlyArray<Identity>
+  ): AccessError | undefined {
+    const reach = [
+      this.user(email) ?? guardUser({ email: toLower(email) }),
+      ...accounts.map((a) => guardUser({ email: toLower(a.verifiedEmail), identities: [[a.issuer, a.subject]] }))
+    ].flatMap((u) => this.userReach(u))
+    return missing(holds, reach).length > 0 ? ERR_WIDER_USER : undefined
   }
 
   /** Judges inviting a removed person back, which returns every binding and the default role to them. */

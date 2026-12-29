@@ -156,9 +156,9 @@
             {{if eq .Status "disabled"}}<button type="submit" name="action" value="enable-user" class="btn btn-quiet">Enable access</button>
             {{else}}<button type="submit" name="action" value="disable-user" class="btn btn-quiet" {{if .Self}}disabled{{end}}>Disable access</button>{{end}}
             <button type="submit" name="action" value="sign-out-user" class="btn btn-quiet">Sign out everywhere</button>
-            {{if not .Self}}{{template "confirm" (dict "Label" "Forget record" "Action" "remove-user" "Confirm" "Confirm forget" "Text" "This signs them out, and they stay out until you invite them again. API keys they made keep working until you revoke them: the ones known to be theirs are listed next.")}}{{end}}
+            {{if not .Self}}{{template "confirm" (dict "Label" "Remove" "Action" "remove-user" "Confirm" "Confirm removal" "Text" "This signs them out, and they stay out until you invite them again. API keys they made keep working until you revoke them: the ones known to be theirs are listed next.")}}{{end}}
           </div>
-          {{if .Self}}<p class="text-sm text-muted">You can’t disable or forget your own account, and must keep a role with access:manage.</p>{{end}}
+          {{if .Self}}<p class="text-sm text-muted">You can’t disable or remove your own account, and must keep a role with access:manage.</p>{{end}}
         </form>
       </dialog>
     </li>

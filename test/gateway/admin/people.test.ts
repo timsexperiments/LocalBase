@@ -114,6 +114,19 @@ test("disabling, enabling and signing out end someone's sessions, and nobody els
   expect(await boss()).toBe(401)
 }, 60_000)
 
+test("signing someone out takes holding what the accounts it signs out can do", async () => {
+  const g = await signingIn()
+  const boss = { kind: "subject", role: "admin", issuer: PROVIDER, subject: "strong" }
+  await post(g, ACCESS, [HOST, applyPolicy([role("admin", ...PERMISSIONS)], [boss]), "200"])
+  const strong = await signIn(g, PROVIDER, "strong", "strong@example.com")
+  const small = keyPrincipal((await g.apiKey(["access:manage"])).id, "access:manage")
+  const strongs = act("sign-out-user", "strong@example.com")
+  await post(g, ACCESS, [small, strongs, "403 exceeds_caller_permissions"])
+  expect(await strong()).toBe(200)
+  await post(g, ACCESS, [HOST, strongs, "200", `"sessionsEnded":1`])
+  expect(await strong()).toBe(401)
+}, 60_000)
+
 test("who made a key is kept, and shown with an address only to someone who may see people", async () => {
   const g = await newGateway()
   const made = await post(g, KEYS, [person("sam", PERMISSIONS, SAM), createKey(["keys:manage", "keys:read"]), "201"])

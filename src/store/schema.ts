@@ -309,6 +309,9 @@ const TOOL_CHECKS: ReadonlyArray<string> = [
  */
 const RETURNING = `SELECT u.id FROM auth_users u WHERE u.status = 'pending'
     AND EXISTS (SELECT 1 FROM auth_identities i WHERE i.user_id = u.id)`
+const MOVED = `SELECT i.id, i.user_id FROM auth_identities i JOIN auth_users u ON u.id = i.user_id
+    JOIN invitation_issuers v ON v.user_id = u.id
+    WHERE u.status IN ('active', 'disabled') AND i.created_at < u.updated_at AND i.issuer <> v.issuer`
 const PEOPLE: ReadonlyArray<string> = [
   `CREATE TABLE api_key_makers (
     key_id TEXT NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
@@ -330,13 +333,18 @@ const PEOPLE: ReadonlyArray<string> = [
   `UPDATE auth_user_roles SET user_id = user_id || '-2' WHERE user_id IN (${RETURNING})`,
   `UPDATE invitation_issuers SET user_id = user_id || '-2' WHERE user_id IN (${RETURNING})`,
   `UPDATE auth_users SET status = 'removed' WHERE id IN (${RETURNING})`,
-  // One already claimed keeps the account that claimed it. An older account at another provider, or with a newer
-  // one beside it, goes. If it is theirs after all, it is linked again when they sign in with it.
+  // One already claimed keeps the account that claimed it. An older account at another provider than the
+  // invitation's goes to a removed record of its own, so it stays out.
+  `INSERT INTO auth_users (id, status, created_at, updated_at)
+    SELECT id || '-1', 'removed', created_at, updated_at FROM auth_users WHERE id IN (SELECT user_id FROM (${MOVED}))`,
+  `UPDATE auth_identities SET user_id = user_id || '-1' WHERE id IN (SELECT id FROM (${MOVED}))`,
+  // Two accounts at the invitation's provider can also both be theirs, which can't be told, so the older is only
+  // unlinked. It is linked again at a sign-in with the invited address, and is a stranger with any other.
   `DELETE FROM auth_identities AS old WHERE EXISTS (
     SELECT 1 FROM auth_users u JOIN invitation_issuers v ON v.user_id = u.id
     WHERE u.id = old.user_id AND u.status IN ('active', 'disabled') AND old.created_at < u.updated_at
-      AND (old.issuer <> v.issuer OR EXISTS (SELECT 1 FROM auth_identities n
-        WHERE n.user_id = u.id AND n.issuer = v.issuer AND n.created_at > old.created_at)))`
+      AND old.issuer = v.issuer AND EXISTS (SELECT 1 FROM auth_identities n
+        WHERE n.user_id = u.id AND n.issuer = v.issuer AND n.created_at > old.created_at))`
 ]
 
 export const MIGRATIONS: ReadonlyArray<ReadonlyArray<string>> = [INITIAL, TOOLS, SECRET_STORAGE, TOOL_CHECKS, PEOPLE]

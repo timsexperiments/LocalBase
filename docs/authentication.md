@@ -252,7 +252,8 @@ permission, including default, email, and email-domain roles. Enable or remove
 users with `access users enable`, `access users disable`, and `access users remove`.
 
 LocalBase compares addresses without regard to capitals from A to Z. Any other
-letter must be exactly the one you entered.
+letter must be exactly the one stored, which `access users list` and
+`access policy show` print.
 
 ### When someone leaves
 
@@ -281,7 +282,9 @@ in through a binding or the default role. They can sign in again. Disabling
 someone ends their sessions too.
 
 With Cloudflare Access the session is Cloudflare's, so revoke it there as well.
-LocalBase refuses a removed or disabled person at once in any case.
+LocalBase refuses a removed or disabled person at once in any case. If the
+address goes to someone else, end the old session at Cloudflare **before** you
+invite it again: until it ends, that session could claim the new invitation.
 
 A binding or invitation made before any provider was configured names none, and
 grants nothing until it does. With one provider configured, the next start gives

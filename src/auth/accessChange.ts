@@ -43,7 +43,7 @@ import { preparePolicy, ProviderNotConfiguredError, testPolicy } from "./policyP
 import { clearPolicy, loadPolicy } from "./policyStore.ts"
 import { agedRoles } from "./roleAge.ts"
 import { sendInvitation } from "./userPlans.ts"
-import { listUsers, signedIn, signOutPerson, userValue } from "./users.ts"
+import { listUsers, signedIn, signedInAs, signOutPerson, userValue } from "./users.ts"
 import { text, maybe, flag } from "../shared/schema.ts"
 
 /** An access management request. */
@@ -140,8 +140,6 @@ export const prepareAccessChange = (
     case "disable-user":
     case "remove-user":
       return g.checkUser(holds, req.email)
-    case "sign-out-user":
-      return g.checkSignOut(holds, req.email)
     case "apply-policy": {
       // With no provider there is nothing to bind: after the caller's own check below, the answer is
       // that one is needed first.
@@ -296,8 +294,12 @@ const changeUser = (change: Change, action: UserAction) =>
     return done({ keysLeft: { count: keys.length, ...listed, unknownMaker: unknown }, user: userValue(user) })
   })
 
-const signOutUser = ({ ctx, req }: Change) =>
+const signOutUser = ({ ctx, req, holds, current }: Change) =>
   Effect.gen(function* () {
+    const guard = yield* loadGuard(ctx.store, current).pipe(orUnavailable(SERVICE))
+    const accounts = yield* signedInAs(ctx.store, req.email)
+    const past = guard.checkSignOut(holds, req.email, accounts)
+    if (past !== undefined) return yield* refusedBy(past)
     const { ended, user } = yield* signOutPerson(ctx.store, req.email)
     if (ended === 0) yield* unchanged
     return done({ sessionsEnded: ended, ...(user === undefined ? {} : { user: userValue(user) }) })

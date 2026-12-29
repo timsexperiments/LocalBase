@@ -129,21 +129,40 @@ const validRoles = (roles: ReadonlyArray<string>): boolean => {
 }
 
 /**
- * Ends a person's sessions and unused email link, and says how many sessions. Theirs are those of an account
- * linked to them (userId), of their email links, and of any account with their address that isn't someone else's.
+ * The sessions of a person: those of an account linked to them (their record's id is ?1), of their email links, and
+ * of any account with their address (?2) that isn't someone else's.
  */
-const endSessions = Effect.fnUntraced(function* (sql: Sql, userId: string, email: string) {
-  yield* exec(sql, `DELETE FROM auth_magic_link_tokens WHERE user_id = ?`, userId)
-  // SQLite's LOWER is toLower: A to Z only.
-  return yield* exec(
-    sql,
-    `DELETE FROM auth_browser_sessions AS s WHERE s.subject = ?1
+// SQLite's LOWER is toLower: A to Z only.
+const THEIR_SESSIONS = `FROM auth_browser_sessions AS s WHERE s.subject = ?1
 		OR EXISTS (SELECT 1 FROM auth_identities i WHERE i.issuer = s.issuer AND i.subject = s.subject AND i.user_id = ?1)
 		OR LOWER(s.verified_email) = ?2 AND NOT EXISTS (SELECT 1 FROM auth_identities i JOIN auth_users u ON u.id = i.user_id
-			WHERE i.issuer = s.issuer AND i.subject = s.subject AND u.status <> 'removed')`,
-    userId,
+			WHERE i.issuer = s.issuer AND i.subject = s.subject AND u.status <> 'removed')`
+
+/** Ends a person's sessions and unused email link, and says how many sessions. */
+const endSessions = Effect.fnUntraced(function* (sql: Sql, userId: string, email: string) {
+  yield* exec(sql, `DELETE FROM auth_magic_link_tokens WHERE user_id = ?`, userId)
+  return yield* exec(sql, `DELETE ${THEIR_SESSIONS}`, userId, email)
+})
+
+/** The accounts that signing out this address signs out. */
+export const signedInAs = Effect.fnUntraced(function* (db: Db, rawEmail: string) {
+  const email = validEmail(rawEmail)
+  const row = (yield* query(db.sql, `SELECT user_id FROM auth_user_emails WHERE email = ?`, email))[0]
+  const id = row === undefined ? "" : yield* scanString(row, "user_id", 0)
+  const out: Array<Identity> = []
+  for (const r of yield* query(
+    db.sql,
+    `SELECT DISTINCT s.issuer, s.subject, s.verified_email ${THEIR_SESSIONS}`,
+    id,
     email
-  )
+  )) {
+    out.push({
+      issuer: yield* scanString(r, "issuer", 0),
+      subject: yield* scanString(r, "subject", 1),
+      verifiedEmail: scanNullString(r, "verified_email") ?? ""
+    })
+  }
+  return out
 })
 
 /** Signs out everyone who signed in as this address, with a record here or without. */
