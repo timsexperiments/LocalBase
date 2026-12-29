@@ -8,7 +8,14 @@ import { dirname, join } from "node:path"
 import { lockAs } from "../../src/root/lock.ts"
 import { defaultRoot, Root } from "../../src/root/root.ts"
 import { UnsafeFileError } from "../../src/safefile/safefile.ts"
-import { type CommandResult, executable, Manager, MANAGER_TIMEOUT_MS, waitStopped } from "../../src/service/manager.ts"
+import {
+  type CommandResult,
+  executable,
+  Manager,
+  MANAGER_TIMEOUT_MS,
+  SYSTEMD,
+  waitStopped
+} from "../../src/service/manager.ts"
 import {
   installedInvocation,
   lastingPath,
@@ -37,7 +44,8 @@ import {
   ownedRootAt,
   recordingProxy,
   resetEnv,
-  tempDir
+  tempDir,
+  writeOwner
 } from "./helpers.ts"
 
 const undo = cleanupStack()
@@ -289,7 +297,7 @@ describe("removing a service", () => {
 describe("a stop that the system's manager doesn't answer", () => {
   const TIMED_OUT = "launchctl didn't answer within 45 seconds. This computer may be very busy."
   /** launchd with the service running, until it's asked for the step that fails. */
-  const busy = (fails: string, after: "running" | "gone" | "silent") => {
+  const busy = (fails: string, after: "running" | "gone" | "silent", onFail = () => {}) => {
     let failed = false
     return new Manager((argv) =>
       Effect.suspend(() => {
@@ -298,6 +306,7 @@ describe("a stop that the system's manager doesn't answer", () => {
         if (failed && after === "silent") return timeout
         if (command.includes(fails) && !failed) {
           failed = true
+          onFail()
           return timeout
         }
         const gone = failed && after === "gone"
@@ -319,6 +328,20 @@ describe("a stop that the system's manager doesn't answer", () => {
     ["bootout", "silent", "Whether the service still runs isn't known. To see: local-base status"]
   ] as const)("at %s, says what became of the service: %s", async (step, after, said) => {
     expect(await messageOf(busy(step, after).stopWithin(await newRoot()))).toStartWith(`${TIMED_OUT} ${said}`)
+  })
+
+  test.skipIf(process.platform !== "darwin")("isn't called a stop while the gateway still runs", async () => {
+    const r = await newRoot()
+    const unloaded = busy("bootout", "gone", () => writeOwner(r, "127.0.0.1", 1))
+    expect(await messageOf(unloaded.stopWithin(r))).toBe(
+      `${TIMED_OUT} The service is unloaded, but its gateway (process ${process.pid}) is still running. It may be finishing: look again with local-base status`
+    )
+  })
+
+  test.skipIf(!fs.existsSync(SYSTEMD))("is reported as that, not as a missing systemd", async () => {
+    const problem = "systemctl didn't answer within 45 seconds."
+    const silent = new Manager(() => Effect.fail(new ServiceError({ message: problem })))
+    expect(await messageOf(silent.stopWithin(await newRoot()))).toStartWith(problem)
   })
 
   test("is given longer than the service's own definition gives the gateway to stop", async () => {

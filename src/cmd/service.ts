@@ -7,6 +7,7 @@ import { loadAccess } from "../auth/access.ts"
 import type { Ctx } from "../cli/cli.ts"
 import * as lease from "../lease/lease.ts"
 import { struct } from "../shared/json.ts"
+import { whileWaiting } from "../shared/waiting.ts"
 import { describeOutage, type LogOutage } from "../obs/sink.ts"
 import { Manager } from "../service/manager.ts"
 import type { Inspection } from "../service/status.ts"
@@ -116,7 +117,14 @@ const managed = (restart: boolean) =>
       }
       if (restart) yield* sayIfInstalled(c, e.root.dir, "This restarts the installed LocalBase service.")
       const manager = yield* Manager.make
-      yield* e.audit.serviceChange(restart ? "restarted" : "started", manager.start(e.root, restart, installMissing))
+      yield* e.audit.serviceChange(
+        restart ? "restarted" : "started",
+        whileWaiting(
+          (line) => c.error`${line}`,
+          "the service to " + (restart ? "restart" : "start"),
+          manager.start(e.root, restart, installMissing)
+        )
+      )
       yield* Effect.ignore(manager.waitReady(e.root, READY_WAIT_MS))
       const inn = yield* manager.inspect(e.root, true)
       if (inn.service.state !== "running" && inn.service.state !== "starting") {
@@ -155,7 +163,10 @@ export const serviceCommands = (): Array<Cmd> => [
       Effect.gen(function* () {
         yield* sayIfInstalled(c, e.root.dir, "This stops the installed LocalBase service.")
         const manager = yield* Manager.make
-        const stopped = yield* e.audit.serviceChange("stopped", manager.stop(e.root))
+        const stopped = yield* e.audit.serviceChange(
+          "stopped",
+          whileWaiting((line) => c.error`${line}`, "the service to stop", manager.stop(e.root))
+        )
         c.info`Stopped and disabled LocalBase service managed by ${stopped.service.manager}.`
         return inspectionJSON(stopped)
       })

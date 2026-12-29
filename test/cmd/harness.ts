@@ -22,7 +22,8 @@ import { dirname, join } from "node:path"
 import { app } from "../../src/cmd/app.ts"
 import { TestHost } from "../../src/cmd/env.ts"
 import { GIB } from "../../src/memory/estimate.ts"
-import { processStart } from "../../src/runtime/alive.ts"
+import { holds, tryLock } from "../../src/lease/lock.ts"
+import { gatewayPaths } from "../../src/root/lock.ts"
 import * as Store from "../../src/store/store.ts"
 import type { HostProvider, Snapshot } from "../../src/memory/host.ts"
 import { cleanupStack, removeDir, tempDir } from "../fixture.ts"
@@ -161,17 +162,17 @@ export const serve = (handler: (req: Request) => Response | Promise<Response>) =
   return { port: server.port ?? 0, url: `http://127.0.0.1:${server.port}`, stop: () => void server.stop(true) }
 }
 
-/** Records a gateway, alive (this process), as the root's owner. */
+/** Holds the root's gateway lock as a gateway would, for as long as this process runs. */
 export const writeOwner = (rootDir: string, port: number, over: Record<string, unknown> = {}) => {
-  const lock = join(rootDir, "runtime", "gateway.lock")
-  mkdirSync(lock, { recursive: true, mode: 0o700 })
+  const { runtime, lock, record } = gatewayPaths(rootDir)
+  mkdirSync(runtime, { recursive: true, mode: 0o700 })
+  if (!holds(lock) && !tryLock(lock)) throw new Error("the gateway lock is taken")
   const owner = {
     version: 2,
     instanceId: "id",
     root: rootDir,
     rootHash: "hash",
     pid: process.pid,
-    processStart: processStart(process.pid),
     startedAt: "2026-01-01T00:00:00Z",
     host: "127.0.0.1",
     port,
@@ -179,7 +180,7 @@ export const writeOwner = (rootDir: string, port: number, over: Record<string, u
     secrets: 1,
     ...over
   }
-  writeFileSync(join(lock, "owner.json"), JSON.stringify(owner), { mode: 0o600 })
+  writeFileSync(record, JSON.stringify(owner), { mode: 0o600 })
 }
 
 type Route = (req: Request) => unknown

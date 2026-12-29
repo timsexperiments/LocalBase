@@ -207,7 +207,7 @@ test("a stop ends the backend, writes what was counted and lets the root go", as
   const pid = /^llm-(\d+)\.json$/.exec(record ?? "")?.[1]
   expect(alive(pid)).toBe(true)
   expect(await g.stop()).toBe(0)
-  expect([alive(pid), backends(g), existsSync(join(g.root, "runtime", "gateway.lock"))]).toEqual([false, [], false])
+  expect([alive(pid), backends(g), existsSync(join(g.root, "runtime", "gateway.json"))]).toEqual([false, [], false])
   expect(g.query("SELECT SUM(requests) AS requests FROM usage_hourly")).toEqual({ requests: 1 })
   expect(g.events("gateway.stopping")[0]?.message).toBe("Shutting down on terminated.")
   expect(g.events("audit.local-login-issued").length).toBe(1)

@@ -108,9 +108,12 @@ export const systemRunner =
     )
   }
 
+/** Exists where systemd runs. */
+export const SYSTEMD = "/run/systemd/system"
+
 /** What to do when systemctl can't reach this user's manager. */
 const systemdUnavailable = (): string =>
-  fs.existsSync("/run/systemd/system")
+  fs.existsSync(SYSTEMD)
     ? `The systemd user manager for this account isn't running. Sign in as this user directly, not through su or sudo, or run "sudo loginctl enable-linger $USER", then try again. To run without a service: local-base serve`
     : "This system doesn't run systemd, so there is no service to manage. Run LocalBase in the foreground, or from whatever starts your programs: local-base serve"
 
@@ -182,16 +185,14 @@ export const waitStopped = Effect.fnUntraced(function* (
     // asking for proof would take a gateway still shutting down for one gone.
     const { state } = ownerState(r)
     const survivors: Array<string> = []
-    if (state !== "active") {
+    const gone = state !== "active" && state !== "unknown"
+    if (gone) {
       for (const p of ports) if (yield* listening(p)) survivors.push(String(p))
     }
-    if (state !== "active" && survivors.length === 0) return
+    if (gone && survivors.length === 0) return
     if (Date.now() > deadline) {
       return yield* new StillRunningError({
-        message:
-          state === "active"
-            ? "the gateway did not stop"
-            : "something still listens on backend port " + survivors.join(", ")
+        message: gone ? "something still listens on backend port " + survivors.join(", ") : "the gateway did not stop"
       })
     }
     yield* sleep(200)
@@ -316,6 +317,7 @@ export class Manager {
           "--no-pager"
         )
       )
+      if (shown._tag === "Failure" && fs.existsSync(SYSTEMD)) return yield* shown.failure
       if (shown._tag === "Failure" || shown.success.code !== 0) {
         return yield* new ServiceError({ message: systemdUnavailable() })
       }
@@ -416,7 +418,7 @@ export class Manager {
       yield* assertControllable(r, m, token, "stop")
       yield* Effect.ignore(clearStale(r))
       const { state, owner: o } = yield* verifiedOwnerState(r)
-      const obs = yield* g.sayingWhatBecame(m, alsoDisable, g.observe(m))
+      const obs = yield* g.sayingWhatBecame(r, m, alsoDisable, g.observe(m))
       if (
         (state === "active" || state === "unknown") &&
         o !== undefined &&
@@ -428,21 +430,21 @@ export class Manager {
           message: `Cannot stop LocalBase for ${r.dir}: the recorded managed gateway is not controlled by the current ${m.manager} instance. No process was signaled.`
         })
       }
-      yield* g.sayingWhatBecame(m, alsoDisable, Effect.andThen(g.stopManager(m, alsoDisable), waitOwnerGone(r)))
+      yield* g.sayingWhatBecame(r, m, alsoDisable, Effect.andThen(g.stopManager(m, alsoDisable), waitOwnerGone(r)))
     })
   }
 
   /** A step of stopping a service that, if it fails, says what state the service is in then. */
-  private sayingWhatBecame<A>(m: Metadata, alsoDisable: boolean, step: Effect.Effect<A, ServiceError>) {
+  private sayingWhatBecame<A>(r: Root, m: Metadata, alsoDisable: boolean, step: Effect.Effect<A, ServiceError>) {
     return Effect.catch(step, (e) =>
-      Effect.flatMap(this.afterFailedStop(m, alsoDisable), (now) =>
+      Effect.flatMap(this.afterFailedStop(r, m, alsoDisable), (now) =>
         Effect.fail(new ServiceError({ message: `${e.message} ${now}` }))
       )
     )
   }
 
   /** What became of a service whose stop failed. */
-  private afterFailedStop(m: Metadata, alsoDisable: boolean): Effect.Effect<string> {
+  private afterFailedStop(r: Root, m: Metadata, alsoDisable: boolean): Effect.Effect<string> {
     return this.observe(m).pipe(
       Effect.timeout(Duration.millis(LOOK_MS)),
       Effect.match({
@@ -450,6 +452,11 @@ export class Manager {
         onSuccess: (o) => {
           if (o.stopping) return "The service is still stopping. To see when it has: local-base status"
           if (!stopped(o, m)) return `The service is still ${o.active ? "running" : "loaded"}. Try again.`
+          const { state, owner } = ownerState(r)
+          if (state === "active" || state === "unknown") {
+            const pid = owner === undefined ? "" : ` (process ${owner.pid})`
+            return `The service is unloaded, but its gateway${pid} is still running. It may be finishing: look again with local-base status`
+          }
           return alsoDisable && o.enabled !== false
             ? "The service has stopped, but isn't disabled, so it may start again at the next login. Run it again: local-base stop"
             : "The service has stopped."
