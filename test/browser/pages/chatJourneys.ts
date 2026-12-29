@@ -460,6 +460,40 @@ const STORAGE: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "a reply of endless quotes, or one that can't be shown at all, takes neither its chat nor the list with it",
+    run: async ({ tab }) => {
+      await keepChats(tab, true)
+      const id = crypto.randomUUID()
+      const chat = savedChat(id, "Endless quotes", "Go deep")
+      const reply = { id: `${id}-2`, role: "assistant", text: `${">".repeat(10_000)} the bottom` }
+      const good = { id: `${id}-3`, role: "assistant", text: "All is well" }
+      await tab.evaluate(putSaved({ ...chat, messages: [...chat.messages, reply, good] }))
+      const whole = `(() => {
+        const said = document.querySelector("[data-messages]").textContent;
+        return said.includes("Go deep") && said.includes("the bottom") && said.includes("All is well") && !!${chatRow("Endless quotes")};
+      })()`
+      await tab.open(`/app/chat?conversation=${id}`)
+      await tab.until("the chat and its row", whole)
+      // Whatever else may go wrong with one reply.
+      const repair = await tab.beforeEachPage(
+        `{ const make = document.createElement; document.createElement = function (tag) {
+          if (tag === "blockquote" || tag === "details") throw new RangeError("Broken for a test.");
+          return make.apply(this, arguments);
+        }; }`
+      )
+      try {
+        await tab.open(`/app/chat?conversation=${id}`)
+        await tab.until("the words of a reply that can't be shown", whole)
+      } finally {
+        await repair()
+      }
+      await openNewChat(tab)
+      await sendMessage(tab, `fake:reply ${">".repeat(3000)} live`)
+      await tab.until("the new reply", `(${replyIncludes("live")}) && !(${IS_SENDING})`)
+      await keepChats(tab, false)
+    }
+  },
+  {
     name: "a chat from a later version is left as it is, and a message sent at its address starts another",
     run: async ({ tab }) => {
       await keepChats(tab, true)

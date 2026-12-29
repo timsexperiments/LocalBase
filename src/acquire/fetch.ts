@@ -20,6 +20,7 @@ import {
   ROLE_PROJECTOR,
   TASKS,
   validate,
+  validId,
   variant
 } from "../models/model.ts"
 import { FileSystemError, openOwnedRegularScoped } from "../safefile/safefile.ts"
@@ -37,7 +38,7 @@ import {
   TruncatedError
 } from "./download.ts"
 import { Budget, budgetFor, checkSpace, pruneStaging } from "./limits.ts"
-import { importedDir, type Plan, progress as progressOf, type ReportProgress, stagingDir } from "./plan.ts"
+import { checkNames, importedDir, type Plan, progress as progressOf, type ReportProgress, stagingDir } from "./plan.ts"
 import { AcquireError, redactorFor } from "./profiles.ts"
 
 /** What a person is told, in Progress.note. */
@@ -229,6 +230,8 @@ export const fetchPlan = Effect.fn("import.fetch")(function* (
     return yield* fail(`the source does not say what the model does; choose a task (${TASKS.join(", ")})`)
   }
   if (!TASKS.includes(p.task)) return yield* fail(`unknown task ${quoted(p.task)}`)
+  if (!validId(p.id)) return yield* fail(`${quoted(p.id)} is not a model id`)
+  yield* checkNames(p)
   const dest = importedDir(rootDir, p.id)
   if (fs.existsSync(dest)) return yield* fail(`a model with id ${p.id} is already imported; choose another id`)
   const staging = stagingDir(rootDir, p)

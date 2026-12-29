@@ -16,6 +16,7 @@ import type { JsonObject } from "../../structuredoutput/schema.ts"
 import * as ApiError from "../httpx/errors.ts"
 import * as hooks from "../httpx/hooks.ts"
 import { readJSON } from "../httpx/json.ts"
+import { checkEngineFields, leaveOutEngineFields } from "./engineFields.ts"
 import { CurrentRequestId, type Handler, leased } from "./handler.ts"
 import { type InferKind, relay, runtimeError } from "./relay.ts"
 import { Inference, logAdmissionRejection } from "./telemetry.ts"
@@ -81,10 +82,11 @@ const define = (o: Obj, k: string, v: unknown) =>
   Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true })
 
 /**
- * Removes no-op tool fields, anchors tool schema patterns for llama.cpp's grammar
+ * Removes no-op tool fields and those of a shared engine, anchors tool schema patterns for llama.cpp's grammar
  * converter, and turns a named tool_choice into "required" over that one tool.
  */
 export const prepareChat = (req: Obj): void => {
+  leaveOutEngineFields(req)
   const tools0 = get(req, "tools")
   if (Array.isArray(tools0) && tools0.length === 0) delete req["tools"]
   const fns = get(req, "functions")
@@ -222,6 +224,7 @@ export const chat = Effect.fnUntraced(function* (h: Handler, responses = false) 
   const req = names ? asChat(body, names) : body
   if (typeof req === "string") return yield* ApiError.badRequest(req)
   const c = validateChat(req)
+  checkEngineFields(c, req)
   if (!c.ok()) return yield* c.error()
   const model = req["model"] as string // validated
   const spec = h.opts.catalog.byId(model)
@@ -264,7 +267,7 @@ export const chat = Effect.fnUntraced(function* (h: Handler, responses = false) 
   }
   const schema = prepared.success
   const streaming = req["stream"] === true
-  const explicit = has(req, "max_tokens") || has(req, "max_completion_tokens")
+  const explicit = ["max_tokens", "max_completion_tokens", "n_predict"].some((field) => has(req, field))
   return yield* inferLLM(
     h,
     model,

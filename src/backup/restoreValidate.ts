@@ -7,7 +7,7 @@
 import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import * as fs from "node:fs"
-import { basename, join, posix } from "node:path"
+import { basename, join } from "node:path"
 import { loadProfiles } from "../acquire/profiles.ts"
 import { loadAccess } from "../auth/access.ts"
 import { loadEmail } from "../auth/email.ts"
@@ -19,6 +19,7 @@ import { loadRoot as loadCatalogRoot } from "../catalog/feed.ts"
 import { validateModels } from "../conf/conf.ts"
 import { compareBytes } from "../shared/order.ts"
 import { decodeModel, validate as validateModel } from "../models/model.ts"
+import { NAMES_HERE } from "../shared/fileName.ts"
 import { backendHost } from "../runtime/plan.ts"
 import { plain } from "../secrets/vault.ts"
 import * as Store from "../store/store.ts"
@@ -291,10 +292,6 @@ const checkVoices = (dir: string, sql: SqlClient.SqlClient) =>
     }
   })
 
-/** Whether a name stays inside its directory, for a name with no separators in it. */
-const isLocal = (name: string): boolean =>
-  name !== "" && !name.startsWith("/") && posix.normalize(name) !== ".." && !posix.normalize(name).startsWith("../")
-
 /**
  * Validates rows that the file validators don't reach: a definition is JSON that names files and where they
  * come from.
@@ -312,15 +309,12 @@ const checkImported = (sql: SqlClient.SqlClient) =>
       if (m.id !== row.id) {
         return yield* refuse("The imported model %q in this backup has a definition for %q.", row.id, m.id)
       }
-      const problem = validateModel(m)
+      const problem = validateModel(m, NAMES_HERE)
       if (problem !== undefined) {
         return yield* refuse("The imported model %q in this backup is not valid: %v", row.id, problem)
       }
       for (const v of m.variants) {
         for (const a of v.artifacts) {
-          if (!isLocal(a.filename) || /[/\\]/.test(a.filename)) {
-            return yield* refuse("The imported model %q in this backup names an unsafe file: %q.", row.id, a.filename)
-          }
           if (a.source.kind === "local") out.push({ model: m.id, kind: "reads this path", where: a.source.path })
           else if (a.source.kind === "url") out.push({ model: m.id, kind: "downloads from", where: a.source.url })
         }

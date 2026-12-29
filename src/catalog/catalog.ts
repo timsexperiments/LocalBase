@@ -31,6 +31,7 @@ import {
   type Unsupported,
   userControlled
 } from "./spec.ts"
+import { NAMES_HERE } from "../shared/fileName.ts"
 import { isObject } from "../shared/guards.ts"
 import { compareBytes } from "../shared/order.ts"
 
@@ -246,7 +247,7 @@ const downloadIdentity = (m: JsonObject): string => {
  * it joined the catalog. The built-in entry then applies as shipped.
  */
 const supersededByBuiltIn = (builtIn: JsonObject, user: JsonObject): boolean =>
-  Result.isSuccess(decodeStrict(user)) && downloadIdentity(builtIn) === downloadIdentity(user)
+  Result.isSuccess(decodeStrict(user, NAMES_HERE)) && downloadIdentity(builtIn) === downloadIdentity(user)
 
 const modelIdOf = (m: JsonObject): string | undefined => {
   const id = m["modelId"]
@@ -371,7 +372,7 @@ export const composeLayers = (
       }
       merged[k] = v
     }
-    const decoded = decodeStrict(merged)
+    const decoded = decodeStrict(merged, NAMES_HERE)
     if (Result.isFailure(decoded)) {
       const prefix = base !== undefined ? "The patched entry is invalid: " : "The entry is invalid: "
       report(id, prefix + decoded.failure.message)
@@ -396,7 +397,7 @@ export const composeLayers = (
   for (const id of ids) {
     const e = entries.get(id)
     if (e === undefined) continue
-    const decoded = decodeStrict(e.raw)
+    const decoded = decodeStrict(e.raw, NAMES_HERE)
     if (Result.isFailure(decoded)) {
       return Result.fail(new CatalogLoadError({ message: `catalog entry ${id}: ${decoded.failure.message}` }))
     }

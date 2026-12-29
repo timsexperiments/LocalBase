@@ -9,6 +9,7 @@ import { dirname, isAbsolute, join, posix, relative, sep } from "node:path"
 import { Readable, Transform } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import * as zlib from "node:zlib"
+import { isPlainName } from "../shared/fileName.ts"
 import { failure, type RuntimeError } from "./errors.ts"
 
 const BLOCK = 512
@@ -119,13 +120,7 @@ export const safeTarget = (dir: string, name: string, strip: number): string | u
   const parts = clean.split("/")
   if (parts.length <= strip) return undefined
   const rel = posix.join(...parts.slice(strip))
-  if (
-    process.platform === "win32" &&
-    rel
-      .split("/")
-      .some((p) => p.includes(":") || /[ .]$/.test(p) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(p))
-  )
-    return undefined
+  if (process.platform === "win32" && !rel.split("/").every(isPlainName)) return undefined
   if (rel === "." || rel.startsWith("../") || rel === ".." || posix.isAbsolute(clean)) return undefined
   return join(dir, ...rel.split("/"))
 }

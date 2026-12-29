@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** One catalog model and its runtime profiles. Entries are decoded strictly: an unknown field is an error. */
 import { Data, Effect, Result, Schema } from "effect"
+import { badName, NEW_NAMES, type NameRules } from "../shared/fileName.ts"
 import { isObject } from "../shared/guards.ts"
 import { describeSchemaError } from "../shared/schema.ts"
 import { quoted } from "../termsafe/termsafe.ts"
@@ -185,23 +186,31 @@ export const LAUNCH_SHAPED: ReadonlySet<string> = new Set([
 
 export class SpecDecodeError extends Data.TaggedError("SpecDecodeError")<{ readonly message: string }> {}
 
-const isUnsafeFilename = (name: string) =>
-  name === "" || name.includes("/") || name.includes("\\") || name === "." || name === ".."
+/** The files that an entry's settings name, beside its artifacts. */
+const namedFiles = ({ ttsRuntime: tts, imageRuntime, imageLaunchOptions, videoRuntime }: SpecFields) => {
+  const video = videoRuntime?.artifacts
+  return [
+    ...[tts?.projectorArtifactFilename, imageLaunchOptions?.lora?.artifactFilename],
+    ...[...(tts?.referenceVoices ?? []), ...(tts?.voices ?? [])].map((v) => v.artifactFilename),
+    ...Object.values(imageRuntime?.artifacts ?? {}),
+    ...[video?.diffusionModel, video?.textEncoder, video?.decoder.artifactFilename, video?.audioEncoder]
+  ].filter((name): name is string => name !== undefined && name !== "")
+}
 
 const KINDS = new Set(["llm", "stt", "tts", "image", "video"])
 
 /** The rules a well-typed entry must also keep. */
-const problem = (s: SpecFields): string | undefined => {
+const problem = (s: SpecFields, rules: NameRules): string | undefined => {
   if (s.modelId === "") return "modelId is required"
   if (!KINDS.has(s.kind)) return `kind ${quoted(s.kind)} is invalid`
   if (s.artifacts.length === 0) return "artifacts must not be empty"
   if (s.inputModalities.length === 0 || s.outputModalities.length === 0) return "modalities must not be empty"
   let primaries = 0
-  const names = new Set<string>()
+  const unsafe = [...s.artifacts.map((a) => a.filename), ...namedFiles(s)].find((name) => !rules.allows(name))
+  if (unsafe !== undefined) return `artifact filename ${quoted(unsafe)} is unsafe`
+  const names = s.artifacts.map((a) => a.filename)
+  if (badName(names, rules) !== undefined) return "artifact filenames must be unique"
   for (const a of s.artifacts) {
-    if (isUnsafeFilename(a.filename)) return `artifact filename ${quoted(a.filename)} is unsafe`
-    if (names.has(a.filename)) return "artifact filenames must be unique"
-    names.add(a.filename)
     if (a.role === "primary") primaries++
   }
   if (primaries !== 1) return "exactly one primary artifact is required"
@@ -212,8 +221,8 @@ const NO_PROVENANCE: Provenance = { trust: "", origin: "", tier: "", layerPath: 
 
 const decodeFields = Schema.decodeUnknownResult(SpecSchema, { onExcessProperty: "error" })
 
-/** An entry's top-level fields as a validated spec. */
-export const decodeStrict = (raw: unknown): Result.Result<Spec, SpecDecodeError> => {
+/** An entry's top-level fields as a validated spec. A model that is already here is held to NAMES_HERE. */
+export const decodeStrict = (raw: unknown, rules: NameRules = NEW_NAMES): Result.Result<Spec, SpecDecodeError> => {
   const fail = (message: string) => Result.fail(new SpecDecodeError({ message }))
   const decoded = decodeFields(raw)
   if (Result.isFailure(decoded)) return fail(describeSchemaError(decoded.failure))
@@ -222,7 +231,7 @@ export const decodeStrict = (raw: unknown): Result.Result<Spec, SpecDecodeError>
     qualificationState: decoded.success.qualificationState || "qualified",
     capabilities: decoded.success.capabilities.map((c) => (typeof c === "string" ? { id: c, source: "declared" } : c))
   }
-  const why = problem(fields)
+  const why = problem(fields, rules)
   return why === undefined ? Result.succeed({ ...fields, ...NO_PROVENANCE }) : fail(why)
 }
 

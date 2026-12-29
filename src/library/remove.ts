@@ -13,6 +13,7 @@ import type { Spec } from "../catalog/spec.ts"
 import { canBeDefaultLlm, ineligible } from "../conf/conf.ts"
 import { OperationBusyError, withOperation } from "../lease/lease.ts"
 import { modelKind, validId } from "../models/model.ts"
+import { NAMES_HERE } from "../shared/fileName.ts"
 import { BusyError, NotLoadedError } from "../runtime/errors.ts"
 import type { Actor } from "../shared/changeLog.ts"
 import { type Refused, refused, Unavailable } from "../shared/refusal.ts"
@@ -174,7 +175,12 @@ const bytesUnder = (dir: string): number => {
 
 /** What deleting an import frees. Its folder holds copies: a file imported from this computer stays where it was. */
 export const importBytes = (rootDir: string, e: Entry): Checked<number> => {
-  if (!e.imported || !validId(e.model.id) || e.dir !== importedDir(rootDir, e.model.id) || !ownFolder(rootDir, e.dir)) {
+  if (
+    !e.imported ||
+    !validId(e.model.id, NAMES_HERE) ||
+    e.dir !== importedDir(rootDir, e.model.id) ||
+    !ownFolder(rootDir, e.dir)
+  ) {
     return Result.fail(refused(409, "unsafe_path", "This model's folder isn't one LocalBase made, so it stays."))
   }
   return Result.try({

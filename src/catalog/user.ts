@@ -5,6 +5,7 @@ import { Data, Effect, Result } from "effect"
 import * as fs from "node:fs"
 import { dirname, join, sep } from "node:path"
 import { FileSystemError, writePrivateChecked } from "../safefile/safefile.ts"
+import { NAMES_HERE, NEW_NAMES, type NameRules } from "../shared/fileName.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import type { Catalog } from "./catalog.ts"
 import { decodeStrict, type Spec } from "./spec.ts"
@@ -19,9 +20,14 @@ export class UnsafeEntryNameError extends Data.TaggedError("UnsafeEntryNameError
 const SAFE_FILENAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
 /** `<root>/catalog.d/<modelId>.json` for a safe id. */
-export const userEntryPath = (rootDir: string, modelId: string): Result.Result<string, UnsafeEntryNameError> => {
+export const userEntryPath = (
+  rootDir: string,
+  modelId: string,
+  rules: NameRules = NEW_NAMES
+): Result.Result<string, UnsafeEntryNameError> => {
   const name = modelId + ".json"
-  if (!SAFE_FILENAME_RE.test(name) || name.includes("..")) return Result.fail(new UnsafeEntryNameError({ name }))
+  if (!SAFE_FILENAME_RE.test(name) || name.includes("..") || !rules.allows(name))
+    return Result.fail(new UnsafeEntryNameError({ name }))
   return Result.succeed(join(rootDir, "catalog.d", name))
 }
 
@@ -48,7 +54,7 @@ export const removeUserEntry = Effect.fnUntraced(function* (rootDir: string, cat
   if (s !== undefined && s.tier === "user" && s.layerPath.startsWith(dir + sep)) path = s.layerPath
   if (path === "") {
     // A skipped (invalid) file named after the model can still be removed.
-    const candidate = userEntryPath(rootDir, modelId)
+    const candidate = userEntryPath(rootDir, modelId, NAMES_HERE)
     if (Result.isSuccess(candidate)) {
       try {
         if (fs.lstatSync(candidate.success).isFile()) path = candidate.success
