@@ -34,7 +34,7 @@ export const TASKS: Readonly<Record<string, (s: Spec) => boolean>> = {
 
 /** Two files of the same weights. The catalog lists the one to prefer first, which isn't always the larger. */
 const sameWeights = (a: Spec, b: Spec | undefined) =>
-  a.family === b?.family && a.version === b.version && a.size === b.size
+  a.family === b?.family && a.version === b.version && a.size === b.size && !doesMoreThan(a, b)
 
 /** The named model can't do the task. */
 export class UnsuitableModelError extends Data.TaggedError("UnsuitableModelError")<{ readonly message: string }> {}
