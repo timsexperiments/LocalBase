@@ -120,6 +120,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 | [MiniT2I](https://github.com/Hope7Happiness/minit2i-torch) | sd-server | MIT | Copyright (c) 2026 MiniT2I contributors |
 | [SeFi-Image](https://github.com/jmliu206/SeFi-Image) | sd-server | MIT | Copyright (c) 2026 SeFi-Image Authors |
 | [PyTorch](https://github.com/pytorch/pytorch) | sd-server | [BSD-3-Clause](#pytorch-license) | With its license text |
+| [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) | sd-server | [BSD-3-Clause](#real-esrgan-license) | Copyright (c) 2021, Xintao Wang |
 | [SentencePiece](https://github.com/google/sentencepiece) | sd-server | Apache-2.0 | Google Inc. |
 | [Ideogram 4](https://github.com/ideogram-oss/ideogram4), [diff-sampler](https://github.com/zju-pi/diff-sampler), [FLUX](https://github.com/black-forest-labs/flux) and [FLUX.2](https://github.com/black-forest-labs/flux2) schedulers | sd-server | Apache-2.0 | Their authors |
 | Model code, tensor names and caching that follow [diffusers](https://github.com/huggingface/diffusers), [transformers](https://github.com/huggingface/transformers), [tokenizers](https://github.com/huggingface/tokenizers), [Lumina-Image 2.0](https://github.com/Alpha-VLLM/Lumina-Image-2.0), [BasicSR](https://github.com/XPixelGroup/BasicSR), [cache-dit](https://github.com/vipshop/cache-dit), [PuLID](https://github.com/ToTheBeginning/PuLID), [PiD](https://github.com/nv-tlabs/PiD), [SenseNova-U1](https://github.com/OpenSenseNova/SenseNova-U1), [alias-free-torch](https://github.com/junjun3518/alias-free-torch), [LTX-2](https://github.com/Lightricks/LTX-2), [Wan2.2](https://github.com/Wan-Video/Wan2.2), [Qwen-Image](https://github.com/QwenLM/Qwen-Image), [Krea 2](https://github.com/krea-ai/krea-2), [Boogu-Image](https://github.com/boogu-project/Boogu-Image), [ERNIE-Image](https://github.com/baidu/ERNIE-Image), [LingBot-Video](https://github.com/Robbyant/lingbot-video), [AnimateDiff](https://github.com/guoyww/AnimateDiff), [IP-Adapter](https://github.com/tencent-ailab/IP-Adapter), [PhotoMaker](https://github.com/TencentARC/PhotoMaker) and the audio and video VAE files of [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) | sd-server | Apache-2.0 | Their authors |
@@ -183,6 +184,36 @@ THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM,OUT OF OR IN CONNECTION WITH THE MATERIALS OR THE USE OR OTHER DEALINGS
 IN THE MATERIALS.
+
+### Real-ESRGAN license
+
+Copyright (c) 2021, Xintao Wang
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### PyTorch license
 
