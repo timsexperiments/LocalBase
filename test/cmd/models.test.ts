@@ -9,7 +9,7 @@ import { canonical } from "../../src/root/canonical.ts"
 import { shellQuote } from "../../src/root/secure.ts"
 import { STAGE_LOCK_NAME, STAGE_PREFIX, stageParent, stageTag, tryLock } from "../../src/store/walFiles.ts"
 import { writeMoEGGUF } from "../placement/placementtest.ts"
-import { type Cli, roomyHost, run, sandbox } from "./harness.ts"
+import { type Cli, hostOf, roomyHost, run, sandbox } from "./harness.ts"
 
 const box = sandbox()
 
@@ -173,6 +173,17 @@ test("a Hub model is previewed without a root, and added only at the revision re
   expect(existsSync(added)).toBe(false)
   await cli.ok(`${add} --expect-revision ${SHA}`)
   expect(existsSync(added)).toBe(true)
+})
+
+test("a search preview judges the fit with the saved memory reserve", async () => {
+  fakeHub()
+  const cli = (await box.root()).on(hostOf(32))
+  const verdict = async () => (await cli.json("models search demo --preview")).results[0].preview.choices[0].fit.verdict
+  expect(await verdict()).toBe("fits")
+  await cli.store((st) =>
+    Effect.flatMap(st.loadConfig(), (c) => st.saveConfig({ ...c, systemReserve: { percent: 15, minimumGb: 30 } }))
+  )
+  expect(await verdict()).toBe("wont-fit")
 })
 
 test("an id that breaks the rule is refused before the Hub is asked", async () => {

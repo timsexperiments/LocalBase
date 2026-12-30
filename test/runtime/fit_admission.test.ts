@@ -33,6 +33,7 @@ import type { ObservedPeak } from "../../src/store/records.ts"
 import { failureOf, run } from "../effects.ts"
 import { newGGUF } from "../gguf/builder.ts"
 import { controllerOf, FakeHost, mac, pc } from "../memory/memorytest.ts"
+import { UNKNOWN_FAMILY } from "../../src/models/pictureFamily.ts"
 import { PICTURES, safetensorsHeader } from "../models/pictures.ts"
 import { tempDir } from "../tempDirs.ts"
 
@@ -241,7 +242,7 @@ const HEADERS: Readonly<Record<string, Uint8Array>> = {
 }
 
 /** The same files imported from Hugging Face. Of a chat model, only the load knows the header. */
-const importOf = (s: Spec) => {
+const importOf = (s: Spec, header = s.kind === "image" ? HEADERS[s.family] : undefined) => {
   const preview: Spec = {
     ...s,
     modelId: "mine",
@@ -251,11 +252,21 @@ const importOf = (s: Spec) => {
   const target = targetOf(s, s.kind === "image" ? "stable-diffusion.cpp-metal" : "llama.cpp-cpu", true)
   for (const { filename, expectedSizeBytes } of s.artifacts) {
     if (filename === primary(s)?.filename && catalogGeometry(s) !== undefined) continue // realLoads writes it
-    writeFileSync(join(target.dir, filename), (s.kind === "image" ? HEADERS[s.family] : undefined) ?? "")
+    writeFileSync(join(target.dir, filename), header ?? "")
     truncateSync(join(target.dir, filename), expectedSizeBytes)
   }
   return { preview, target }
 }
+
+test("a picture model whose file names no known family is judged by what its load asks for", async () => {
+  const s = catalog.byId("dreamshaper-8-lcm")!
+  const { preview, target } = importOf(s, safetensorsHeader(PICTURES.refiner))
+  const { imageLaunchOptions: _, ...added } = { ...preview, family: UNKNOWN_FAMILY }
+  for (const [, c] of computers) {
+    if (c.runs(s) === undefined) continue
+    await agrees(c, s, await run(realLoads(s, c, [], target)), fitFor(added, c.m, undefined, [], []))
+  }
+})
 
 test("a chat or picture model that is said to fit loads once it is imported", async () => {
   // A decision model's context depends on its header, so its figure before the download can be a little too low.

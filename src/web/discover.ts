@@ -18,7 +18,15 @@ import { isObject } from "../shared/guards.ts"
 import { pastedRepository } from "../hub/reference.ts"
 import { repoUrl } from "../hub/client.ts"
 import { type Room, roomDoubt, roomFor, roomWords } from "./room.ts"
-import { type CatalogRow, MISSING_FIGURES_NOTICE, catalogRows, hasChatModel, taskFilter } from "./models.ts"
+import {
+  type CatalogRow,
+  MISSING_FIGURES_NOTICE,
+  catalogRow,
+  catalogRows,
+  hasChatModel,
+  machineOf,
+  taskFilter
+} from "./models.ts"
 import { welcomeChoices, withLiveState } from "./welcome.ts"
 
 /** What Hugging Face is searched for under each filter; a kind LocalBase can't add from there is left out. */
@@ -655,10 +663,24 @@ export const discoverAdd = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   yield* u.fragment(w, "get", "discover-result", data)
 })
 
-/** Installs a catalog-feed recipe. */
+/** Why to ask before installing a catalog model, or "". */
+const recipeDoubt = Effect.fnUntraced(function* (u: UI, r: Req, spec: CatalogSpec.Spec) {
+  const { row } = yield* catalogRow(u, yield* machineOf(u), spec)
+  yield* withLiveState(u, r, [row])
+  if (row.Installed) return ""
+  return row.Doubt || (row.Fit === "wont-fit" ? "It is too big for this computer." : "")
+})
+
+/** Installs a catalog-feed recipe, and asks first when the model may not load. */
 export const discoverRecipe = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const data: Data = {}
-  const res = yield* discovery(u, r, { action: "install-recipe", modelId: r.postFormValue("modelId") }, (v) => ({
+  const modelId = r.postFormValue("modelId")
+  const spec = u.d.catalog?.byId(modelId)
+  if (spec !== undefined && r.postFormValue("anyway") !== modelId) {
+    const Doubt = yield* recipeDoubt(u, r, spec)
+    if (Doubt !== "") return yield* u.fragment(w, "get", "recipe-doubt", { ModelID: modelId, Doubt })
+  }
+  const res = yield* discovery(u, r, { action: "install-recipe", modelId }, (v) => ({
     modelId: s(v, "modelId"),
     displayName: s(v, "displayName"),
     operation: operationOf(v)

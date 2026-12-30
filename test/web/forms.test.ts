@@ -680,6 +680,24 @@ describe("first run", () => {
     expect(app.api.changes).toHaveLength(1)
   })
 
+  test("installing a recipe asks first when the model is unlikely to load", async () => {
+    const reply = { modelId: CHAT_MODEL, displayName: "Recipe Model", operation: { state: "running" } }
+    const opened = (host: StepHost) =>
+      openApp({ catalog: idle.catalog, memory: controller(host), api: { "POST /_localbase/model-discovery": reply } })
+    const app = opened(new SmallMac(4))
+    const install = (form = {}) => app.post("/app/models/get/recipe", { modelId: CHAT_MODEL, ...form })
+    expectText((await install({ anyway: "another-model" })).body, [
+      `name="anyway" value="${CHAT_MODEL}"`,
+      "It needs nearly all of this computer’s memory.",
+      "Download anyway"
+    ])
+    expect(app.api.changes).toEqual([])
+    expectText((await install({ anyway: CHAT_MODEL })).body, ["Installing Recipe Model"])
+    expect(app.api.changes).toHaveLength(1)
+    const roomy = opened(new StepHost(50))
+    expectText((await roomy.post("/app/models/get/recipe", { modelId: CHAT_MODEL })).body, ["Installing Recipe Model"])
+  })
+
   const manage = "/_localbase/model-management"
 
   test("removing a model opens the Library, or says why it couldn't", async () => {
