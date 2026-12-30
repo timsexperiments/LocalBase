@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** The CPU/GPU split of an LLM load: resolved before the launch, checked against its startup output. */
 import { Effect, Result } from "effect"
-import { kvCacheBytes } from "../gguf/gguf.ts"
-import { hostExtraBytes, resolveShape } from "../memory/estimate.ts"
 import type { Spec } from "../catalog/spec.ts"
 import { check } from "../placement/check.ts"
 import {
@@ -15,7 +13,7 @@ import {
   resolve,
   UNIFIED
 } from "../placement/placement.ts"
-import type { LLMPlan } from "./plan.ts"
+import { type LLMPlan, placedBeside } from "./plan.ts"
 import { PLACEMENT_SETTLE_MS, type Process, startupLogWith } from "./process.ts"
 
 const CPU_PLACEMENT_SETTLE_MS = 250
@@ -39,25 +37,11 @@ export const applyPlacement = Effect.fnUntraced(function* (o: Placing) {
   const { modelId, plan, request: req, spec } = o
   // Asked for every model: it also logs that the GPU can't be used.
   const device = yield* o.device
-  const layers = plan.geometry?.blockCount ?? 0
-  if (plan.embedding || layers === 0) return
-  const loaded = yield* Effect.result(loadModel(plan.modelPath, layers))
+  const beside = placedBeside(plan, spec)
+  if (beside === undefined) return
+  const loaded = yield* Effect.result(loadModel(plan.modelPath, beside.layers))
   if (Result.isFailure(loaded)) return
-  const model = {
-    ...loaded.success,
-    hostExtraBytes: hostExtraBytes(
-      resolveShape(spec?.size ?? "", spec?.quant ?? "", plan.artifactBytes, plan.geometry),
-      plan.launch
-    )
-  }
-  const kv = kvCacheBytes(
-    plan.geometry!,
-    plan.launch.ctxTokens,
-    Math.max(1, plan.launch.slots),
-    plan.launch.cacheTypeK,
-    plan.launch.cacheTypeV
-  )
-  const p = resolve(model, kv, device, req)
+  const p = resolve({ ...loaded.success, hostExtraBytes: beside.hostExtraBytes }, beside.kv, device, req)
   if (p instanceof PlacementError) {
     yield* Effect.logWarning(`The placement for ${modelId} cannot be used: ${p.message}`).pipe(
       Effect.annotateLogs({

@@ -139,8 +139,8 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
       const exceedsGpu = gpu !== undefined && !cpuOnly && fit.acceleratorBytes + RESERVE_BYTES > gpu.totalBytes
       if (fit.refused === "gpu") reasons.push("gpu_working_set")
       else if (fit.refused === "memory") reasons.push("system_capacity")
-      else if (topology.unified && available >= 0 && fit.freeNeededBytes > available)
-        reasons.push(loadable(fit.fit) ? "free_memory" : "unlikely_to_load")
+      else if (fit.fit === "unlikely" && !fit.exceedsGpu) reasons.push("unlikely_to_load")
+      else if (topology.unified && available >= 0 && fit.freeNeededBytes > available) reasons.push("free_memory")
       const fileBytes = totalArtifactBytes(s)
       if (
         !id &&

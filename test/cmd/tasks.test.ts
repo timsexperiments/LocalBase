@@ -161,6 +161,15 @@ test("closing other apps is suggested only where it can help", async () => {
   expect(await say(16, 4)).toMatch(/No candidate for chat right now. Too little memory is free.[^]*Close other apps/)
 })
 
+test.each([[12, "chat"], [12, "transcription"], ...(hasGpu ? [[16, "image-edit"]] : [])] as Array<[number, string]>)(
+  "with %d GiB and no unified memory, a model that is unlikely to load isn't offered for %s",
+  async (gib, task) => {
+    const plan = await box.noRoot(hostOf(gib, gib, false)).json(`models recommend --task ${task}`)
+    expect(plan).toMatchObject({ status: "no_match", recommendedModelId: null, bestModelId: null })
+    expect(plan.models.map((m: { reasons: Array<string> }) => m.reasons)).toContainEqual(["unlikely_to_load"])
+  }
+)
+
 test("recommend names the best model once, and says when other apps must close", async () => {
   const say = (free: number, gib = 64) => box.noRoot(hostOf(gib, free)).ok("models recommend --task chat")
   expect(await say(20)).toMatch(

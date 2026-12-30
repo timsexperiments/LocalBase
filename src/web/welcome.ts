@@ -15,7 +15,7 @@ import { num, optionalNumber, record, records, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 import { removalOf } from "./removal.ts"
 import { roomDoubt } from "./room.ts"
-import { type CatalogRow, catalogRows, freeDisk, installedBytes, task } from "./models.ts"
+import { type CatalogRow, catalogRow, catalogRows, freeDisk, installedBytes, machineOf, task } from "./models.ts"
 
 /** The API's answer, or undefined when the request failed. */
 const ask = (u: UI, r: Req, path: string) =>
@@ -198,6 +198,11 @@ export const startInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: stri
 export const getFromCatalog = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const s = u.d.catalog?.byId(r.postFormValue("modelId"))
   if (s === undefined) return notFound(w)
+  if (r.postFormValue("anyway") !== s.modelId) {
+    const { row } = yield* catalogRow(u, yield* machineOf(u), s)
+    yield* withLiveState(u, r, [row])
+    if (!row.Installed && row.Doubt !== "") return yield* u.fragment(w, "get", "catalog-action", row)
+  }
   const Failure = yield* startInstall(u, r, s.modelId)
   yield* u.fragment(w, "get", "catalog-action", {
     ID: s.modelId,

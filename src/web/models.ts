@@ -309,7 +309,7 @@ export interface CatalogRow {
 }
 
 /** One model as a catalog row, and whether its memory figure was read. */
-const catalogRow = Effect.fnUntraced(function* (u: UI, machine: Machine, s: Spec) {
+export const catalogRow = Effect.fnUntraced(function* (u: UI, machine: Machine, s: Spec) {
   const row: CatalogRow = {
     ID: s.modelId,
     Name: CatalogSpec.name(s),

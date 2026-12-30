@@ -667,6 +667,19 @@ describe("first run", () => {
     expectText(answer.body, [says])
   })
 
+  test("getting a model from the catalog asks first when it is unlikely to load", async () => {
+    const app = openApp({ catalog: idle.catalog, memory: controller(new SmallMac(4)) })
+    const install = (form = {}) => app.post("/app/models/get/install", { modelId: CHAT_MODEL, ...form })
+    expectText((await install()).body, [
+      `data-open-sheet="may-${CHAT_MODEL}"`,
+      `name="anyway" value="${CHAT_MODEL}"`,
+      "It needs nearly all of this computer’s memory."
+    ])
+    expect(app.api.changes).toEqual([])
+    await install({ anyway: CHAT_MODEL })
+    expect(app.api.changes).toHaveLength(1)
+  })
+
   const manage = "/_localbase/model-management"
 
   test("removing a model opens the Library, or says why it couldn't", async () => {
