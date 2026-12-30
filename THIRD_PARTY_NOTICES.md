@@ -107,15 +107,36 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 | [k-diffusion](https://github.com/crowsonkb/k-diffusion) | sd-server | MIT | Copyright (c) 2022 Katherine Crowson |
 | [Gradient estimation sampler](https://github.com/ToyotaResearchInstitute/gradient-estimation-sampler) | sd-server | MIT | Copyright (c) 2023 Toyota Research Institute. |
 | [Stable Diffusion 3.5](https://github.com/Stability-AI/sd3.5) | sd-server | MIT | Copyright © 2024 Stability AI |
+| [Latent Diffusion](https://github.com/CompVis/latent-diffusion) | sd-server | MIT | Copyright (c) 2022 Machine Vision and Learning Group, LMU Munich |
+| [guided-diffusion](https://github.com/openai/guided-diffusion), in Latent Diffusion | sd-server | MIT | Copyright (c) 2021 OpenAI |
+| [TAESD](https://github.com/madebyollin/taesd) and [TAEHV](https://github.com/madebyollin/taehv) | sd-server | MIT | Copyright (c) 2023 Ollin Boer Bohan, Copyright (c) 2025 Ollin Boer Bohan |
+| [Spectrum](https://github.com/hanjq17/Spectrum) | sd-server | MIT | Copyright (c) 2026 Jiaqi Han |
+| [BigVGAN](https://github.com/NVIDIA/BigVGAN) | sd-server | MIT | Copyright (c) 2024 NVIDIA CORPORATION. |
+| [HiFi-GAN](https://github.com/jik876/hifi-gan), in BigVGAN | sd-server | MIT | Copyright (c) 2020 Jungil Kong |
+| [Snake](https://github.com/EdwardDixon/snake), in BigVGAN | sd-server | MIT | Copyright (c) 2020 Edward Dixon |
+| [Descript Audio Codec](https://github.com/descriptinc/descript-audio-codec) | sd-server | MIT | Copyright (c) 2023-present, Descript |
+| [HiDream-O1-Image](https://github.com/HiDream-ai/HiDream-O1-Image) | sd-server | MIT | Copyright (c) 2026 HiDream.ai |
+| [Lens](https://github.com/microsoft/Lens) and [Mage](https://github.com/microsoft/Mage) | sd-server | MIT | Copyright (c) 2026 Microsoft |
+| [MiniT2I](https://github.com/Hope7Happiness/minit2i-torch) | sd-server | MIT | Copyright (c) 2026 MiniT2I contributors |
+| [SeFi-Image](https://github.com/jmliu206/SeFi-Image) | sd-server | MIT | Copyright (c) 2026 SeFi-Image Authors |
 | [PyTorch](https://github.com/pytorch/pytorch) | sd-server | [BSD-3-Clause](#pytorch-license) | With its license text |
 | [SentencePiece](https://github.com/google/sentencepiece) | sd-server | Apache-2.0 | Google Inc. |
 | [Ideogram 4](https://github.com/ideogram-oss/ideogram4), [diff-sampler](https://github.com/zju-pi/diff-sampler), [FLUX](https://github.com/black-forest-labs/flux) and [FLUX.2](https://github.com/black-forest-labs/flux2) schedulers | sd-server | Apache-2.0 | Their authors |
+| Model code, tensor names and caching that follow [diffusers](https://github.com/huggingface/diffusers), [transformers](https://github.com/huggingface/transformers), [tokenizers](https://github.com/huggingface/tokenizers), [Lumina-Image 2.0](https://github.com/Alpha-VLLM/Lumina-Image-2.0), [BasicSR](https://github.com/XPixelGroup/BasicSR), [cache-dit](https://github.com/vipshop/cache-dit), [PuLID](https://github.com/ToTheBeginning/PuLID), [PiD](https://github.com/nv-tlabs/PiD), [SenseNova-U1](https://github.com/OpenSenseNova/SenseNova-U1), [alias-free-torch](https://github.com/junjun3518/alias-free-torch), [LTX-2](https://github.com/Lightricks/LTX-2), [Wan2.2](https://github.com/Wan-Video/Wan2.2), [Qwen-Image](https://github.com/QwenLM/Qwen-Image), [Krea 2](https://github.com/krea-ai/krea-2), [Boogu-Image](https://github.com/boogu-project/Boogu-Image), [ERNIE-Image](https://github.com/baidu/ERNIE-Image), [LingBot-Video](https://github.com/Robbyant/lingbot-video), [AnimateDiff](https://github.com/guoyww/AnimateDiff), [IP-Adapter](https://github.com/tencent-ailab/IP-Adapter), [PhotoMaker](https://github.com/TencentARC/PhotoMaker) and the audio and video VAE files of [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) | sd-server | Apache-2.0 | Their authors |
+| Samplers, EasyCache, UCache, and the Anima, MiniMax-H3 and ControlNet models, which follow [ComfyUI](https://github.com/Comfy-Org/ComfyUI) | sd-server | [GPL-3.0](https://github.com/timsexperiments/LocalBase/blob/main/scripts/runtimes/sd-licenses/LICENSE.GPL-3.0.txt) | Its authors |
 | [Stable Diffusion web UI](https://github.com/AUTOMATIC1111/stable-diffusion-webui) random numbers and prompt weights | sd-server | AGPL-3.0 | Copyright (c) 2023 AUTOMATIC1111 |
 | Vocabulary of [CLIP](https://github.com/openai/CLIP) | sd-server | MIT | Copyright (c) 2021 OpenAI |
 | Vocabularies of T5, umT5, Qwen and Mistral | sd-server | Apache-2.0 | Google, Alibaba Cloud and Mistral AI |
 | Vocabulary of Gemma | sd-server | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) | Google |
 
 Release archives have the Apache-2.0 text further down, under pdf.js, and the AGPL-3.0 text in `LICENSE`. `SOURCE.sd-server.json` in the `sd-server` package names the source it was built from. Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms.
+
+`sd-server-v0.0.3` also contains these, which LocalBase doesn't use:
+
+- the `bong_tangent` scheduler, which follows [RES4LYF](https://github.com/ClownsharkBatwing/RES4LYF) (AGPL-3.0 with an added term against commercial services), and the `res_2s` sampler, which names it as its reference
+- the `euler_cfg_pp` and `euler_a_cfg_pp` samplers, adapted from [CFG++](https://github.com/CFGpp-diffusion/CFGpp), which states no license
+- the `beta` scheduler, whose incomplete beta function matches the one in Numerical Recipes in C
+- the `logit_normal` scheduler, whose normal quantile function is Peter J. Acklam's algorithm, which its author made freely available
 
 ### MIT license
 

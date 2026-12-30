@@ -113,7 +113,8 @@ async function main() {
     "require-gpu-pci.patch",
     "precompiled-metal-library.patch",
     "require-key.patch",
-    "remove-samplers.patch"
+    "remove-samplers.patch",
+    "remove-gemma-vocabulary.patch"
   ].map((name) => ({
     name,
     path: join(workspace, "scripts/runtimes/sd-patches", name)
@@ -174,7 +175,6 @@ async function main() {
     [join(sourcePath, "thirdparty/oniguruma/COPYING"), "LICENSE.oniguruma.txt"],
     [join(workspace, "scripts/runtimes/sd-licenses/LICENSE.nlohmann-json.txt"), "LICENSE.nlohmann-json.txt"],
     [join(sourcePath, "thirdparty/LICENSE.darts_clone.txt"), "LICENSE.darts-clone.txt"],
-    [join(workspace, "scripts/runtimes/sd-licenses/LICENSE.borrowed-code.txt"), "LICENSE.borrowed-code.txt"],
     [join(workspace, "scripts/runtimes/sd-licenses/LICENSE.GPL-3.0.txt"), "LICENSE.GPL-3.0.txt"],
     [join(workspace, "scripts/runtimes/release-notices/native/Apache-2.0.txt"), "LICENSE.Apache-2.0.txt"],
     [join(workspace, "LICENSE"), "LICENSE.AGPL-3.0.txt"]
@@ -182,6 +182,12 @@ async function main() {
   for (const [input, output] of licenses) {
     await Bun.write(join(root, output), Bun.file(input))
   }
+  const borrowedCode = await Bun.file(join(workspace, "scripts/runtimes/sd-licenses/LICENSE.borrowed-code.txt")).text()
+  // Only a release has a tag.
+  await Bun.write(
+    join(root, "LICENSE.borrowed-code.txt"),
+    borrowedCode.replace("RUNTIME_TAG", process.env.RUNTIME_TAG || "main")
+  )
   await Bun.write(
     join(root, "SOURCE.sd-server.json"),
     `${JSON.stringify(

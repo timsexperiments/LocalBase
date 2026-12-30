@@ -69,6 +69,8 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - name: Build verified patched source for the oldest supported Linux
+        env:
+          DOCKER_RUN_OPTIONS: --env RUNTIME_TAG
         run: scripts/runtimes/linux/run.sh build bun run scripts/runtimes/build-sd-server.ts
       - name: Verify Vulkan configuration
         run: |
@@ -89,6 +91,7 @@ jobs:
           bun test test/runtime/video.test.ts -t '^sd-server accepts the video arguments$'
       - name: Package and qualify canonical archive
         run: |
+          grep -Fq "/tree/${RUNTIME_TAG:-main}/" build-sd-server/LICENSE.borrowed-code.txt
           cp build-sd-server/SOURCE.sd-server.json SOURCE.sd-server.json
           tar -czf sd-server-linux-x64.tar.gz -C build-sd-server \
             sd-server SOURCE.sd-server.json \
@@ -153,6 +156,7 @@ jobs:
       - name: Package canonical archive
         run: |
           cd build-sd-server
+          grep -Fq "/tree/${RUNTIME_TAG:-main}/" LICENSE.borrowed-code.txt
           zip -j ../sd-server-macos-arm64.zip \
             sd-server SOURCE.sd-server.json \
             LICENSE.darts-clone.txt LICENSE.ggml.txt LICENSE.libwebm.txt \

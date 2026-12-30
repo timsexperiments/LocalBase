@@ -12,7 +12,8 @@ The versions LocalBase downloads are pinned in `assets/runtime/` and `src/window
 | `precompiled-metal-library.patch` | whisper-server and sd-server, on macOS | Embeds a compiled Metal library, so shaders aren't compiled at startup. Devices it doesn't suit, and any run with `GGML_METAL_PRECOMPILED_DISABLE=1`, compile them as before |
 | `inline-wav-audio.patch` | sd-server | Takes speech for speech-to-video in the request |
 | `require-key.patch` | whisper-server and sd-server, each with its own | Answers only requests with the bearer key in `LOCALBASE_BACKEND_KEY`, when it is set. tts-server's own source does the same. |
-| `remove-samplers.patch` | sd-server | Leaves out the `bong_tangent` scheduler and the `euler_cfg_pp` and `euler_a_cfg_pp` samplers, and refuses requests for them. The license of the first one's original forbids some uses, and the original of the other two has no license |
+| `remove-samplers.patch` | sd-server | Leaves out the `beta` and `bong_tangent` schedulers and the `res_2s`, `euler_cfg_pp` and `euler_a_cfg_pp` samplers, and refuses requests for them. They follow code we have no clear right to pass on |
+| `remove-gemma-vocabulary.patch` | sd-server | Leaves out Gemma's vocabulary, which has its own terms of use. Only LTX video models need it, and LocalBase runs none. They start with `--tokenizer FILE` |
 
 ## Linux builds
 

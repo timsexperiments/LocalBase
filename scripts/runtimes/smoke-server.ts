@@ -56,6 +56,20 @@ const whisper = async (): Promise<Server> => {
   }
 }
 
+// One tensor is enough for sd-server to take a file for an LTX model.
+const refusesLtxWithoutTokenizer = async () => {
+  const tensor = "model.diffusion_model.adaln_single.emb.timestep_embedder.linear_1.bias"
+  const header = Buffer.from(JSON.stringify({ [tensor]: { dtype: "F32", shape: [1], data_offsets: [0, 4] } }))
+  const length = Buffer.alloc(8)
+  length.writeBigUInt64LE(BigInt(header.length))
+  await Bun.write(inDirectory("ltx.safetensors"), Buffer.concat([length, header, Buffer.alloc(4)]))
+  const child = Bun.spawnSync([resolve(binary), "-m", inDirectory("ltx.safetensors"), "--listen-port", "29291"], {
+    timeout: START_LIMIT_MS
+  })
+  assert.match(String(child.stdout) + String(child.stderr), /LTX requires an external Gemma tokenizer\.json/)
+  assert.ok(child.exitCode, "sd-server started with an LTX model and no tokenizer")
+}
+
 const sd = async (): Promise<Server> => {
   const model = {
     catalogEntry: "image/dreamshaper-8-lcm",
@@ -74,7 +88,9 @@ const sd = async (): Promise<Server> => {
       const names = [...samplers, ...schedulers]
       assert.ok(names.includes("euler") && names.includes("discrete"), names.join(" "))
       const removed = [
+        { name: "beta", native: "scheduler", sdapi: "scheduler" },
         { name: "bong_tangent", native: "scheduler", sdapi: "scheduler" },
+        { name: "res_2s", native: "sample_method", sdapi: "sampler_name" },
         { name: "euler_cfg_pp", native: "sample_method", sdapi: "sampler_name" },
         { name: "euler_a_cfg_pp", native: "sample_method", sdapi: "sampler_name" }
       ]
@@ -98,6 +114,7 @@ const sd = async (): Promise<Server> => {
         assert.equal(response.status, 400, path)
         assert.match(await response.text(), new RegExp(`the ${name} \\w+ is not in this build`), path)
       }
+      await refusesLtxWithoutTokenizer()
     }
   }
 }

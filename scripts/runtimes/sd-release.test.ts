@@ -38,7 +38,8 @@ const provenance = JSON.stringify({
     { name: "require-gpu-pci.patch", sha256: "b".repeat(64) },
     { name: "precompiled-metal-library.patch", sha256: "c".repeat(64) },
     { name: "require-key.patch", sha256: "d".repeat(64) },
-    { name: "remove-samplers.patch", sha256: "e".repeat(64) }
+    { name: "remove-samplers.patch", sha256: "e".repeat(64) },
+    { name: "remove-gemma-vocabulary.patch", sha256: "f".repeat(64) }
   ],
   runtimeRequirements
 })

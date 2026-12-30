@@ -1,8 +1,14 @@
-Code and data in sd-server that come from other projects, besides those with a
-license file of their own. Some are named only in the source files or in the pull
-requests of stable-diffusion.cpp. SOURCE.sd-server.json names the source sd-server
-was built from, and the patches, which are in
-https://github.com/timsexperiments/LocalBase under scripts/runtimes/sd-patches.
+sd-server as a whole is under the GNU Affero General Public License, version 3, in
+LICENSE.AGPL-3.0.txt. The parts under GPL-3.0 stay under GPL-3.0, and the other parts
+under the licenses named here and in the other license files.
+
+SOURCE.sd-server.json names the source sd-server was built from, and the patches,
+which are in
+https://github.com/timsexperiments/LocalBase/tree/RUNTIME_TAG/scripts/runtimes/sd-patches
+
+These are the code and data in sd-server that come from other projects, besides those
+with a license file of their own. Some are named only in the source files or in the
+pull requests of stable-diffusion.cpp.
 
 Under the MIT license below:
 
@@ -41,6 +47,25 @@ Under the MIT license below:
   Copyright (c) 2025 Ollin Boer Bohan
 - Spectrum, https://github.com/hanjq17/Spectrum
   Copyright (c) 2026 Jiaqi Han
+- BigVGAN, in the audio decoders of LTX and MiniMax-H3, https://github.com/NVIDIA/BigVGAN
+  Copyright (c) 2024 NVIDIA CORPORATION.
+- HiFi-GAN, in BigVGAN, https://github.com/jik876/hifi-gan
+  Copyright (c) 2020 Jungil Kong
+- Snake, in BigVGAN, https://github.com/EdwardDixon/snake
+  Copyright (c) 2020 Edward Dixon
+- Descript Audio Codec, in the audio encoder of MiniMax-H3,
+  https://github.com/descriptinc/descript-audio-codec
+  Copyright (c) 2023-present, Descript
+- HiDream-O1-Image, https://github.com/HiDream-ai/HiDream-O1-Image
+  Copyright (c) 2026 HiDream.ai
+- Lens, https://github.com/microsoft/Lens
+  Copyright (c) 2026 Microsoft
+- Mage, https://github.com/microsoft/Mage
+  Copyright (c) 2026 Microsoft
+- MiniT2I, https://github.com/Hope7Happiness/minit2i-torch
+  Copyright (c) 2026 MiniT2I contributors
+- SeFi-Image, https://github.com/jmliu206/SeFi-Image
+  Copyright (c) 2026 SeFi-Image Authors
 - Gradient estimation sampler,
   https://github.com/ToyotaResearchInstitute/gradient-estimation-sampler
   Copyright (c) 2023 Toyota Research Institute.
@@ -55,7 +80,8 @@ Under the MIT license below:
 Under GPL-3.0, in LICENSE.GPL-3.0.txt:
 
 - The er_sde and res_multistep samplers, the ancestral Euler and DPM++ 2S samplers
-  for flow models, and the MiniMax-H3 and ControlNet models, which follow ComfyUI,
+  for flow models, EasyCache and the UCache built on it, and the Anima, MiniMax-H3
+  and ControlNet models, which follow ComfyUI,
   https://github.com/Comfy-Org/ComfyUI
 
 Under AGPL-3.0, in LICENSE.AGPL-3.0.txt:
@@ -79,13 +105,28 @@ Under Apache-2.0, in LICENSE.Apache-2.0.txt:
   https://github.com/Alpha-VLLM/Lumina-Image-2.0
   https://github.com/XPixelGroup/BasicSR
   https://github.com/vipshop/cache-dit
+  https://github.com/ToTheBeginning/PuLID
+  https://github.com/nv-tlabs/PiD
+  https://github.com/OpenSenseNova/SenseNova-U1
+  https://github.com/junjun3518/alias-free-torch (in BigVGAN)
+  https://huggingface.co/MiniMaxAI/MiniMax-H3 (its audio and video VAE files)
+  https://github.com/Lightricks/LTX-2
+  https://github.com/Wan-Video/Wan2.2
+  https://github.com/QwenLM/Qwen-Image
+  https://github.com/krea-ai/krea-2
+  https://github.com/boogu-project/Boogu-Image
+  https://github.com/baidu/ERNIE-Image
+  https://github.com/Robbyant/lingbot-video
+  https://github.com/guoyww/AnimateDiff
+  https://github.com/tencent-ailab/IP-Adapter
+  https://github.com/TencentARC/PhotoMaker
 - The vocabularies of T5 and umT5 (Google), Qwen (Alibaba Cloud) and Mistral
   (Mistral AI)
 
-Under the Gemma Terms of Use:
+Made freely available by its author:
 
-- The vocabulary of Gemma (Google). Gemma is provided under and subject to the
-  Gemma Terms of Use found at ai.google.dev/gemma/terms
+- The algorithm for the normal quantile function of the logit_normal scheduler, by
+  Peter J. Acklam
 
 --------------------------------------------------------------------------------
 MIT license

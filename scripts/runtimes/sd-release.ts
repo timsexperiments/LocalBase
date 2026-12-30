@@ -75,6 +75,10 @@ const sourceProvenanceSchema = z
       z.object({
         name: z.literal("remove-samplers.patch"),
         sha256: z.string().regex(/^[a-f0-9]{64}$/)
+      }),
+      z.object({
+        name: z.literal("remove-gemma-vocabulary.patch"),
+        sha256: z.string().regex(/^[a-f0-9]{64}$/)
       })
     ]),
     runtimeRequirements: z

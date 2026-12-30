@@ -20,10 +20,12 @@ int main() {
         assert(!refused(json{{key, "bong_tangent"}}));
     }
     assert(refused(json{{"scheduler", "bong_tangent"}}));
-    for (const char* name : {"euler_cfg_pp", "k_euler_cfg_pp", "euler_a_cfg_pp", "K_Euler_A_CFG_PP"}) {
+    assert(refused(json{{"scheduler", "Beta"}}));
+    assert(error == "the beta scheduler is not in this build of sd-server");
+    for (const char* name : {"res 2s", "k_res_2s", "euler_cfg_pp", "k_euler_cfg_pp", "euler_a_cfg_pp", "K_Euler_A_CFG_PP"}) {
         assert(refused(json{{"sampler_name", name}}));
     }
-    assert(!refused(json{{"scheduler", "Automatic"}, {"sampler_name", "Euler a"}, {"prompt", "bong_tangent"}}));
+    assert(!refused(json{{"scheduler", "Automatic"}, {"sampler_name", "Res Multistep"}, {"prompt", "bong_tangent"}}));
     assert(!refused(json{{"scheduler", nullptr}, {"sampler_name", 3}}));
     assert(!refused(json::array()));
     assert(localbase_refuses_sampling(std::string(R"({"sample_params":{"sample_method":"euler_cfg_pp"}})"), error));
