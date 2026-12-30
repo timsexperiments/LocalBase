@@ -17,7 +17,7 @@ import { quoted } from "../termsafe/termsafe.ts"
 import { describedModel, entryChoices } from "./choices.ts"
 import { type Client, repoUrl, type SearchSort } from "./client.ts"
 import { type Hit, type ModelInfo } from "./info.ts"
-import { type Entry, generateEntry, isJsonObject, type JsonObject } from "./entry.ts"
+import { type Entry, generateEntry, isJsonObject, type JsonObject, repositoryName } from "./entry.ts"
 import { HubError, type InvalidRepoError, quantOf } from "./reference.ts"
 import { type Device, type Start, startOf } from "./starts.ts"
 
@@ -339,11 +339,12 @@ export const resolveHubEntry = Effect.fnUntraced(function* (
   const entry = yield* Effect.fromResult(generateEntry(cat, info, { repo, selector }, modelId))
   const replaced = yield* checkOwner(entry.modelId)
   const first = entry.weights[0]
-  // The page often doesn't name the family of a single-file checkpoint, or names another file's.
+  // The page often doesn't name the family of a single-file checkpoint, or names another file's. A header that names no
+  // known family rules out what was told from the page and the size.
   if (first !== undefined && namesOwnFamily(entry)) {
     const start = yield* c.fileStart(info.id, info.sha, first.path, PICTURE_HEADER_BYTES)
-    const family = start === undefined ? "" : pictureFamily(pictureArchitectureIn(start))
-    if (family !== "") entry.spec["family"] = family
+    const says = start && pictureArchitectureIn(start)
+    if (says !== undefined) entry.spec["family"] = says === "other" ? repositoryName(info.id) : pictureFamily(says)
   }
   const found = first === undefined ? undefined : annotationForFile(cat, info.id, info.sha, first.path)
   const spec = found?.match === true ? withFeedMarks(entry.spec, found.annotation.unsupportedCapabilities) : entry.spec

@@ -56,25 +56,34 @@ const BY_TEXT_WIDTH: ReadonlyMap<unknown, PictureArchitecture> = new Map([
   [1024, "sd2"],
   [2048, "sdxl"]
 ])
-const READS_TEXT = /(^|\.)(input_blocks|down_blocks)\..*\.attn2\.to_k\.weight$/
+const readsText = (name: string): boolean =>
+  name.endsWith(".attn2.to_k.weight") && /(^|\.)(input_blocks|down_blocks)\./.test(name)
 
-/** What the first bytes of a safetensors or GGUF file say it is; undefined for another or an unknown family. */
-export const pictureArchitectureIn = (start: Uint8Array): PictureArchitecture | undefined => {
+/**
+ * What the first bytes of a safetensors or GGUF file say it is: "other" for a family that isn't known, and undefined
+ * when they don't hold a header.
+ */
+export const pictureArchitectureIn = (start: Uint8Array): PictureArchitecture | "other" | undefined => {
   const tensors = [...inputWidths(start)]
+  if (tensors.length === 0) return undefined
   const has = (part: string) => tensors.some(([name]) => name.includes(part))
-  const text = tensors.find(([name]) => READS_TEXT.test(name))
-  if (text !== undefined) return BY_TEXT_WIDTH.get(text[1])
+  const widths = new Set(tensors.flatMap(([name, width]) => (readsText(name) ? [width] : [])))
+  if (widths.size > 1) return "other"
+  if (widths.size === 1) return BY_TEXT_WIDTH.get([...widths][0]) ?? "other"
   if (has("joint_blocks.0.")) return "sd3"
   if (has("cap_embedder.0.")) return "z-image"
   if (has("double_stream_modulation_img.")) return "flux2"
   // Chroma and HunyuanVideo are built like FLUX.1, with a part of their own.
   if (has("double_blocks.0.img_attn.") && !has("distilled_guidance_layer.") && !has("individual_token_refiner."))
     return "flux1"
-  return undefined
+  return "other"
 }
 
-/** What a file on this computer says it is. */
+/** What a file on this computer says it is; undefined for another or an unknown family. */
 export const pictureArchitectureOf = perFile(
-  (path) => withFile(path, undefined, (fd) => pictureArchitectureIn(readAt(fd, PICTURE_HEADER_BYTES, 0))),
+  (path) => {
+    const says = withFile(path, undefined, (fd) => pictureArchitectureIn(readAt(fd, PICTURE_HEADER_BYTES, 0)))
+    return says === "other" ? undefined : says
+  },
   () => true
 )

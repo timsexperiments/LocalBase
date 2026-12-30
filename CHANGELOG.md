@@ -121,6 +121,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Chat says why a reply was refused.** When a model has no room to load or fails to start, the message now gives the reason and the figures, not only "The reply stopped before it finished."
 - **No gap under the message box on iPhone** after the keyboard closes, and the latest message and the fields of Chat's sheets stay in view while it is open.
 - **A transcript that failed can be tried again** while its recording is still kept, without choosing or recording it again.
+- **Long names and chat templates in a model file are read quickly.**
 - **"Translate to English" is offered only with models that can translate.** Whisper Turbo can't, and gave the words back in their own language.
 - **"Use in Speech" on My voices** opens Speech with that voice chosen.
 - **"Make again" makes another video.** It sent the same seed each time, so the clip came out the same. A seed can be fixed under "More", and each video shows the one it used.

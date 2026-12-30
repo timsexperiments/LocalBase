@@ -395,38 +395,45 @@ test.each([
 })
 
 test.each([
-  ["sd1", "Stable-Diffusion"],
-  ["sdxl", "Stable-Diffusion-XL"],
-  ["refiner", "Art"]
-] as const)("a picture model's family is read from the start of its file: %s", async (architecture, family) => {
-  const asked: Array<string | null> = []
-  const sha256 = "a".repeat(64)
-  const { url } = serveLocal((request) => {
-    if (new URL(request.url).pathname === "/api/models/org/Art") {
-      const siblings = [{ rfilename: "art v1.safetensors", size: 7e9, lfs: { sha256, size: 7e9 } }]
-      return Response.json({ id: "org/Art", sha: "b".repeat(40), pipeline_tag: "text-to-image", siblings })
-    }
-    asked.push(new URL(request.url).pathname, request.headers.get("range"))
-    return new Response(Buffer.from(safetensorsHeader(PICTURES[architecture])), { status: 206 })
-  })
-  const client = new Client({ root: tempDir(), endpoint: url })
-  const { spec } = await run(resolveHubEntry(client, builtInCatalog(), "org/Art", "", ""))
-  expect(asked).toEqual([`/org/Art/resolve/${"b".repeat(40)}/art%20v1.safetensors`, "bytes=0-4194303"])
-  expect(spec["family"]).toBe(family)
-})
+  ["sd1", 7e9, "Stable-Diffusion"],
+  ["sdxl", 7e9, "Stable-Diffusion-XL"],
+  ["refiner", 7e9, "Art"],
+  ["refiner", 2.9e9, "Art"]
+] as const)(
+  "a picture model's family is read from the start of its file: %s, %d bytes",
+  async (architecture, size, family) => {
+    const asked: Array<string | null> = []
+    const sha256 = "a".repeat(64)
+    const { url } = serveLocal((request) => {
+      if (new URL(request.url).pathname === "/api/models/org/Art") {
+        const siblings = [{ rfilename: "art v1.safetensors", size, lfs: { sha256, size } }]
+        return Response.json({ id: "org/Art", sha: "b".repeat(40), pipeline_tag: "text-to-image", siblings })
+      }
+      asked.push(new URL(request.url).pathname, request.headers.get("range"))
+      return new Response(Buffer.from(safetensorsHeader(PICTURES[architecture])), { status: 206 })
+    })
+    const client = new Client({ root: tempDir(), endpoint: url })
+    const { spec } = await run(resolveHubEntry(client, builtInCatalog(), "org/Art", "", ""))
+    expect(asked).toEqual([`/org/Art/resolve/${"b".repeat(40)}/art%20v1.safetensors`, "bytes=0-4194303"])
+    expect(spec["family"]).toBe(family)
+  }
+)
 
-test("a picture model whose file can't be read keeps its repository's name", async () => {
+test.each([
+  [7e9, "Art"],
+  [2.9e9, "Stable-Diffusion"]
+])("a picture model whose file can't be read is told by its size: %d bytes", async (size, family) => {
   const { url } = serveLocal((request) =>
     request.url.includes("/api/")
       ? Response.json({
           ...{ id: "org/Art", sha: "b".repeat(40), pipeline_tag: "text-to-image" },
-          siblings: [{ rfilename: "art.safetensors", size: 7e9, lfs: { sha256: "a".repeat(64), size: 7e9 } }]
+          siblings: [{ rfilename: "art.safetensors", size, lfs: { sha256: "a".repeat(64), size } }]
         })
       : new Response(null, { status: 403 })
   )
   const client = new Client({ root: tempDir(), endpoint: url })
   const { spec } = await run(resolveHubEntry(client, builtInCatalog(), "org/Art", "", ""))
-  expect(spec["family"]).toBe("Art")
+  expect(spec["family"]).toBe(family)
 })
 
 test("a search by the latest change asks for that order, and keeps it across an image search's pages", async () => {

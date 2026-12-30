@@ -7,6 +7,7 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { primary, type Spec } from "../../src/catalog/spec.ts"
+import { MAX_CHAT_TEMPLATE_BYTES } from "../../src/gguf/gguf.ts"
 import {
   analyzeChatTemplate,
   mismatchJson,
@@ -227,7 +228,15 @@ test.each([
 test.each([
   ["{% if enable_thinking is defined and not enable_thinking %}<think></think>{% endif %}", true],
   ["<think>{{ message.reasoning_content }}</think>", false],
-  ["{# enable_thinking has\nno effect #}<think>", false]
+  ["{# enable_thinking has\nno effect #}<think>", false],
+  ["{# a {# b #} enable_thinking", true],
+  ["{# a #}{# enable_thinking", true]
 ])("whether thinking can be switched by %j: %p", (template, switches) => {
   expect(readsThinkingSwitch(template)).toBe(switches)
+})
+
+test("a long chat template is read quickly", () => {
+  const before = performance.now()
+  expect(readsThinkingSwitch("{#".repeat(MAX_CHAT_TEMPLATE_BYTES / 2))).toBe(false)
+  expect(performance.now() - before).toBeLessThan(2000)
 })
