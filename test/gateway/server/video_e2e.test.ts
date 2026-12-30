@@ -11,6 +11,7 @@ import { videoTarget } from "../../../src/runtime/video.ts"
 import { Converter } from "../../../src/video/convert.ts"
 import { Manager as VideoManager } from "../../../src/video/jobs.ts"
 import { Client as VideoClient } from "../../../src/video/sdclient.ts"
+import { noticeExitsLate } from "../../effects.ts"
 import { run } from "../../runtime/llmtest.ts"
 import { newGateway, waitFor } from "../gatewaytest.ts"
 import { fakeService } from "./media.ts"
@@ -37,6 +38,7 @@ afterEach(async () => {
 const videoGateway = async (host?: HostProvider) => {
   let jobs: VideoManager | undefined
   let loaded = () => ""
+  let pid = () => 0
   const g = await newGateway({
     noAuth: true,
     noModel: true,
@@ -59,6 +61,7 @@ const videoGateway = async (host?: HostProvider) => {
       )
       jobs = manager
       loaded = () => svc.running()
+      pid = () => svc.runningPid()
       closing.push(async () => {
         await Effect.runPromise(manager.shutdown().pipe(Effect.ignore))
         await Effect.runPromise(svc.close())
@@ -90,6 +93,7 @@ const videoGateway = async (host?: HostProvider) => {
     g,
     jobs: jobs!,
     loaded,
+    pid: () => pid(),
     request,
     create,
     generating: (id: string) => reached(id, (s) => s === "in_progress"),
@@ -101,6 +105,16 @@ const videoGateway = async (host?: HostProvider) => {
 const runsHere = videoTarget({ unified: true, systemCapacity: 0, gpuWorkingSetBytes: 0 }) !== undefined
 
 describe.skipIf(!runsHere)("a video job", () => {
+  test("fails when the backend crashes, and the next one starts it again", async () => {
+    noticeExitsLate(300)
+    const v = await videoGateway()
+    const id = await v.create("fake:slow")
+    await v.generating(id)
+    process.kill(v.pid(), "SIGKILL")
+    expect(await v.finished(id)).toMatchObject({ status: "failed" })
+    expect(await v.finished(await v.create("a red fox in the snow"))).toMatchObject({ status: "completed" })
+  })
+
   test("is accepted, made, served privately, counted once and deleted", async () => {
     const v = await videoGateway()
     let id = ""

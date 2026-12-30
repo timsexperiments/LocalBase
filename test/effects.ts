@@ -3,6 +3,7 @@
 /** Running effects in tests, and what they run against: the environment, a local server, a store. */
 import { BunServices } from "@effect/platform-bun"
 import { ConfigProvider, Effect, Layer, Result } from "effect"
+import { ChildProcessSpawner } from "effect/process"
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import * as Store from "../src/store/store.ts"
@@ -19,12 +20,35 @@ const currentEnv = () =>
     Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]]))
   )
 
+let exitNoticeMs = 0
+
+/** Until the test ends, a process that has exited is only known to have after ms, as on a busy computer. */
+export const noticeExitsLate = (ms: number) => {
+  exitNoticeMs = ms
+  afterTest(() => void (exitNoticeMs = 0))
+}
+
+const spawner = Layer.effect(
+  ChildProcessSpawner.ChildProcessSpawner,
+  Effect.map(ChildProcessSpawner.ChildProcessSpawner, ({ spawn }) =>
+    ChildProcessSpawner.make((command) =>
+      Effect.map(spawn(command), (child) =>
+        ChildProcessSpawner.makeHandle({
+          ...child,
+          exitStatus: Effect.tap(child.exitStatus, () => (exitNoticeMs > 0 ? Effect.sleep(exitNoticeMs) : Effect.void))
+        })
+      )
+    )
+  )
+).pipe(Layer.provide(BunServices.layer))
+
 /**
  * Bun's services and the environment as it is now. No logger: what a test makes with these would keep
  * it, over the one a gateway gives.
  */
 export const services = Layer.mergeAll(
   BunServices.layer,
+  spawner,
   Layer.unwrap(Effect.sync(() => ConfigProvider.layer(ConfigProvider.fromEnv({ env: currentEnv() }))))
 )
 type Services = Layer.Success<typeof services>

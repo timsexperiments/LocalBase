@@ -211,7 +211,7 @@ export const transcription = (h: Handler) =>
         if (sent._tag === "Failure") {
           if (yield* clientGone) return yield* gone
           if (lease.interrupted()) return yield* Effect.flip(memoryInterrupted(t))
-          return yield* Effect.flip(backendGone(t, "STT"))
+          return yield* Effect.flip(backendGone(t, "STT", lease))
         }
         const resp = sent.success
         t.upstreamStatus = resp.status
@@ -225,7 +225,7 @@ export const transcription = (h: Handler) =>
         }
         if (read._tag === "Failure") {
           if (yield* clientGone) return yield* gone
-          return yield* Effect.flip(backendGone(t, "STT"))
+          return yield* Effect.flip(backendGone(t, "STT", lease))
         }
         if (!okStatus) {
           yield* t.finish("error", 502, "backend_error")

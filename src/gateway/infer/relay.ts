@@ -20,7 +20,7 @@ import { outcome as schemaOutcome, type JsonObject } from "../../structuredoutpu
 import * as ApiError from "../httpx/errors.ts"
 import { decodeBody } from "../httpx/json.ts"
 import { CurrentRecorder } from "../httpx/recorder.ts"
-import { clientGone, type Handler, type Reply, Streamed } from "./handler.ts"
+import { type BackendLease, clientGone, type Handler, type Reply, Streamed } from "./handler.ts"
 import { annotateImageSeeds } from "./imageseed.ts"
 import { bodyRead, normalizeReasoning, parseObject, relaySSE, SSE_EVENT_LIMIT } from "./sse.ts"
 import type { Inference } from "./telemetry.ts"
@@ -100,8 +100,15 @@ export const memoryInterrupted = (t: Inference): Effect.Effect<ApiError.ApiError
  * complete. A crash is transient and the next request starts it again, so this is 503 with
  * Retry-After, not a 502.
  */
-export const backendGone = (t: Inference, service: string): Effect.Effect<ApiError.ApiError> =>
-  Effect.as(t.finish("error", 503, "backend_unreachable"), ApiError.serviceUnavailable(service))
+export const backendGone = (
+  t: Inference,
+  service: string,
+  lease: Pick<BackendLease, "broken">
+): Effect.Effect<ApiError.ApiError> =>
+  Effect.suspend(() => {
+    lease.broken()
+    return Effect.as(t.finish("error", 503, "backend_unreachable"), ApiError.serviceUnavailable(service))
+  })
 
 /** Names the runtime behind a relayed request in its 503. */
 const relayService = (kind: InferKind) => (kind === "image" ? "Image" : "LLM")
@@ -117,7 +124,7 @@ const decoder = new TextDecoder()
 export const relay = (
   h: Handler,
   scope: Scope.Closeable,
-  lease: Endpoint & { readonly modelId: string },
+  lease: BackendLease,
   path: string,
   body: string | FormData,
   o: InferOpts,
@@ -140,7 +147,7 @@ export const relay = (
     const failedCall = Effect.gen(function* () {
       if (yield* clientGone) return yield* gone
       if (o.interrupted?.() === true) return yield* Effect.flip(memoryInterrupted(t))
-      return yield* Effect.flip(backendGone(t, relayService(o.kind)))
+      return yield* Effect.flip(backendGone(t, relayService(o.kind), lease))
     })
 
     const sent = yield* Effect.result(
@@ -184,11 +191,12 @@ export const relay = (
             eventLimit: SSE_EVENT_LIMIT,
             idleLimitMs: h.idleLimitMs()
           }).pipe(
-            Effect.flatMap((r) =>
-              adapter?.failed && r.outcome !== "error"
+            Effect.flatMap((r) => {
+              if (r.source === "response_stream_error") lease.broken()
+              return adapter?.failed && r.outcome !== "error"
                 ? t.finish("error", resp.status, "response_validation")
                 : t.finish(r.outcome, resp.status, r.source)
-            ),
+            }),
             Effect.andThen(Queue.end(queue)),
             // A client that leaves mid-stream (interrupted here) is answered by the scope's finalizer.
             Effect.onInterrupt(() => t.finish("cancelled", resp.status, "request_aborted"))

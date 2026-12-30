@@ -68,6 +68,8 @@ type Spawner = ChildProcessSpawner.ChildProcessSpawner
 const DEFAULT_QUEUE_CAPACITY = 16
 const DEFAULT_QUEUE_TIMEOUT_MS = 60_000
 const UNLOAD_POLL_MS = 20
+/** How long a backend whose connection broke is watched for its exit before it serves again. */
+const EXIT_NOTICE_MS = 2_000
 /** How long a loaded model must have been left alone before LocalBase does work of its own on it. */
 const SPARE_AFTER_MS = 20_000
 const SPARE_POLL_MS = 1000
@@ -130,6 +132,8 @@ export interface Resident<D extends LoadDetails> extends Backend {
   readonly load: Load<D>
   /** Requests it has been given to. */
   served: number
+  /** A call to it broke off, and it is not known yet whether it is ending. */
+  suspect: boolean
   /** What runs beside it, until a moment after it stops. */
   readyWork?: Fiber.Fiber<unknown, unknown> | undefined
 }
@@ -215,6 +219,11 @@ export type Lease<D extends LoadDetails> = D &
     readonly slots: number
     readonly waiting: number
     readonly release: () => void
+    /**
+     * Reports that a call to the backend broke off, before the release. A crash closes the connection before
+     * the exit is known, and the next request must not be given to a backend that is ending.
+     */
+    readonly broken: () => void
     /** Whether the lease's backend was stopped because memory turned critical. */
     readonly interrupted: () => boolean
     /** Stops the backend under a cancelled job; the next one starts it again. The lease stays held. */
@@ -368,6 +377,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
         lastUsed = performance.now()
         pump()
       },
+      broken: () => suspectEnd(resident),
       interrupted: () => resident.emergency,
       kill: () => stopResident(resident, STOP_CANCEL)
     }
@@ -415,6 +425,8 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
       const head = queue[0]!
       const { current } = state
       if (current !== undefined && current.modelId === head.model && current.key === head.key) {
+        // The pump that follows its end, or finds it alive, goes on from here.
+        if (current.suspect || current.proc.exited) return
         if (state.active >= kind.slots(current.load.details)) return
         grant(head, current)
       } else if (state.stopping) {
@@ -620,7 +632,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
       life: switchLife,
       failed
     })
-    return { ...backend, key, load, served: 0 }
+    return { ...backend, key, load, served: 0, suspect: false }
   })
 
   /** Makes a started backend current, unless its switch was ended meanwhile. */
@@ -649,6 +661,18 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     state.current = undefined
     disturb()
     return true
+  }
+
+  /** Holds the queue until the backend has ended or has outlived the notice of an exit. */
+  const suspectEnd = (resident: Resident<D>): void => {
+    if (state.current !== resident || resident.suspect) return
+    resident.suspect = true
+    const ended = Effect.raceFirst(Deferred.await(resident.stop), Deferred.await(resident.proc.done))
+    const cleared = Effect.sync(() => {
+      resident.suspect = false
+      pump()
+    })
+    work.watches.fork(Effect.andThen(Effect.timeoutOption(ended, EXIT_NOTICE_MS), cleared))
   }
 
   const stopResident = (resident: Resident<D>, reason: string): Effect.Effect<void> =>
