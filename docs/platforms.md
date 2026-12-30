@@ -57,10 +57,11 @@ LocalBase uses one GPU, the first that `nvidia-smi` lists, for every model. To u
 
 ## Linux with an NVIDIA GPU
 
-One computer, with an RTX 4070 SUPER of 12 GB, an Intel GPU beside it and NVIDIA's Vulkan driver, tried a few requests of each kind on the NVIDIA GPU:
+One computer, with an RTX 4070 SUPER of 12 GB, an Intel GPU beside it and NVIDIA's Vulkan driver, tried a few requests of each kind, on the NVIDIA GPU unless noted:
 
 - **Qwen3.5 4B, Qwen3 Embedding 0.6B, DreamShaper 8 LCM and Whisper Base** answered. Nobody has tried models that only partly fit, or long use.
 - **Qwen3 speech** answered 18 requests, with cloned voices, two at once and stops midway. This was a build from the same source as the one LocalBase downloads, `tts-server-v0.0.3`. That one hasn't run on an NVIDIA GPU itself.
+- **Qwen3 speech on the Intel GPU alone** answered 18 requests with an earlier build, but slowly: 14 seconds of sound took 37 seconds. It used 4.6 GiB, about 0.5 GiB more than planned.
 - **With NVIDIA's Vulkan driver hidden,** chat, a question about a picture, embeddings and transcription ran on the CPU, and no part of a model went onto the Intel GPU.
 
 ## Linux without a GPU

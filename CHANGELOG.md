@@ -99,7 +99,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 
 ### Fixed
 
-- **Qwen3 speech works on Linux with an NVIDIA GPU.** Its engine crashed at the first request. LocalBase downloads the new one, `tts-server-v0.0.3`, by itself: 4 MB on a Mac, 19 MB on Linux. Tried on [one such computer](docs/platforms.md#linux-with-an-nvidia-gpu).
+- **Qwen3 speech works on Linux with an NVIDIA GPU.** Its engine crashed at the first request. LocalBase downloads the new one, `tts-server-v0.0.3`, when Qwen3 speech is next used, which needs internet: 4 MB on a Mac, 19 MB on Linux. A build from the same source was tried on [one such computer](docs/platforms.md#linux-with-an-nvidia-gpu).
 - **Chat works with more parallel requests asked for than the context has room for.** With `--parallel 4` and a context of 4,096 tokens, no chat model loaded, while its page said "Fits". Each request needs at least 2,048 tokens, so LocalBase now runs fewer at once, two in this case. `configure` says so, and so does the log.
 - **A command that is killed no longer blocks LocalBase.** Killed at the wrong moment, it left a lock that nobody owned, and every later command and the gateway gave up with "another LocalBase operation is still active". Nor does it matter any more, after a crash or a power cut, that another program has the old gateway's process id: `serve`, `start`, `stop` and `restart` work. The operating system now holds the lock and ends it with the process. Two gateways in containers that share a data directory see each other too. While a gateway or command of an older version still runs on it, a new one refuses and says what to stop.
 - **Stopping the service waits long enough.** `local-base stop` gave up after 10 seconds, although the gateway may take 15 and a busy computer longer. It now waits 45, and if it still fails, it says whether the service and its gateway run. Starting, stopping and restarting say every 15 seconds that they are still waiting.
@@ -175,7 +175,7 @@ The first release: a self-hosted, OpenAI-compatible gateway for local AI models,
 - **Linux isn't qualified for everyday use.** Its image and Qwen3 speech runtimes need a Vulkan driver, because they have no CPU version. See [what Linux needs](docs/install.md#what-linux-needs).
 - **Windows hasn't been tried on a real computer,** only started on GitHub's machines, without a model. The executable has no publisher signature, so Windows may warn or block it.
 - Intel Macs have no model runtimes, and Linux on ARM64 has one only for transcription.
-- Real NVIDIA hardware is untested.
+- **NVIDIA GPUs are barely tested.** A few requests of each kind ran on [one computer with one NVIDIA GPU](docs/platforms.md#linux-with-an-nvidia-gpu). Long use, other cards and several GPUs are untested.
 - Memory defaults haven't been checked on a Mac with 8 or 16 GB. The smallest chat model may be refused on 16 GB.
 - Real phones and microphones are untested, and video hasn't had a real run through the web page.
 - Upgrades have been rehearsed only with test keys, and not with a real Linux or Windows service. An upgrade between two signed public releases needs a second release.
