@@ -303,13 +303,21 @@ describe("each kind of runtime", () => {
   test("chat: a crash in the middle of a stream ends it, and the next request starts the backend again", async () => {
     noticeExitsLate(300)
     const own = await newGateway({ fake: true, noAuth: true })
-    const streamed = own.chat("fake:slow 200", { stream: true })
-    await waitFor(5000, () => own.llm.activity().inFlight === 1)
+    const body = JSON.stringify(saying("fake:slow 200", { stream: true }))
+    const streamed = await own.fetch(CHAT, { method: "POST", headers: { "content-type": "application/json" }, body })
+    const stream = streamed.body!.pipeThrough(new TextDecoderStream()).getReader()
+    let said = ""
+    const read = async () => {
+      const { value, done } = await stream.read()
+      said += value ?? ""
+      return !done
+    }
+    while (!said.includes('"content":"') && (await read()));
     const next = own.chat("hi")
     await waitFor(5000, () => own.llm.activity().queued === 1)
-    await Bun.sleep(100)
     process.kill(own.llm.runningPid(), "SIGKILL")
-    expect((await streamed).body).toContain("The upstream stream failed.")
+    while (await read());
+    expect(said).toContain("The upstream stream failed.")
     expect((await next).status).toBe(200)
   })
 })
