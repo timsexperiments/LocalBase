@@ -31,8 +31,6 @@ export const machineWith = Effect.fnUntraced(function* (
   settings: Parameters<typeof machineOn>[1],
   gpu: GPUMemory | undefined
 ) {
-  // With unified memory a model needs the same whatever runs it.
-  if (host.topology().unified) return machineOn(host, settings)
   const device = yield* thisDevice(root)
   return machineOn(host, settings, gpu?.totalBytes, pickedBackend(device.registry, device.host))
 })

@@ -16,8 +16,14 @@ document.addEventListener("change", (e) => {
   };
   say("[data-row-size]", radio.dataset.size);
   say("[data-row-room]", radio.dataset.room);
-  const selector = row?.querySelector("[data-row-selector]");
-  if (selector) selector.value = radio.value;
+  for (const selector of row?.querySelectorAll("[data-row-selector]") ?? []) selector.value = radio.value;
+  // A file that may not load is downloaded only after a question.
+  const { doubt = "" } = radio.dataset;
+  const get = row?.querySelector("[data-row-get]");
+  if (!get) return;
+  get.hidden = doubt !== "";
+  row.querySelector("[data-row-ask]").hidden = doubt === "";
+  say(".hub-get [data-doubt]", doubt);
 });
 
 // The words of the last search sent. The box also looks through the tested models a moment after each
@@ -28,6 +34,8 @@ document.addEventListener("submit", (e) => {
 }, true);
 document.addEventListener("htmx:beforeRequest", (e) => {
   const box = e.detail.elt;
+  // Closed any earlier, the question would leave its button's answer out of the request.
+  if (box?.matches("[data-discover-form]")) box.querySelector("dialog[open]")?.close();
   if (box?.id !== "discover-q") return;
   if (box.value === sent) e.preventDefault();
   else sent = undefined;

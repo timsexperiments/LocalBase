@@ -131,20 +131,29 @@
   {{if .Match}}<a class="btn btn-quiet hub-get rounded-full px-5" href="/app/models/m/{{.Match.ID}}" aria-label="View the tested version of {{.Name}}">View</a>
   {{else}}{{with .Files}}{{with .Selected}}
   {{if not .Addable}}<a class="btn btn-quiet hub-get rounded-full px-5" href="/app/models/m/{{.ModelID}}" aria-label="Open {{$.Name}}">Open</a>
-  {{else if eq .Room "never"}}{{else if .Ready}}{{template "hub-get" (dict "Card" $.ID "Repo" $.Hit.Repo "Path" .Path)}}{{end}}
+  {{else if eq .Room "never"}}{{else if .Ready}}{{template "hub-get" (dict "Card" $.ID "Repo" $.Hit.Repo "Path" .Path "Doubt" .Doubt)}}{{end}}
   {{end}}{{end}}{{end}}
 </li>
 {{end}}
 
-{{/* The row's button. It replaces itself with what came of it. */}}
+{{/* The row's button. It replaces itself with what came of it. discover.js shows the form or the question, as the chosen file needs. */}}
 {{define "hub-get"}}
 <div class="hub-get{{if .Failure}} hub-get-failed{{end}}">
   {{if .Failure}}{{template "discover-failure" .Failure}}{{end}}
   {{if .Installing}}<a class="btn btn-quiet rounded-full" href="/app/welcome/getting?model={{.ModelID}}" hx-boost="false" aria-label="Installing {{.Repo}}. See its progress.">Installing…</a>
-  {{else}}<form method="post" hx-post="/app/models/get/add" hx-target="closest .hub-get" hx-swap="outerHTML" hx-disabled-elt="find button">
+  {{else}}<form method="post" hx-post="/app/models/get/add" hx-target="closest .hub-get" hx-swap="outerHTML" hx-disabled-elt="find button" data-row-get {{if .Doubt}}hidden{{end}}>
     <input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="card" value="{{.Card}}"><input type="hidden" name="selector" value="{{.Path}}" data-row-selector>
     <button type="submit" class="btn btn-quiet rounded-full px-5" aria-label="{{if .Failure}}Try {{.Repo}} again{{else}}Get {{.Repo}}{{end}}">{{if .Failure}}Try again{{else}}Get{{end}}</button>
-  </form>{{end}}
+  </form>
+  <button type="button" class="btn btn-quiet rounded-full px-5" aria-label="Get {{.Repo}}" data-open-sheet="may-{{.Card}}" aria-haspopup="dialog" data-row-ask {{if not .Doubt}}hidden{{end}}>Get</button>
+  <dialog id="may-{{.Card}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="may-{{.Card}}-title">
+    {{template "sheet-head" (dict "ID" (printf "may-%s-title" .Card) "Title" (printf "%s may be too big" .Repo))}}
+    <form method="post" class="grid gap-3 px-4 pb-2" hx-post="/app/models/get/add" hx-target="closest .hub-get" hx-swap="outerHTML" hx-disabled-elt="find button">
+      {{template "doubt" .Doubt}}
+      <input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="card" value="{{.Card}}"><input type="hidden" name="selector" value="{{.Path}}" data-row-selector>
+      <button type="submit" class="btn btn-primary w-full">Download anyway</button>
+    </form>
+  </dialog>{{end}}
 </div>
 {{end}}
 
@@ -183,7 +192,15 @@
       <div class="flex flex-wrap gap-2">
         {{if .Addable}}
         <button type="submit" name="install" value="0" class="btn btn-quiet" {{if not $.CanManage}}disabled{{end}}>Save to catalog</button>
-        <button type="submit" name="install" value="1" class="btn btn-primary" {{if not $.CanManage}}disabled{{end}}>Add and install</button>
+        {{if and .Doubt $.CanManage}}<button type="button" class="btn btn-primary" data-open-sheet="may-{{.Key}}" aria-haspopup="dialog">Add and install</button>
+        <dialog id="may-{{.Key}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="may-{{.Key}}-title">
+          {{template "sheet-head" (dict "ID" (printf "may-%s-title" .Key) "Title" (printf "%s may be too big" .QuantLabel))}}
+          <div class="grid gap-3 px-4 pb-2">
+            {{template "doubt" .Doubt}}
+            <button type="submit" name="install" value="1" class="btn btn-primary w-full">Download anyway</button>
+          </div>
+        </dialog>
+        {{else}}<button type="submit" name="install" value="1" class="btn btn-primary" {{if not $.CanManage}}disabled{{end}}>Add and install</button>{{end}}
         {{else}}
         <a class="btn btn-quiet" href="/app/models/m/{{.ModelID}}">Open existing catalog entry →</a>
         {{end}}
@@ -196,7 +213,7 @@
         <legend class="sr-only">Download file</legend>
         {{range .Choices}}
         <label class="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-bound p-3 has-[:checked]:border-accent has-[:checked]:bg-accent-soft">
-          <input type="radio" class="mt-1 tick" name="selector" value="{{.Path}}" data-choice="{{.Key}}" data-size="{{.Size}}" data-room="{{room .Room}}" {{if .Selected}}checked{{end}} {{if not $.CanManage}}disabled{{end}}>
+          <input type="radio" class="mt-1 tick" name="selector" value="{{.Path}}" data-choice="{{.Key}}" data-size="{{.Size}}" data-room="{{room .Room}}"{{with .Doubt}} data-doubt="{{.}}"{{end}} {{if .Selected}}checked{{end}} {{if not $.CanManage}}disabled{{end}}>
           <span class="grid min-w-0 gap-0.5">
             <span class="font-semibold">{{.QuantLabel}} · {{.Size}}{{if gt .PartCount 1}} · {{.PartCount}} parts, total{{end}}{{if .Recommended}} · Suggested{{end}}</span>
             <code class="text-xs wrap-anywhere">{{.Path}}</code>

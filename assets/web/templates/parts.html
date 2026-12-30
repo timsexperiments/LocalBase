@@ -76,8 +76,8 @@
   <dialog id="may-{{.ID}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="may-{{.ID}}-title">
     {{template "sheet-head" (dict "ID" (printf "may-%s-title" .ID) "Title" (printf "%s may be too big" .Name))}}
     <form method="post" class="grid gap-3 px-4 pb-2" hx-post="/app/models/get/install" hx-target="closest .catalog-action" hx-swap="outerHTML">
-      <p class="text-muted">{{.Doubt}} You can download it, but it may not load when you start it.</p>
-      <input type="hidden" name="modelId" value="{{.ID}}">
+      {{template "doubt" .Doubt}}
+      <input type="hidden" name="modelId" value="{{.ID}}"><input type="hidden" name="anyway" value="{{.ID}}">
       <button type="submit" class="btn btn-primary w-full">Download anyway</button>
     </form>
   </dialog>
@@ -87,6 +87,8 @@
   {{end}}
 </div>
 {{end}}
+
+{{define "doubt"}}<p class="text-muted"><span data-doubt>{{.}}</span> You can download it, but it may not load when you start it.</p>{{end}}
 
 {{/* Task filter chips (links, so Back works); one row that scrolls. */}}
 {{define "task-chips"}}

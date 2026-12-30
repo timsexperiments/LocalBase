@@ -163,7 +163,8 @@ export const roomFor = (m: Machine, loads: readonly [Demand, ...ReadonlyArray<De
   const tooMuch = m.capacityBytes > 0 && freeNeededBytes > m.capacityBytes ? "memory" : undefined
   const refused = refusedForGood(m, least) ?? tooMuch
   const exceedsGpu = !chat && m.ownGpuBytes > 0 && least.acceleratorBytes > m.ownGpuBytes
-  const usable = m.capacityBytes - SYSTEM_HOLDS
+  // Without a figure for the computer's memory, nothing is known to be too big for it.
+  const usable = m.capacityBytes > 0 ? m.capacityBytes - SYSTEM_HOLDS : Infinity
   const verdict = (): Verdict => {
     if (refused !== undefined) return "wont-fit"
     if (exceedsGpu) return "unlikely"

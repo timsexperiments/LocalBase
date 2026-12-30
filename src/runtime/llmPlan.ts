@@ -17,7 +17,7 @@ import { type Config, emptyConfig } from "../store/config.ts"
 import type { ObservedPeak } from "../store/records.ts"
 import type { Store } from "../store/handle.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
-import { type LLMPlan, planLLM, raiseToChatPeak, type Reduction, reductionsOf } from "./plan.ts"
+import { type LLMPlan, placedBeside, planLLM, raiseToChatPeak, type Reduction, reductionsOf } from "./plan.ts"
 import { declaredDemand, projectorFile, type Target, targetTask, weights } from "./target.ts"
 
 export interface PlannerDeps {
@@ -69,7 +69,10 @@ const chatDemand = (
   return raiseToChatPeak(planned(), peaks, shape, plan.reduced)
 }
 
-/** What each load of a chat model would ask for on this machine, largest first. */
+/**
+ * What each load of a chat model needs on this machine, largest first: what admission asks for, or on the CPU what
+ * placement counts, if that is more.
+ */
 export const chatLoads = (
   spec: Spec,
   machine: Machine,
@@ -93,7 +96,14 @@ export const chatLoads = (
   const smaller = reductionsOf(full, machine.chat.ctxMode === "explicit").map((reduction) =>
     planLLM({ ...input, reduction })
   )
-  return [full, ...smaller].flatMap((p) => (p instanceof Error ? [] : [chatDemand(spec, p, peaks, feed)]))
+  const needs = (plan: LLMPlan): Demand => {
+    const d = chatDemand(spec, plan, peaks, feed)
+    const beside = input.cpuOnly ? placedBeside(plan, spec) : undefined
+    if (beside === undefined) return d
+    const placed = (primary(spec)?.expectedSizeBytes ?? 0) + beside.kv + beside.hostExtraBytes
+    return { ...d, hostBytes: Math.max(d.hostBytes, placed) }
+  }
+  return [full, ...smaller].flatMap((p) => (p instanceof Error ? [] : [needs(p)]))
 }
 
 export class LlmPlanner {

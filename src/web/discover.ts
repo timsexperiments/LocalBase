@@ -17,7 +17,7 @@ import { TRUST_NOTICE } from "../hub/starts.ts"
 import { isObject } from "../shared/guards.ts"
 import { pastedRepository } from "../hub/reference.ts"
 import { repoUrl } from "../hub/client.ts"
-import { type Room, roomFor, roomWords } from "./room.ts"
+import { type Room, roomDoubt, roomFor, roomWords } from "./room.ts"
 import { type CatalogRow, MISSING_FIGURES_NOTICE, catalogRows, hasChatModel, taskFilter } from "./models.ts"
 import { welcomeChoices, withLiveState } from "./welcome.ts"
 
@@ -258,6 +258,8 @@ interface ChoiceView extends ChoiceData {
   readonly Size: string
   FitLabel: string
   readonly Room: Room
+  /** Why to ask before downloading it, or "". */
+  readonly Doubt: string
   /** The person can get it from the row, without opening it. */
   readonly Ready: boolean
   Memory: string
@@ -396,6 +398,7 @@ const files = (
       Selected: i === selected,
       Addable: addable,
       Room: room,
+      Doubt: roomDoubt(room),
       Ready: canManage && addable && room !== "never" && c.Problem === "",
       Low: F.lowQualityQuant(c.Quant),
       Size: formatFileSize(c.SizeBytes),
@@ -609,6 +612,7 @@ const getFromRow = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, Card: str
     Card,
     Repo,
     Path: selector,
+    Doubt: "",
     ModelID: "value" in res ? res.value.modelId : "",
     Installing: "value" in res && !failed,
     Failure:
