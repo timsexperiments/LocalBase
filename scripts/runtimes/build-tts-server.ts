@@ -3,9 +3,9 @@ import { availableParallelism } from "node:os"
 import { join } from "node:path"
 import { assertLinuxFloor, linuxRequirements } from "./lib/linux-floor"
 
-export const LLAMA_CPP_TAG = "b10419"
-export const LLAMA_CPP_REVISION = "aee56b3abfeb134218fe5c496c329a1faac1ef28"
-export const LLAMA_CPP_SHA256 = "43ed9540769b26a2f180e60d0f14ffd2eaef7f844ab12b40f5b7b6fa37a2c387"
+export const LLAMA_CPP_TAG = "b10839"
+export const LLAMA_CPP_REVISION = "0cae43063cf15170e91a2ff4d034da0ecef4a1b2"
+export const LLAMA_CPP_SHA256 = "5425569b37eb461bf82feba00f765fdb8624d7a0bf4719320282d6f0895f379f"
 const LLAMA_CPP_URL = `https://codeload.github.com/ggml-org/llama.cpp/tar.gz/${LLAMA_CPP_REVISION}`
 
 /** LocalBase sources compiled into the llama.cpp tree as `tools/tts-server`. */
@@ -29,6 +29,15 @@ export function registerTtsServerTool(cmakeLists: string): string {
     throw new Error("llama.cpp already registers a tts-server tool.")
   }
   return cmakeLists.replace(anchor, `${anchor}    add_subdirectory(tts-server)\n`)
+}
+
+/** The notice at the top of ggml's llamafile/sgemm.cpp, which has no license file of its own. */
+export function llamafileNotice(source: string): string {
+  const notice = source.slice(0, source.indexOf("\n\n")).replace(/^\/\/ ?/gm, "")
+  if (!notice.startsWith("Copyright") || !notice.includes("Permission is hereby granted")) {
+    throw new Error("llama.cpp's llamafile/sgemm.cpp must begin with its license.")
+  }
+  return `${notice}\n`
 }
 
 async function main() {
@@ -87,11 +96,15 @@ async function main() {
   const licenses: Array<[string, string]> = [
     [join(sourcePath, "LICENSE"), "LICENSE.llama.cpp.txt"],
     [join(sourcePath, "vendor/cpp-httplib/LICENSE"), "LICENSE.cpp-httplib.txt"],
-    [join(sourcePath, "licenses/LICENSE-jsonhpp"), "LICENSE.nlohmann-json.txt"]
+    [join(sourcePath, "licenses/LICENSE-jsonhpp"), "LICENSE.nlohmann-json.txt"],
+    [join(sourcePath, "vendor/hash/rotate-bits/LICENSE.md"), "LICENSE.rotate-bits.txt"],
+    [join(workspace, "scripts/runtimes/tts-licenses/LICENSE.borrowed-code.txt"), "LICENSE.borrowed-code.txt"]
   ]
   for (const [input, output] of licenses) {
     await Bun.write(join(root, output), Bun.file(input))
   }
+  const sgemm = await Bun.file(join(sourcePath, "ggml/src/ggml-cpu/llamafile/sgemm.cpp")).text()
+  await Bun.write(join(root, "LICENSE.llamafile.txt"), llamafileNotice(sgemm))
   await Bun.write(
     join(root, "SOURCE.tts-server.json"),
     `${JSON.stringify(

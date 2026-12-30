@@ -314,6 +314,7 @@ int main(int argc, char ** argv) {
 
     mtmd_context_params mparams = mtmd_context_params_default();
     mparams.use_gpu = params.mmproj_use_gpu;
+    mparams.device  = params.mmproj_device; // MTMD_BACKEND_DEVICE, else the library takes the first GPU
     rt->mctx.reset(mtmd_init_from_file(params.mmproj.path.c_str(), rt->model, mparams));
     if (!rt->mctx) {
         LOG_ERR("failed to load mmproj %s\n", params.mmproj.path.c_str());
@@ -328,7 +329,7 @@ int main(int argc, char ** argv) {
     rt->window_frames = info.type == MTMD_GEN_AUDIO_TYPE_QWEN3TTS ? QWEN3_WINDOW_FRAMES : 0;
 
     for (const auto & [name, path] : sargs.voices) {
-        auto wrapper = mtmd_helper_bitmap_init_from_file(rt->mctx.get(), path.c_str(), false);
+        auto wrapper = mtmd_helper_bitmap_init_from_file(rt->mctx.get(), path.c_str(), false, mtmd_helper_init_opt_default());
         if (!wrapper.bitmap) {
             LOG_ERR("failed to load speaker file for voice %s\n", name.c_str());
             return 1;
