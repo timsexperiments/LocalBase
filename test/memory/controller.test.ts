@@ -125,6 +125,17 @@ describe("where the system reports its own pressure", () => {
     measure.fn = () => 10 * GIB
     expect(await reason(c.checkAdmission(tight(16)))).toBe("system-memory")
     expect(await reason(c.checkAdmission(tight(14)))).toBe("")
+    measure.fn = undefined
+    expect(await reason(c.checkAdmission(tight(16)))).toBe("system-memory")
+    expect(await reason(c.checkAdmission(tight(14)))).toBe("")
+  })
+
+  test("a loaded model that was never measured may still need all it was admitted for", async () => {
+    const { h, measure } = unified(30)
+    const c = controllerOf({ ...measured(h, measure), topology: () => h.topology(), reportsPressure: true })
+    await load(c, "llm", 12)
+    expect(await reason(c.checkAdmission(tight(15)))).toBe("system-memory")
+    expect(await reason(c.checkAdmission(tight(14)))).toBe("")
   })
 
   test.each([

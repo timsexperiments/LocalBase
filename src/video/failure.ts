@@ -3,7 +3,7 @@
 /** A failed video job's error code and its memory refusal text. */
 import { AdmissionError } from "../memory/admission.ts"
 import { gibText } from "../memory/gib.ts"
-import { refusalText } from "../memory/refusal.ts"
+import { refusalText, withPeakAdvice } from "../memory/refusal.ts"
 import { LaunchError, NotInstalledError } from "../runtime/errors.ts"
 
 /** What to do when a video can't start for lack of memory. */
@@ -28,7 +28,8 @@ export const failureError = (err: unknown): FailureJson => {
 /** Says why the video runtime wasn't started for lack of memory, with the figures. */
 export const memoryMessage = (e: AdmissionError): string => {
   const accelerator = e.reason === "accelerator-memory"
-  if (e.reason === "memory-pressure" || e.reason === "system-memory") return refusalText(e, "video generation")
+  if (e.reason === "memory-pressure" || e.reason === "system-memory")
+    return withPeakAdvice(e, refusalText(e, "video generation"))
   if (e.reason === "measurement-unavailable") {
     return "Available memory could not be measured reliably, so the video runtime was not started. Retry shortly."
   }
@@ -45,5 +46,8 @@ export const memoryMessage = (e: AdmissionError): string => {
     requested = g.requested
     if (g.effectiveAvailable >= 0 && g.reserve >= 0) usable = Math.max(0, g.effectiveAvailable - g.reserve)
   }
-  return `Not enough free ${pool} to start the video runtime: it needs ${gibText(requested)} but only ${gibText(usable)} is usable after the safety reserve. ${FREE_MEMORY_HINT}`
+  return withPeakAdvice(
+    e,
+    `Not enough free ${pool} to start the video runtime: it needs ${gibText(requested)} but only ${gibText(usable)} is usable after the safety reserve. ${FREE_MEMORY_HINT}`
+  )
 }

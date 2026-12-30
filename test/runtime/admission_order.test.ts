@@ -46,7 +46,7 @@ const feed = (over: Partial<Annotation> = {}, launchedAs = shape, bytes = FEED):
 })
 
 const otherFile = { role: "primary", sha256: "0".repeat(64), repositoryUrl: "", revision: "", path: "", sizeBytes: 0 }
-const observed = { artifactSha256: sha, launchShape: shape, method: "footprint" }
+const observed = { artifactSha256: sha, launchShape: shape, method: "footprint", peakBytes: OBSERVED }
 
 /** What admission takes for the plan of a model with the given evidence. */
 const demandWith = async (evidence: { observed?: typeof observed; feed?: Annotation }) => {
@@ -54,7 +54,7 @@ const demandWith = async (evidence: { observed?: typeof observed; feed?: Annotat
   const cat = await Effect.runPromise(loadLayers("", layer))
   const store = await openStore()
   if (evidence.observed !== undefined) {
-    const row = { modelId: spec.modelId, peakBytes: OBSERVED, ...evidence.observed }
+    const row = { modelId: spec.modelId, ...evidence.observed }
     await Effect.runPromise(store.recordObservedPeak(row))
   }
   const m = await run(LLM.make(llmDeps({ store, catalog: cat, memory: controller(new StepHost(50)) }), emptyConfig()))
@@ -66,8 +66,17 @@ const demandWith = async (evidence: { observed?: typeof observed; feed?: Annotat
 }
 
 test.each([
-  ["observed beats measured and feed", { observed, feed: feed() }, "measured", {}, "observed"],
-  ["observed beats feed and estimate", { observed, feed: feed() }, "estimated", {}, "observed"],
+  ["a higher peak seen here raises a measured plan", { observed, feed: feed() }, "measured", {}, "observed"],
+  ["a higher peak seen here raises a feed's", { observed, feed: feed() }, "estimated", {}, "observed"],
+  ["a lower peak leaves a measured plan", { observed: { ...observed, peakBytes: GIB } }, "measured", {}, "measured"],
+  [
+    "a lower peak leaves a feed's",
+    { observed: { ...observed, peakBytes: GIB }, feed: feed() },
+    "estimated",
+    {},
+    "feed"
+  ],
+  ["a lower peak leaves an estimate", { observed: { ...observed, peakBytes: GIB } }, "estimated", {}, "estimated"],
   ["measured beats feed", { feed: feed() }, "measured", {}, "measured"],
   ["feed beats estimate", { feed: feed() }, "estimated", {}, "feed"],
   ["estimate alone", {}, "estimated", {}, "estimated"],
@@ -100,7 +109,7 @@ test.each([
 ])("admission sizes a model from the best evidence: %s", async (_, evidence, planned, plan, want) => {
   const demand = await (await demandWith(evidence))(planned, plan)
   expect(demand.confidence).toBe(want)
-  if (want === "observed") expect(demand.unifiedBytes).toBeGreaterThan(OBSERVED)
+  if (want === "observed") expect(demand.unifiedBytes).toBe(OBSERVED)
   else if (want === "feed") expect(demand.acceleratorBytes).toBeGreaterThanOrEqual(FEED)
   else expect(demand.unifiedBytes).toBe(PLANNED)
 })

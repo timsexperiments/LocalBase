@@ -235,6 +235,7 @@ export const detailLines = (
     const day = p.observedAt.length > 10 ? p.observedAt.slice(0, 10) : p.observedAt
     lines.push(`  Seen on this machine: ${formatGiB(p.peakBytes)} with ${describeLaunchShape(p.launchShape)}, ${day}`)
   }
+  if (mem.source === "observed") lines.push(`  Clear these:    local-base models forget-peaks ${m.id}`)
   lines.push("  This machine:   " + describeFit(mem.fit.verdict, mem.fit.systemMemoryGb, mem.fit.headroomGb))
   lines.push("  Note:           " + PLANNING_MINIMUM_NOTE)
   if (c.feedAnnotation !== null) lines.push("", ...feedAnnotationLines(c.feedAnnotation))

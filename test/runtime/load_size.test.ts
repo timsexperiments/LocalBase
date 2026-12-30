@@ -165,9 +165,26 @@ test("without its prompt cache a model counts for less than its peak with one", 
   m.setConfig({ ...m.config(), ctxSize: 32768, ctxMode: "explicit" })
   const { demand, launch } = await run(m.plan(MODEL_A))
   const artifactSha256 = primary(m.d.catalog.byId(MODEL_A)!)!.sha256
-  const peakBytes = Math.trunc(demand.unifiedBytes * 0.95)
+  const peakBytes = demand.unifiedBytes + GIB / 4
   const peak = { modelId: MODEL_A, artifactSha256, launchShape: launchShape(launch), method: "footprint", peakBytes }
   await run(store.recordObservedPeak(peak))
   expect(await use(m, MODEL_A)).toBeUndefined()
   expect(m.running().plan?.promptCacheMiB).toBe(0)
+})
+
+test("a peak saved before the prompt cache filled doesn't win that cache a place in the reserve", async () => {
+  const host = new Mac(48)
+  const memory = controller(host)
+  const { m, store } = await newTestLLM(memory)
+  m.setConfig({ ...m.config(), ctxSize: 8192, ctxMode: "explicit" })
+  const { demand, launch } = await run(m.plan(MODEL_A))
+  const artifactSha256 = primary(m.d.catalog.byId(MODEL_A)!)!.sha256
+  const peak = { modelId: MODEL_A, artifactSha256, launchShape: launchShape(launch), method: "footprint" }
+  // As earlier versions saved it, on a computer with room for the whole load.
+  await run(store.recordObservedPeak({ ...peak, peakBytes: demand.unifiedBytes - 3 * GIB }))
+  const kept = memory.reserveBytes() / 3
+  host.avail = demand.unifiedBytes - 1 * GIB + kept
+  expect(await use(m, MODEL_A)).toBeUndefined()
+  expect([m.running().plan?.promptCacheMiB, memory.tight()]).toEqual([0, true])
+  expect(host.avail - memory.reserved().get("llm")!).toBeGreaterThanOrEqual(kept)
 })

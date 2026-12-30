@@ -22,7 +22,6 @@ import {
   llmLaunch,
   llmTerms,
   MIB,
-  observedMargin,
   resolveShape,
   wholeGb
 } from "../../src/memory/estimate.ts"
@@ -38,9 +37,9 @@ test.each<[string, Array<number>, Array<number> | null]>([
   ["clef-flash-q4_k_m", [9965762048, 7666759168, 9946551808], [10527703040, 8551874560, 9256828928]],
   ["whisper-base-q8_0", [767316617, 618639497, 364663433], null],
   ["whisper-large-v3-turbo", [2494821387, 2161426187, 2092168203], [2076017728, 1900625920, 2076017728]],
-  ["dreamshaper-8-lcm", [5287921600, 2670675904, 5287921600], [5219675013, 3007889408, 5219675013]],
+  ["dreamshaper-8-lcm", [5287921600, 2670675904, 5287921600], [5603491840, 3007889408, 5219675013]],
   ["kokoro-82m-v1.0-q8", [1237992704, 1237992704, 0], null],
-  ["z-image-turbo-q4_0", [14032149220, 7052827364, 14032149220], [13859679109, 7087439872, 13859679109]],
+  ["z-image-turbo-q4_0", [14032149220, 7052827364, 14032149220], [14009810944, 7087439872, 13859679109]],
   ["fastwan2.2-ti2v-5b-q6_k", [16947204016, 10813034416, 6979321856], [17156810998, 13746454528, 6979321856]]
 ])("%s is estimated and measured", (modelId, estimate, measurement) => {
   const spec = catalog.byId(modelId)!
@@ -49,9 +48,8 @@ test.each<[string, Array<number>, Array<number> | null]>([
   expect(measured ? bytes(measured) : null).toEqual(measurement)
 })
 
-test("margins and contexts", () => {
+test("whole GiB and contexts", () => {
   expect([0, 4, 4.01].map((gib) => wholeGb(gib * GIB))).toEqual([1, 4, 5])
-  expect([1, 10].map((gib) => observedMargin(gib * GIB))).toEqual([512 * MIB, GIB])
   expect([contextPerSequence(8192, 1), contextPerSequence(8000, 3)]).toEqual([8192, 2816])
 })
 

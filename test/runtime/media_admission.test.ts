@@ -6,7 +6,7 @@ import { Effect, Result } from "effect"
 import { primary } from "../../src/catalog/spec.ts"
 import { AdmissionError } from "../../src/memory/admission.ts"
 import { reserveBytes } from "../../src/memory/controller.ts"
-import { type Demand, GIB, observedMargin } from "../../src/memory/estimate.ts"
+import { type Demand, GIB } from "../../src/memory/estimate.ts"
 import { NotInstalledError } from "../../src/runtime/errors.ts"
 import { fitFor } from "../../src/runtime/fit.ts"
 import { mediaShape, raiseToObserved } from "../../src/runtime/plan.ts"
@@ -108,14 +108,14 @@ test("a peak above the estimate raises every pool, and one below it changes noth
     const peak = Math.trunc((estimate.unifiedBytes * percent) / 100)
     await observe(f, peak)
     await observe(f, peak / 2)
-    const raised = peak + observedMargin(peak)
-    const got = await demandOf(f)
-    if (raised <= estimate.unifiedBytes) expect(got).toEqual(estimate)
-    else {
-      expect([got.unifiedBytes, got.confidence]).toEqual([raised, "observed"])
-      expect(got.hostBytes).toBeGreaterThanOrEqual(Math.max(raised, estimate.hostBytes))
-      expect(got.acceleratorBytes).toBeGreaterThanOrEqual(Math.max(raised, estimate.acceleratorBytes))
+    const more = peak - estimate.unifiedBytes
+    const raised = {
+      unifiedBytes: peak,
+      hostBytes: estimate.hostBytes + more,
+      acceleratorBytes: estimate.acceleratorBytes + more,
+      confidence: "observed"
     }
+    expect(await demandOf(f)).toEqual(more > 0 ? raised : estimate)
   }
 })
 
@@ -129,7 +129,7 @@ test.each([
   ["nothing", [seen(0)], false]
 ])("whether a peak of %s counts", (_, peaks, counts) => {
   const estimate: Demand = { unifiedBytes: GIB, hostBytes: GIB, acceleratorBytes: GIB, confidence: "estimated" }
-  const want = counts ? 20 * GIB + observedMargin(20 * GIB) : GIB
+  const want = counts ? 20 * GIB : GIB
   expect(raiseToObserved(estimate, peaks, SHAPE).unifiedBytes).toBe(want)
 })
 

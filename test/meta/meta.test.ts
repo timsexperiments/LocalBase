@@ -66,6 +66,10 @@ test("a model is projected onto this computer, and a failed read of its measurem
   expect(lines[0]).toBe(before.model.catalog.displayName)
   expect(lines).toContain(`  ID:             ${spec.modelId}`)
   expect(lines).toContain("  Status:         Not installed · Enabled")
+  const { catalog: shown } = before.model
+  const seen = { ...before.model, catalog: { ...shown, memory: { ...shown.memory, source: "observed" } } }
+  expect(detailLines(seen, true, true, false, "").join()).toContain(`models forget-peaks ${spec.modelId}`)
+  expect(lines.join()).not.toContain("forget-peaks")
 
   await run(store.sql`DROP TABLE model_observed_memory`)
   const after = await run(project(input, spec))

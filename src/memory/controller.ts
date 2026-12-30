@@ -59,6 +59,8 @@ interface Entry {
   pid: number
   /** The sample epoch it became resident in: a sample that began earlier cannot show its memory. */
   residentAt: number
+  /** Its last footprint: one that can't be read now counts as this. */
+  held: number | undefined
 }
 
 /** The pressure state after a sample. */
@@ -131,7 +133,7 @@ export interface ControllerOptions {
   readonly system: Reserve
   readonly bypass: boolean
   /** Measures a resident runtime's footprint: the host's own, else footprint. */
-  readonly sampler: (pid: number) => Effect.Effect<number | undefined>
+  readonly sampler: (pid: number, runtime: string) => Effect.Effect<number | undefined>
   /** Whether the host has an NVIDIA GPU. */
   readonly nvidia: () => boolean
 }
@@ -141,7 +143,7 @@ export class Controller {
   readonly host: HostProvider
   readonly system: Reserve
   readonly bypass: boolean
-  private readonly sampler: (pid: number) => Effect.Effect<number | undefined>
+  private readonly sampler: (pid: number, runtime: string) => Effect.Effect<number | undefined>
   private readonly nvidia: () => boolean
   private readonly reservations = new Map<string, Entry>()
   /** advanced when a runtime becomes resident */
@@ -247,7 +249,8 @@ export class Controller {
         tight: self.mayTakeReserve(d),
         resident: false,
         pid: 0,
-        residentAt: 0
+        residentAt: 0,
+        held: undefined
       }
       self.reservations.set(id, entry)
       return new Reservation(self, id, entry)
@@ -259,11 +262,11 @@ export class Controller {
     return Effect.suspend(() => {
       const measured = new Map<string, number>()
       if (!this.host.topology().unified) return Effect.succeed(measured)
-      const pids: Array<readonly [string, number]> = []
-      for (const [id, r] of this.reservations) if (which(id) && r.resident && r.pid > 0) pids.push([id, r.pid])
-      return Effect.forEach(pids, ([id, pid]) =>
-        Effect.map(this.sampler(pid), (b) => {
-          if (b !== undefined) measured.set(id, b)
+      const loaded = [...this.reservations].filter(([id, r]) => which(id) && r.resident && r.pid > 0)
+      return Effect.forEach(loaded, ([id, r]) =>
+        Effect.map(this.sampler(r.pid, id), (b) => {
+          r.held = b ?? r.held
+          if (r.held !== undefined) measured.set(id, r.held)
         })
       ).pipe(Effect.as(measured))
     })
@@ -289,7 +292,8 @@ export class Controller {
 
   /**
    * The reservations as evaluate counts them. seen is the epoch of the sample they are judged against.
-   * growth is what the loaded runtimes were admitted for and don't hold yet, such as an empty prompt cache.
+   * growth is what the loaded runtimes were admitted for and don't hold yet, such as an empty prompt cache;
+   * all of it for one that was never measured.
    */
   private ledger(
     releasing: ReadonlySet<string>,
@@ -311,7 +315,7 @@ export class Controller {
       }
       resident += r.accelerator
       if (!inSample) pending += r.projected
-      else growth += Math.max(0, r.projected - (measured.get(id) ?? r.projected))
+      else growth += Math.max(0, r.projected - (measured.get(id) ?? 0))
     }
     return { pending, freed, resident, growth }
   }

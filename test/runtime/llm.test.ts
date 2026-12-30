@@ -68,7 +68,36 @@ test("beside an NVIDIA GPU a refusal says which memory was short", async () => {
 test.skipIf(process.platform !== "darwin")("reading a process's memory can be cut short", async () => {
   const sp = await run(spawner)
   const endless = { ...sp, spawn: () => sp.spawn(ChildProcess.make("sleep", ["600"])) }
-  expect((await run(footprintWith(endless)(process.pid).pipe(Effect.timeoutOption(1))))._tag).toBe("None")
+  expect((await run(footprintWith(endless)(process.pid, "llm").pipe(Effect.timeoutOption(1))))._tag).toBe("None")
+})
+
+test.skipIf(process.platform !== "darwin")("this macOS can measure what a process holds", async () => {
+  const sp = await run(spawner)
+  const asked: Array<unknown> = []
+  const watched = {
+    ...sp,
+    spawn: (command: ChildProcess.Command) => {
+      asked.push(ChildProcess.isStandardCommand(command) && command.args)
+      return sp.spawn(command)
+    }
+  }
+  const read = (runtime: string) => run(footprintWith(watched)(process.pid, runtime))
+  const [dirty, withFile] = [await read("image"), await read("llm")]
+  expect(dirty).toBeGreaterThan(2 ** 20)
+  expect(withFile).toBeGreaterThan(dirty!)
+  expect(asked[0]).toEqual(["--vmObjectDirty", "-p", String(process.pid)])
+})
+
+test.skipIf(process.platform !== "darwin").each([
+  ["fails", process.pid, "echo 1 MB 1 MB TOTAL; exit 64"],
+  ["is slow", process.ppid, "exec sleep 600"]
+])("when the tool %s there is no figure, which is said once", async (_, pid, script) => {
+  const logs = capture()
+  const sp = await run(spawner)
+  const broken = { ...sp, spawn: () => sp.spawn(ChildProcess.make("sh", ["-c", script])) }
+  const read = () => run(footprintWith(broken)(pid, "llm").pipe(Effect.provide(logs.layer)))
+  expect(await Promise.all([read(), read()])).toEqual([undefined, undefined])
+  expect(logs.events("memory.footprint-unavailable")).toHaveLength(1)
 })
 
 test("capabilities that cannot be stored are not silent", async () => {

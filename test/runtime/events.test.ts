@@ -27,6 +27,18 @@ test("a stop's memory is waited for", async () => {
 })
 
 test.each([
+  ["may fit later", 20],
+  ["never fits", 100]
+])("a refusal for a peak seen here says how to clear it, when the model %s", async (_, neededGiB) => {
+  const refused = async (confidence: string) => {
+    const admission = controller(new StepHost(10)).checkAdmission({ ...demand(neededGiB), confidence })
+    return admissionApiError(await Effect.runPromise(Effect.flip(admission))).message
+  }
+  expect(await refused("observed")).toContain("local-base models forget-peaks")
+  expect(await refused("measured")).not.toContain("forget-peaks")
+})
+
+test.each([
   ["that may fit later, at the limit", 20, 100, { status: 503, code: "insufficient_memory", retryAfter: "5" }],
   ["that never fits, at once", 100, 60_000, { status: 422, code: "model_too_large", retryAfter: undefined }]
 ])("waiting for memory gives up on a model %s", async (_, neededGiB, limitMs, want) => {

@@ -294,16 +294,16 @@ const TOTAL_LINE_RE = /\bTOTAL[\t\n\f\r ]*$/
 const FOOTPRINT_UNITS: Readonly<Record<string, number>> = { B: 1, KB: 2 ** 10, MB: 2 ** 20, GB: 2 ** 30, TB: 2 ** 40 }
 
 /**
- * Sums dirty + clean from footprint's TOTAL row: phys_footprint alone omits clean mapped weights that
- * are resident while a model serves.
+ * The dirty memory in footprint's TOTAL row, and with `clean` the clean too: the model file that llama.cpp maps
+ * stays in use while it serves. The other engines copy theirs, and the system can take the file's memory back.
  */
-export const parseFootprint = (out: string): number | undefined => {
+export const parseFootprint = (out: string, clean: boolean): number | undefined => {
   for (const line of out.split("\n")) {
     if (!TOTAL_LINE_RE.test(line)) continue
     const m = [...line.matchAll(FOOTPRINT_SIZE_RE)]
     if (m.length < 2) return undefined
     let total = 0
-    for (const s of m.slice(0, 2)) {
+    for (const s of m.slice(0, clean ? 2 : 1)) {
       const text = s[1] ?? ""
       if (!/^(?:\d+\.?\d*|\.\d+)$/.test(text)) return undefined
       total += Number(text) * (FOOTPRINT_UNITS[(s[2] ?? "").toUpperCase()] ?? 0)
@@ -313,17 +313,43 @@ export const parseFootprint = (out: string): number | undefined => {
   return undefined
 }
 
+const FOOTPRINT_TIMEOUT_MS = 3000
+
+const running = (pid: number): boolean => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
+const unmeasured = new Set<number>()
+
+/** Says once for each process that it can't be measured: it is asked about every few seconds. */
+const logUnmeasured = (pid: number, runtime: string) =>
+  Effect.suspend(() => {
+    if (unmeasured.has(pid) || !running(pid)) return Effect.void
+    unmeasured.add(pid)
+    return Effect.logWarning(
+      "Could not read how much memory a running model uses; LocalBase goes by what it was planned to need."
+    ).pipe(Effect.annotateLogs({ event: "memory.footprint-unavailable", runtime }))
+  })
+
 /**
- * A process's physical footprint (macOS `footprint` TOTAL), which includes Metal allocations. It
- * caps switch-preflight release credit and records observed peaks. undefined elsewhere.
+ * The memory a runtime's process holds, as macOS's `footprint` sees it. It caps switch-preflight release credit
+ * and records observed peaks. undefined elsewhere, and when the tool fails or is slow, which is logged once.
  */
 export const footprintWith =
   (sp: Spawner) =>
-  (pid: number): Effect.Effect<number | undefined> =>
+  (pid: number, runtime: string): Effect.Effect<number | undefined> =>
     process.platform !== "darwin" || pid <= 0
       ? Effect.succeed(undefined)
-      : output(sp, "/usr/bin/footprint", ["-p", String(pid)]).pipe(
-          Effect.map((out) => (out === undefined ? undefined : parseFootprint(out)))
+      : // Without --vmObjectDirty it leaves out what only the GPU has written to.
+        output(sp, "/usr/bin/footprint", ["--vmObjectDirty", "-p", String(pid)]).pipe(
+          Effect.timeoutOrElse({ duration: FOOTPRINT_TIMEOUT_MS, orElse: () => Effect.succeed(undefined) }),
+          Effect.map((out) => (out === undefined ? undefined : parseFootprint(out, runtime === "llm"))),
+          Effect.tap((bytes) => (bytes === undefined ? logUnmeasured(pid, runtime) : Effect.void))
         )
 
-export const footprint = (pid: number) => Effect.flatMap(spawner, (sp) => footprintWith(sp)(pid))
+export const footprint = (pid: number, runtime: string) =>
+  Effect.flatMap(spawner, (sp) => footprintWith(sp)(pid, runtime))

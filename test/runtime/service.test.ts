@@ -7,7 +7,7 @@ import * as fs from "node:fs"
 import { join } from "node:path"
 import { loadSync } from "../../src/backends/definition.ts"
 import { primary } from "../../src/catalog/spec.ts"
-import { GIB, observedMargin } from "../../src/memory/estimate.ts"
+import { GIB } from "../../src/memory/estimate.ts"
 import { BACKEND_KEY_VARIABLE } from "../../src/runtime/access.ts"
 import { failure, isStartupFailed, ModelNotFoundError } from "../../src/runtime/errors.ts"
 import { Life } from "../../src/runtime/life.ts"
@@ -59,7 +59,7 @@ test.skipIf(process.platform !== "darwin")(
     await waitFor("the first peak", recorded(7 * GIB))
     const target = (await run(s.d.gate!(spec.modelId))).target!
     expect((await peaks()).map((p) => p.launchShape)).toEqual([mediaShape(target.backend.id)])
-    expect((await run(s.demand(target))).unifiedBytes).toBeGreaterThanOrEqual(7 * GIB + observedMargin(7 * GIB))
+    expect((await run(s.demand(target))).unifiedBytes).toBeGreaterThanOrEqual(7 * GIB)
 
     const refuse = (op: string) =>
       `CREATE TRIGGER planted_${op} BEFORE ${op} ON model_observed_memory BEGIN SELECT RAISE(ABORT, 'planted'); END`

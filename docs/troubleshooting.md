@@ -19,7 +19,7 @@ local-base diagnostics   # a redacted ZIP to attach to a bug report
 
 See [why a model was refused](model-refusals.md) and [the memory reserve](memory-reserve-guide.md). `local-base models recommend` lists what fits. `--bypass-memory-check` on `serve` turns off every check of system and GPU memory, and nothing else: a placement the backend or computer doesn't support is still refused. It can make the machine swap or kill processes, or make the model fail to load, so use it only when you understand that risk.
 
-**A media model refused for more than it needs:** an image, video, speech or transcription model is sized from the highest memory peak seen for its file and backend, when that is above its estimate. A peak from an unusually large request keeps counting. `local-base models show <modelId>` lists them, and `local-base models forget-peaks <modelId>` clears them. Its next load is then sized from its estimate.
+**A model refused for more than it needs, on a Mac:** a model is sized from the highest memory peak seen for its file, when that is above its planned figure. A peak from an unusually large request keeps counting. `local-base models show <modelId>` lists them, and `local-base models forget-peaks <modelId>` clears them. Its next load is then sized from its planned figure again.
 
 **On hosts with an NVIDIA GPU:** memory admission and placement have only been [tried on one](platforms.md#linux-with-an-nvidia-gpu). Rejection logs say which pool refused.
 

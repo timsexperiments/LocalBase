@@ -14,7 +14,7 @@ import { CPU_ONLY, type Device } from "../placement/placement.ts"
 import type { Config } from "../store/config.ts"
 import type { Store } from "../store/handle.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
-import { applyObserved, type LLMPlan, planLLM, type Reduction, reductionsOf, withoutPromptCache } from "./plan.ts"
+import { type LLMPlan, planLLM, raiseToChatPeak, type Reduction, reductionsOf } from "./plan.ts"
 import { declaredDemand, projectorFile, type Target, targetTask, weights } from "./target.ts"
 
 export interface PlannerDeps {
@@ -145,41 +145,41 @@ export class LlmPlanner {
   }
 
   /**
-   * Most trusted first: this machine's observed peak, the checked-in measurement, a feed peak for
-   * exactly this file and launch shape, then the estimate. Evidence applies only when the launch
-   * loads the catalog's primary file.
+   * The checked-in measurement, else a feed peak for exactly this file and launch shape, else the estimate. A
+   * peak seen on this machine raises it. Evidence applies only when the launch loads the catalog's primary file.
    */
   readonly admissionDemand = Effect.fnUntraced(
     { self: this },
     function* (spec: Spec | undefined, plan: LLMPlan): Effect.fn.Return<Demand> {
       const p = spec === undefined ? undefined : primary(spec)
       if (spec === undefined || basename(plan.modelPath) !== (p?.filename ?? "")) return plan.demand
-      const shape = launchShape(plan.launch)
+      const planned = this.plannedDemand(spec, plan)
       const sha = p?.sha256 ?? ""
       const store = this.deps.store ?? this.deps.reads
-      if (sha !== "" && store !== undefined) {
-        const peaks = yield* Effect.result(store.observedPeaks(spec.modelId, sha))
-        if (Result.isSuccess(peaks)) {
-          const d = applyObserved(plan.demand, peaks.success, shape)
-          if (d.confidence === "observed") return plan.reduced ? withoutPromptCache(d, plan.demand) : d
-        }
-      }
-      if (plan.demand.confidence === "measured") return plan.demand
-      let best: MemoryPeak | undefined
-      for (const fp of this.deps.catalog.plannableFeedPeaks(spec)) {
-        if (fp.launchShape === shape && (best === undefined || fp.peakBytes > best.peakBytes)) best = fp
-      }
-      if (best === undefined) return plan.demand
-      const catalogBytes = totalArtifactBytes(spec)
-      const feed = feedDemand(spec, best, catalogBytes, plan.launch.promptCacheBytes)
-      // The feed measured the catalog file; a larger local file adds its extra.
-      const extra = Math.max(plan.artifactBytes, catalogBytes) - catalogBytes
-      return {
-        ...feed,
-        unifiedBytes: feed.unifiedBytes + extra,
-        hostBytes: feed.hostBytes + extra,
-        acceleratorBytes: feed.acceleratorBytes + extra
-      }
+      if (sha === "" || store === undefined) return planned
+      const peaks = yield* Effect.result(store.observedPeaks(spec.modelId, sha))
+      if (Result.isFailure(peaks)) return planned
+      return raiseToChatPeak(planned, peaks.success, launchShape(plan.launch), plan.reduced)
     }
   )
+
+  private plannedDemand(spec: Spec, plan: LLMPlan): Demand {
+    if (plan.demand.confidence === "measured") return plan.demand
+    const shape = launchShape(plan.launch)
+    let best: MemoryPeak | undefined
+    for (const fp of this.deps.catalog.plannableFeedPeaks(spec)) {
+      if (fp.launchShape === shape && (best === undefined || fp.peakBytes > best.peakBytes)) best = fp
+    }
+    if (best === undefined) return plan.demand
+    const catalogBytes = totalArtifactBytes(spec)
+    const feed = feedDemand(spec, best, catalogBytes, plan.launch.promptCacheBytes)
+    // The feed measured the catalog file; a larger local file adds its extra.
+    const extra = Math.max(plan.artifactBytes, catalogBytes) - catalogBytes
+    return {
+      ...feed,
+      unifiedBytes: feed.unifiedBytes + extra,
+      hostBytes: feed.hostBytes + extra,
+      acceleratorBytes: feed.acceleratorBytes + extra
+    }
+  }
 }
