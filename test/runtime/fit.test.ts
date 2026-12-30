@@ -32,7 +32,7 @@ test.each([
   ["whisper-base-q8_0", 1, "estimate", "default"],
   ["whisper-large-v3-turbo-q5_0", 2, "estimate", "default"],
   ["whisper-large-v3-turbo", 2, "measured", "default"],
-  ["z-image-turbo-q4_0", 13, "measured", "default"]
+  ["z-image-turbo-q4_0", 14, "measured", "default"]
 ])("%s fits with %d GB from its %s", (modelId, minVramGb, source, launchShape) => {
   const f = fitFor(catalog.byId(modelId)!, UNIFIED, undefined, [], [])
   expect([f.minVramGb, f.source, f.launchShape]).toEqual([minVramGb, source, launchShape])

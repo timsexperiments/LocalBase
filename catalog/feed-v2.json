@@ -2,7 +2,7 @@
   "format": "localbase-catalog-feed",
   "schemaVersion": 2,
   "minReaderVersion": 2,
-  "sha256": "95e20081d56463f1e172882d3922142e275839267d1f9b23eb98ffac55776510",
+  "sha256": "93f46ef77cf06cbb3b1cb59cafad57749f8e470274f1dcea891db1e16729ff64",
   "models": [
     {
       "modelId": "qwen3.5-4b-q4_k_m",
@@ -3711,10 +3711,11 @@
         {
           "variant": "Q4_0 + Qwen3-4B-Instruct Q4_K_M",
           "launchShape": "1024x1024;steps=8;diffusion-fa=on",
-          "peakBytes": 13322808197,
+          "peakBytes": 14009810944,
           "backendAcceleratorBytes": 13322808197,
           "hostBufferBytes": 0,
           "peakRssBytes": 7087439872,
+          "systemDeltaBytes": 14009810944,
           "measuredAt": "2026-10-14",
           "hardware": "Apple M-series 64 GiB, macOS 26"
         }

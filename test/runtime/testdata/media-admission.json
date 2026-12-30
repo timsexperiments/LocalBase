@@ -57,7 +57,7 @@
       "demand": {
         "acceleratorBytes": 13859679109,
         "hostBytes": 7087439872,
-        "unifiedBytes": 13859679109,
+        "unifiedBytes": 14009810944,
         "confidence": "measured"
       },
       "verdicts": [
@@ -67,8 +67,8 @@
         { "availableBytes": 24159191040, "verdict": "system-memory" },
         { "availableBytes": 24696061952, "verdict": "admitted" },
         { "availableBytes": 42949672960, "verdict": "admitted" },
-        { "availableBytes": 24167600618, "verdict": "system-memory" },
-        { "availableBytes": 24167600619, "verdict": "admitted" }
+        { "availableBytes": 24317732453, "verdict": "system-memory" },
+        { "availableBytes": 24317732454, "verdict": "admitted" }
       ]
     },
     {
