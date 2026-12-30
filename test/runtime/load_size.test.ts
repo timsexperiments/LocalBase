@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A chat model loads smaller, then into the reserve, before it is refused for memory.
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
+import { Effect } from "effect"
 import { join } from "node:path"
 import { primary } from "../../src/catalog/spec.ts"
 import { AdmissionError } from "../../src/memory/admission.ts"
+import { Controller } from "../../src/memory/controller.ts"
 import { GIB, launchShape } from "../../src/memory/estimate.ts"
 import { CPU_ONLY } from "../../src/placement/placement.ts"
 import { hostPlacement } from "../../src/runtime/hostPlacement.ts"
@@ -14,6 +16,7 @@ import { writeMoEGGUF } from "../placement/placementtest.ts"
 import { controller, MODEL_A, MODEL_B, newTestLLM, NO_ENGINE, run, StepHost, use } from "./llmtest.ts"
 import { capture } from "./logs.ts"
 import { addPeer } from "./servicetest.ts"
+import { afterTest } from "../tempDirs.ts"
 
 class Mac extends StepHost {
   readonly reportsPressure = true
@@ -71,16 +74,113 @@ test("a preview answers as the load would", async () => {
   expect([preview.err, demand.tight]).toEqual([undefined, true])
 })
 
-test("a model loaded small gets its usual load back once there is room", async () => {
-  const host = new Mac(14)
-  const { m } = await newTestLLM(controller(host))
-  await use(m, MODEL_A)
-  host.avail = 6 * GIB
-  await use(m, MODEL_A)
-  expect(m.running().plan?.reduced).toBe(true)
-  host.avail = 48 * GIB
-  await use(m, MODEL_A)
-  expect(m.running().plan?.reduced).toBe(false)
+/** Makes the host's memory follow the chat model: what a load takes, and what its stop makes available again. */
+const followLoads = (mem: Controller, host: StepHost, taken: number, returned: number) => {
+  const { materialize, release } = mem
+  mem.materialize = (...args) => {
+    materialize.apply(mem, args)
+    if (args[0] === "llm") host.avail -= taken
+  }
+  mem.release = (...args) => {
+    release.apply(mem, args)
+    if (args[0] === "llm") host.avail += returned
+  }
+}
+
+/** Lets the time between two restarts at the usual size pass. */
+const passInterval = () => {
+  setSystemTime(Date.now() + 6 * 60_000)
+  afterTest(() => void setSystemTime())
+}
+
+/**
+ * MODEL_B on a 16 GiB Mac with a 3 GiB reserve, loaded without its prompt cache with 10.1 GiB free. As measured on
+ * one: the usual load needs 8.3 GiB, the smaller one 6.3. That takes 3.4 GiB of free memory, and its stop returns 4.
+ */
+const smallMac = async () => {
+  const host = new Mac(10.12)
+  host.topology = () => ({ unified: true, systemCapacity: 16 * GIB, gpuWorkingSetBytes: 11_452_547_072 })
+  const system = { percent: 10, minimumGB: 3 }
+  const sampler = () => Effect.succeed(8_626_634_752)
+  const mem = new Controller({ host, system, bypass: false, sampler, nvidia: () => false })
+  followLoads(mem, host, 3.43 * GIB, 4.05 * GIB)
+  const logs = capture()
+  const hooks = { settleMs: 60, settleStepMs: 20 }
+  const { m, store } = await newTestLLM(mem, { recovery: new IdleRecovery(mem), hooks }, logs.layer)
+  m.setConfig({ ...m.config(), ctxSize: 16_384, ctxMode: "explicit", active: { llm: MODEL_B } })
+  const artifactSha256 = primary(m.d.catalog.byId(MODEL_B)!)!.sha256
+  const { launch } = await run(m.plan(MODEL_B))
+  const peak = { modelId: MODEL_B, artifactSha256, launchShape: launchShape(launch), method: "footprint" }
+  await run(store.recordObservedPeak({ ...peak, peakBytes: 8_937_013_248 }))
+  /** Sends a request, and says whether the model has its usual load after it. */
+  const ask = async () => {
+    expect(await use(m, MODEL_B)).toBeUndefined()
+    return m.running().plan?.reduced === false
+  }
+  expect(await ask()).toBe(false)
+  return { m, mem, host, ask, loads: () => logs.events("runtime.starting").length }
+}
+
+test("a chat model loaded small isn't stopped for a usual load that its stop can't make room for", async () => {
+  const { mem, ask, loads } = await smallMac()
+  expect(mem.reserved().get("llm")).toBe(6_789_529_600)
+  expect([await ask(), await ask(), loads()]).toEqual([false, false, 1])
+})
+
+test("a chat model loaded small gets its usual load once there is room", async () => {
+  const { host, ask, loads } = await smallMac()
+  host.avail += 1.5 * GIB
+  expect([await ask(), loads()]).toEqual([false, 1])
+  host.avail += 1 * GIB
+  expect([await ask(), await ask(), loads()]).toEqual([true, true, 2])
+})
+
+test("a load beside another one doesn't say what its own stop returns", async () => {
+  const { mem, host, m, ask, loads } = await smallMac()
+  await run(m.unload(MODEL_B, 0))
+  host.avail = 10.12 * GIB
+  const other = await run(mem.reserve("image", { unifiedBytes: 1, hostBytes: 1, acceleratorBytes: 1, confidence: "" }))
+  expect(await ask()).toBe(false)
+  other.release()
+  host.avail += 2.5 * GIB
+  expect([await ask(), loads()]).toEqual([false, 2])
+})
+
+test("memory that goes before the stop leaves the model loaded", async () => {
+  const { mem, host, ask, loads } = await smallMac()
+  host.avail += 2.5 * GIB
+  const { checkRegrowth } = mem
+  mem.checkRegrowth = (...args) =>
+    Effect.tap(checkRegrowth.apply(mem, args), () => Effect.sync(() => void (host.avail -= 2.5 * GIB)))
+  expect([await ask(), await ask(), loads()]).toEqual([false, false, 1])
+  mem.checkRegrowth = checkRegrowth
+  host.avail += 2.5 * GIB
+  expect([await ask(), loads()]).toEqual([true, 2])
+})
+
+test("a try that failed is repeated only with more memory than it expected", async () => {
+  const { mem, host, ask, loads } = await smallMac()
+  const { release } = mem
+  /** Another program takes memory as soon as the model stops. */
+  let lost = 2.5 * GIB
+  mem.release = (...args) => {
+    release.apply(mem, args)
+    host.avail -= lost
+    lost = 0
+  }
+  host.avail += 2.5 * GIB
+  expect([await ask(), loads()]).toEqual([false, 2])
+  // The same swing again, and again.
+  const low = host.avail
+  for (let i = 0; i < 3; i++) {
+    passInterval()
+    host.avail = low + 2.5 * GIB
+    expect([await ask(), loads()]).toEqual([false, 2])
+    host.avail = low
+    expect([await ask(), loads()]).toEqual([false, 2])
+  }
+  host.avail = low + 4 * GIB
+  expect([await ask(), loads()]).toEqual([true, 3])
 })
 
 test.each([
@@ -102,15 +202,17 @@ test.each([
 test("a restart at the usual size waits for the memory of the model it stops", async () => {
   const host = new StepHost(18)
   const mem = controller(host)
+  const taken = 6 * GIB
+  followLoads(mem, host, taken, 0)
   const { m } = await newTestLLM(mem, { recovery: new IdleRecovery(mem), hooks: { settleMs: 2000, settleStepMs: 20 } })
   m.setConfig({ ...m.config(), ctxSize: 32768 })
   await use(m, MODEL_A)
-  const held = mem.reserved().get("llm")!
-  host.avail = 17 * GIB
+  expect(m.running().plan?.reduced).toBe(true)
+  host.avail += 8 * GIB
   const release = mem.release.bind(mem)
   mem.release = (id, entry) => {
     release(id, entry)
-    if (entry.projected === held) setTimeout(() => (host.avail += held), 150)
+    setTimeout(() => (host.avail += taken), 150)
   }
   expect(await use(m, MODEL_A)).toBeUndefined()
   expect(m.running().plan?.reduced).toBe(false)

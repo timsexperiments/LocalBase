@@ -73,7 +73,7 @@ bun run build
 | **16 GB** | A small chat model with less context, embeddings, transcription, speech or fast pictures. Not all at once |
 | **24 GB** | All of that, the small chat model at full size, and larger picture models. Video needs nearly 19 GiB free |
 
-The 8 and 16 GB figures are calculated, not measured on such a Mac. `local-base models catalog --fits` lists what can load on yours, and [What runs where](docs/platforms.md#macs-with-8-16-or-24-gb) has the details. See [the memory reserve](docs/memory-reserve-guide.md).
+The 8 and 16 GB figures are calculated, and chat and transcription were tried on a virtual Mac, not a real one. `local-base models catalog --fits` lists what can load on yours, and [What runs where](docs/platforms.md#macs-with-8-16-or-24-gb) has the details. See [the memory reserve](docs/memory-reserve-guide.md).
 
 ## Features
 

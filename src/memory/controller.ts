@@ -42,6 +42,11 @@ interface Entry {
   residentAt: number
   /** Its last footprint: one that can't be read now counts as this. */
   held: number | undefined
+  /** What was available just before it was admitted, and which change to the reservations that was. */
+  readonly before: number
+  readonly change: number
+  /** What available memory fell by while it loaded; 0 when other runtimes changed meanwhile or it isn't known. */
+  took: number
 }
 
 /** The pressure state after a sample. */
@@ -129,6 +134,8 @@ export class Controller {
   private readonly reservations = new Map<string, Entry>()
   /** advanced when a runtime becomes resident */
   private epoch = 0
+  /** advanced when a runtime is admitted, becomes resident or is released */
+  private changes = 0
   /** healthy | constrained | critical */
   private state = "healthy"
   private normalRun = 0
@@ -206,6 +213,7 @@ export class Controller {
   materialize(id: string, entry: Entry, pid: number): void {
     if (this.reservations.get(id) !== entry) return
     this.epoch++
+    this.changes++
     entry.resident = true
     entry.pid = pid
     entry.residentAt = this.epoch
@@ -213,7 +221,9 @@ export class Controller {
 
   /** @internal Reservation.release */
   release(id: string, entry: Entry): void {
-    if (this.reservations.get(id) === entry) this.reservations.delete(id)
+    if (this.reservations.get(id) !== entry) return
+    this.changes++
+    this.reservations.delete(id)
   }
 
   /** Admits a runtime, or fails with the refusal. */
@@ -235,7 +245,10 @@ export class Controller {
         resident: false,
         pid: 0,
         residentAt: 0,
-        held: undefined
+        held: undefined,
+        before: snap.available,
+        change: ++self.changes,
+        took: 0
       }
       self.reservations.set(id, entry)
       return new Reservation(self, id, entry)
@@ -275,6 +288,38 @@ export class Controller {
       const snap = yield* self.host.snapshot
       const err = self.evaluate(d, snap, rel, measured, seen)
       if (err !== undefined) return yield* err
+    })
+  }
+
+  /** Records what available memory fell by while a runtime loaded, for checkRegrowth. Call it once that is resident. */
+  noteLoaded(id: string): Effect.Effect<void> {
+    return Effect.map(this.host.snapshot, (snap) => {
+      const entry = this.reservations.get(id)
+      if (entry === undefined || entry.before < 0 || snap.available < 0) return
+      // Its own step to resident is the one change expected. Another runtime still loading takes memory too.
+      const alone = this.changes === entry.change + 1 && [...this.reservations.values()].every((r) => r.resident)
+      entry.took = alone ? Math.max(0, entry.before - snap.available) : 0
+    })
+  }
+
+  /**
+   * Whether d fits once the runtime id has stopped, with the bytes that should then be available. It is credited at
+   * most what noteLoaded saw it take: a footprint also counts what a stop doesn't make available, such as a mapped
+   * model file and pages the system already counts as inactive.
+   */
+  checkRegrowth(d: Demand, id: string): Effect.Effect<number, AdmissionError> {
+    if (this.bypass) return Effect.succeed(Infinity)
+    const self = this
+    return Effect.gen(function* () {
+      const measured = yield* self.sampleResident((r) => r === id || self.host.reportsPressure === true)
+      const seen = self.epoch
+      const snap = yield* self.host.snapshot
+      const entry = self.reservations.get(id)
+      const returned = entry === undefined ? 0 : Math.min(entry.projected, entry.took, measured.get(id) ?? Infinity)
+      measured.set(id, returned)
+      const err = self.evaluate(d, snap, new Set([id]), measured, seen)
+      if (err !== undefined) return yield* err
+      return snap.available + returned
     })
   }
 

@@ -127,8 +127,8 @@ export interface Load<D extends LoadDetails> {
 
 /** A started backend and the load that started it. */
 export interface Resident<D extends LoadDetails> extends Backend {
-  /** The backend selection it was started with; a different one restarts it. */
-  readonly key: string
+  /** The backend selection it was started with or kept for; a different one restarts it. */
+  key: string
   readonly load: Load<D>
   /** Requests it has been given to. */
   served: number
@@ -165,6 +165,8 @@ export interface PreparedLoad<D extends LoadDetails> {
   /** Runs once the load is known to fit; a failure leaves the current model running. */
   readonly beforeStop: Effect.Effect<void, RuntimeFailure>
   readonly afterStart: Effect.Effect<void>
+  /** The current model serves the request as it is, so nothing is stopped or started. */
+  readonly keepsCurrent?: boolean | undefined
 }
 
 /** How the replaced model comes back when a switch fails. */
@@ -517,6 +519,10 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     const load: Load<D> = { modelId, demand: next.demand, details: next.details }
     sized(load.demand)
     const previous = state.current
+    if (next.keepsCurrent === true && previous !== undefined) {
+      previous.key = key
+      return
+    }
     if (next.preflight !== undefined) yield* requireFit(load.demand, next.preflight)
     yield* next.beforeStop
     const evicted = yield* makeRoom(load.demand)
