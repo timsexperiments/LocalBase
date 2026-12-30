@@ -24,9 +24,11 @@ import { MARKER_NAME } from "../root/files.ts"
 import { writePrivateChecked } from "../safefile/safefile.ts"
 import { feedUrlProblem, MAX_FEED_ANNOTATIONS, parseAnnotations, parseUrl } from "./annotations.ts"
 import { reservedIds } from "./builtin.ts"
-import { type Catalog, loadLayers, type RemoteLayer } from "./catalog.ts"
+import { Catalog, loadLayers, type RemoteLayer } from "./catalog.ts"
 import { environment, valueOf } from "../conf/environment.ts"
+import { pictureArchitectureOf, pictureFamily } from "../models/pictureFamily.ts"
 import { isObject } from "../shared/guards.ts"
+import { isImageCheckpoint, primary, type Spec } from "./spec.ts"
 
 export const FEED_FORMAT = "localbase-catalog-feed"
 export const FEED_SCHEMA_VERSION = 2
@@ -249,10 +251,21 @@ export const readRemoteLayer = Effect.fnUntraced(function* (rootDir: string) {
   return remoteLayerFor(rootDir, yield* readFeedSettings(rootDir))
 })
 
+/** A picture model the person added, with the family that its own file names once it is here. */
+const withOwnFamily =
+  (rootDir: string) =>
+  (s: Spec): Spec => {
+    if (s.origin !== "user" || !isImageCheckpoint(s)) return s
+    const file = primary(s)?.filename ?? ""
+    const family = pictureFamily(pictureArchitectureOf(join(rootDir, "models", s.kind, file)))
+    return family === "" ? s : { ...s, family }
+  }
+
 /** The effective catalog of a root: built-in, the cached remote feed and catalog.d. */
 export const loadRoot = Effect.fnUntraced(function* (rootDir: string) {
   const remote = yield* readRemoteLayer(rootDir)
-  return yield* loadLayers(join(rootDir, "catalog.d"), remote)
+  const { models, diagnostics, annotations } = yield* loadLayers(join(rootDir, "catalog.d"), remote)
+  return new Catalog({ models: models.map(withOwnFamily(rootDir)), diagnostics, annotations })
 })
 
 // ---- refresh

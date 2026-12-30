@@ -11,12 +11,13 @@ import { decodeSpec, type Spec, type Unsupported } from "../catalog/spec.ts"
 import { writeUserEntry } from "../catalog/user.ts"
 import { describeFit } from "../meta/labels.ts"
 import type { Machine } from "../memory/machine.ts"
+import { PICTURE_HEADER_BYTES, pictureArchitectureIn, pictureFamily } from "../models/pictureFamily.ts"
 import { fitFor, freeNeededGb } from "../runtime/fit.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { describedModel, entryChoices } from "./choices.ts"
 import { type Client, repoUrl, type SearchSort } from "./client.ts"
 import { type Hit, type ModelInfo } from "./info.ts"
-import { type Entry, generateEntry, isJsonObject, type JsonObject } from "./entry.ts"
+import { type Entry, generateEntry, isJsonObject, type JsonObject, repositoryName } from "./entry.ts"
 import { HubError, type InvalidRepoError, quantOf } from "./reference.ts"
 import { type Device, type Start, startOf } from "./starts.ts"
 
@@ -313,6 +314,12 @@ export interface Resolved {
   readonly replaced: boolean
 }
 
+/** Whether an entry's file is a whole picture model, not a LoRA or one part of several. */
+const namesOwnFamily = (e: Entry): boolean => {
+  const launch = e.spec["imageLaunchOptions"]
+  return e.kind === "image" && e.spec["imageRuntime"] === undefined && !(isJsonObject(launch) && "lora" in launch)
+}
+
 /** Pins one repository file as a user entry, refusing an id a built-in or remote entry owns. Nothing is written. */
 export const resolveHubEntry = Effect.fnUntraced(function* (
   c: Client,
@@ -332,6 +339,13 @@ export const resolveHubEntry = Effect.fnUntraced(function* (
   const entry = yield* Effect.fromResult(generateEntry(cat, info, { repo, selector }, modelId))
   const replaced = yield* checkOwner(entry.modelId)
   const first = entry.weights[0]
+  // The page often doesn't name the family of a single-file checkpoint, or names another file's. A header that names no
+  // known family rules out what was told from the page and the size.
+  if (first !== undefined && namesOwnFamily(entry)) {
+    const start = yield* c.fileStart(info.id, info.sha, first.path, PICTURE_HEADER_BYTES)
+    const says = start && pictureArchitectureIn(start)
+    if (says !== undefined) entry.spec["family"] = says === "other" ? repositoryName(info.id) : pictureFamily(says)
+  }
   const found = first === undefined ? undefined : annotationForFile(cat, info.id, info.sha, first.path)
   const spec = found?.match === true ? withFeedMarks(entry.spec, found.annotation.unsupportedCapabilities) : entry.spec
   const choices = yield* Effect.fromResult(entryChoices(info))

@@ -9,6 +9,7 @@ import { statSync } from "node:fs"
 import { extname, join } from "node:path"
 import type { Definition } from "../backends/definition.ts"
 import { GIB, type Demand } from "../memory/estimate.ts"
+import { pictureArchitectureOf, pictureFamily } from "../models/pictureFamily.ts"
 import { hasTask, type Model, ROLE_PROJECTOR, ROLE_VOICE, ROLE_WEIGHTS, type Variant } from "../models/model.ts"
 import { failure, type RuntimeError, type RuntimeFailure } from "./errors.ts"
 
@@ -50,6 +51,18 @@ export const weights = (t: Target): string | RuntimeError => {
     if (a.role === ROLE_WEIGHTS && (first === "" || a.filename < first)) first = a.filename
   }
   return first === "" ? failure("the variant has no weights file") : first
+}
+
+/** An imported model's weights by their checksum, or "" while it isn't known. */
+export const weightsSha = (t: Target): string => {
+  const first = weights(t)
+  return artifacts(t).find((a) => a.filename === first)?.sha256 ?? ""
+}
+
+/** An imported picture model's family, by its own file; "" when the file doesn't say. */
+export const importedPictureFamily = (t: Target): string => {
+  const first = weights(t)
+  return typeof first === "string" ? pictureFamily(pictureArchitectureOf(join(t.dir, first))) : ""
 }
 
 /** The projector's file name, or "". */

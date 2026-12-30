@@ -12,7 +12,7 @@ import { parseFeed } from "../../src/catalog/feed.ts"
 import { describedModel, entryChoices } from "../../src/hub/choices.ts"
 import { commercialStatus, likelyKind } from "../../src/hub/classify.ts"
 import { cachePath, Client } from "../../src/hub/client.ts"
-import { catalogNotes, discover, previewRepository } from "../../src/hub/discovery.ts"
+import { catalogNotes, discover, previewRepository, resolveHubEntry } from "../../src/hub/discovery.ts"
 import { entryJson, generateEntry, vPrediction } from "../../src/hub/entry.ts"
 import { type ModelInfo, parseModelInfo } from "../../src/hub/info.ts"
 import {
@@ -27,6 +27,7 @@ import {
 import { startOf } from "../../src/hub/starts.ts"
 import { failureOf, run, serveLocal } from "../effects.ts"
 import { REPO } from "../fixture.ts"
+import { PICTURES, safetensorsHeader } from "../models/pictures.ts"
 import { capture } from "../runtime/logs.ts"
 import { tempDir } from "../tempDirs.ts"
 import { cachingRoot, HUB_TESTDATA, recordedHub } from "./helpers.ts"
@@ -246,11 +247,12 @@ test.each(["nomic-ai/nomic-embed-text-v1.5-GGUF", "CompendiumLabs/bge-small-en-v
 )
 
 test.each([
-  ["org/painter-sd15", [], "Stable-Diffusion"],
-  ["org/painter", ["base_model:finetune:stable-diffusion-v1-5/stable-diffusion-v1-5"], "Stable-Diffusion"],
-  ["org/painter", ["base_model:finetune:stabilityai/stable-diffusion-xl-base-1.0"], "painter"]
-])("the checkpoint %s with base %p is of the family %s", (id, tags, family) => {
-  const info = described(id, {}, { "painter.safetensors": 2e9 }, "text-to-image", tags)
+  ["org/painter-sd15", [], 7e9, "Stable-Diffusion"],
+  ["org/painter", ["base_model:finetune:stable-diffusion-v1-5/stable-diffusion-v1-5"], 7e9, "Stable-Diffusion"],
+  ["org/painter", ["base_model:finetune:stabilityai/stable-diffusion-xl-base-1.0"], 7e9, "painter"],
+  ["org/painter", [], 2e9, "Stable-Diffusion"]
+])("the checkpoint %s with base %p and %d bytes is taken for the family %s", (id, tags, size, family) => {
+  const info = described(id, {}, { "painter.safetensors": size }, "text-to-image", tags)
   expect(Result.getOrThrow(generateEntry(builtInCatalog(), info, { repo: id, selector: "" }, "")).spec).toMatchObject({
     kind: "image",
     family
@@ -390,6 +392,48 @@ test.each([
   ["", undefined]
 ])("a person who pastes %j means %j", (text, want) => {
   expect(pastedRepository(text)).toEqual(want)
+})
+
+test.each([
+  ["sd1", 7e9, "Stable-Diffusion"],
+  ["sdxl", 7e9, "Stable-Diffusion-XL"],
+  ["refiner", 7e9, "Art"],
+  ["refiner", 2.9e9, "Art"]
+] as const)(
+  "a picture model's family is read from the start of its file: %s, %d bytes",
+  async (architecture, size, family) => {
+    const asked: Array<string | null> = []
+    const sha256 = "a".repeat(64)
+    const { url } = serveLocal((request) => {
+      if (new URL(request.url).pathname === "/api/models/org/Art") {
+        const siblings = [{ rfilename: "art v1.safetensors", size, lfs: { sha256, size } }]
+        return Response.json({ id: "org/Art", sha: "b".repeat(40), pipeline_tag: "text-to-image", siblings })
+      }
+      asked.push(new URL(request.url).pathname, request.headers.get("range"))
+      return new Response(Buffer.from(safetensorsHeader(PICTURES[architecture])), { status: 206 })
+    })
+    const client = new Client({ root: tempDir(), endpoint: url })
+    const { spec } = await run(resolveHubEntry(client, builtInCatalog(), "org/Art", "", ""))
+    expect(asked).toEqual([`/org/Art/resolve/${"b".repeat(40)}/art%20v1.safetensors`, "bytes=0-4194303"])
+    expect(spec["family"]).toBe(family)
+  }
+)
+
+test.each([
+  [7e9, "Art"],
+  [2.9e9, "Stable-Diffusion"]
+])("a picture model whose file can't be read is told by its size: %d bytes", async (size, family) => {
+  const { url } = serveLocal((request) =>
+    request.url.includes("/api/")
+      ? Response.json({
+          ...{ id: "org/Art", sha: "b".repeat(40), pipeline_tag: "text-to-image" },
+          siblings: [{ rfilename: "art.safetensors", size, lfs: { sha256: "a".repeat(64), size } }]
+        })
+      : new Response(null, { status: 403 })
+  )
+  const client = new Client({ root: tempDir(), endpoint: url })
+  const { spec } = await run(resolveHubEntry(client, builtInCatalog(), "org/Art", "", ""))
+  expect(spec["family"]).toBe(family)
 })
 
 test("a search by the latest change asks for that order, and keeps it across an image search's pages", async () => {

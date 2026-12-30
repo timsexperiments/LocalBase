@@ -8,12 +8,14 @@ import { join } from "node:path"
 import { primary } from "../../../src/catalog/spec.ts"
 import { GIB } from "../../../src/memory/estimate.ts"
 import type { HostProvider } from "../../../src/memory/host.ts"
+import { artifact, model, ROLE_WEIGHTS, variant } from "../../../src/models/model.ts"
 import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
 import type { RuntimeFailure } from "../../../src/runtime/errors.ts"
 import { cleanupStack, tempDir } from "../../fixture.ts"
 import { noticeExitsLate } from "../../effects.ts"
 import { writeShape } from "../../gguf/builder.ts"
 import { addEachKind, newTestLibrary } from "../../library/helpers.ts"
+import { PICTURES, safetensorsHeader } from "../../models/pictures.ts"
 import { run, StepHost } from "../../runtime/llmtest.ts"
 import {
   type Answer,
@@ -301,13 +303,21 @@ describe("each kind of runtime", () => {
   test("chat: a crash in the middle of a stream ends it, and the next request starts the backend again", async () => {
     noticeExitsLate(300)
     const own = await newGateway({ fake: true, noAuth: true })
-    const streamed = own.chat("fake:slow 200", { stream: true })
-    await waitFor(5000, () => own.llm.activity().inFlight === 1)
+    const body = JSON.stringify(saying("fake:slow 200", { stream: true }))
+    const streamed = await own.fetch(CHAT, { method: "POST", headers: { "content-type": "application/json" }, body })
+    const stream = streamed.body!.pipeThrough(new TextDecoderStream()).getReader()
+    let said = ""
+    const read = async () => {
+      const { value, done } = await stream.read()
+      said += value ?? ""
+      return !done
+    }
+    while (!said.includes('"content":"') && (await read()));
     const next = own.chat("hi")
     await waitFor(5000, () => own.llm.activity().queued === 1)
-    await Bun.sleep(100)
     process.kill(own.llm.runningPid(), "SIGKILL")
-    expect((await streamed).body).toContain("The upstream stream failed.")
+    while (await read());
+    expect(said).toContain("The upstream stream failed.")
     expect((await next).status).toBe(200)
   })
 })
@@ -333,6 +343,21 @@ describe("a picture's size", () => {
     expect(auto.error.message).toEndWith("must be one of 256x256, 512x512, 512x768, 768x512.")
     expect((await g.post("/v1/images/generations", { ...body, size: 512 })).status).toBe(400)
     expect((await g.post("/v1/images/generations", { ...body, size: "512x768" })).status).toBe(200)
+  })
+
+  test("is checked against an imported model's own family", async () => {
+    const { g, svc } = await mediaGateway("image", EDIT_MODEL)
+    const { target } = await run(svc.d.gate!(EDIT_MODEL))
+    fs.writeFileSync(join(target!.dir, "mine.safetensors"), safetensorsHeader(PICTURES.sd1))
+    const v = variant({ id: "v", artifacts: [artifact({ filename: "mine.safetensors", role: ROLE_WEIGHTS })] })
+    const mine = model({ id: "mine", tasks: ["image"], variants: [v] })
+    svc.d.gate = (modelId) =>
+      Effect.succeed({ target: { ...target!, modelId, model: mine, variant: v, imported: true } })
+    const ask = (size: string) => g.post("/v1/images/generations", { model: "mine", prompt: "a", size })
+    const large = await ask("1024x1024")
+    expect([large.status, large.error.param]).toEqual([400, "size"])
+    expect(large.error.message).toBe("size for model 'mine' must be one of 256x256, 512x512, 512x768, 768x512.")
+    expect((await ask("512x768")).status).toBe(200)
   })
 
   test("is scaled down for an edit of a larger picture that names none", async () => {

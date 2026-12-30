@@ -27,6 +27,7 @@ import { compareBytes } from "../shared/order.ts"
 import { perFile } from "../shared/fileCache.ts"
 import { readAt, withFile } from "../shared/readAt.ts"
 import { jsonReader } from "../shared/schema.ts"
+import { pictureArchitectureOf } from "./pictureFamily.ts"
 import { readSafetensorsSync, SafetensorsError } from "./safetensors.ts"
 import { ZipError, zipNames } from "./zip.ts"
 
@@ -244,6 +245,9 @@ const ggufHeader = perFile(
   (values) => !(values instanceof GgufError)
 )
 
+/** What converters write for picture models: nothing, or a name that several families share. */
+const PICTURE_ARCHITECTURE = /^(|sd\w*|flux\w*|lumina2|z.?image)$/
+
 const inspectGGUF = (path: string): FileFacts => {
   const values = ggufHeader(path)
   let ff = facts({ format: of("gguf", SOURCE_INSPECT) })
@@ -269,7 +273,8 @@ const inspectGGUF = (path: string): FileFacts => {
   }
   const archValue = values.get("general.architecture")
   const arch = typeof archValue === "string" ? archValue : ""
-  if (arch !== "") ff = { ...ff, architecture: of(arch, SOURCE_INSPECT) }
+  const picture = PICTURE_ARCHITECTURE.test(arch) ? pictureArchitectureOf(path) : undefined
+  if (picture !== undefined || arch !== "") ff = { ...ff, architecture: of(picture ?? arch, SOURCE_INSPECT) }
   if (arch === "clip" || values.get("clip.has_vision_encoder") === 1 || values.get("clip.has_audio_encoder") === 1) {
     ff = { ...ff, role: ROLE_PROJECTOR }
   }
@@ -329,8 +334,8 @@ const inspectSafetensors = (path: string): FileFacts | undefined => {
     }
   }
   if (best !== "") ff = { ...ff, precision: of(best, SOURCE_INSPECT) }
-  // Sidecar config files name the architecture; they are data, never code.
-  const arch = sidecarArchitecture(dirname(path))
+  // Sidecar config files name the architecture of the rest; they are data, never code.
+  const arch = pictureArchitectureOf(path) ?? sidecarArchitecture(dirname(path))
   if (arch !== "") ff = { ...ff, architecture: of(arch, SOURCE_INSPECT) }
   return ff
 }

@@ -96,9 +96,19 @@ export const can = (r: Known, id: string): boolean | undefined =>
 const TOOL_MARKERS = /\btools\b|\btool_calls\b/
 const REASONING_MARKERS = /<think>|\benable_thinking\b|\breasoning_content\b|\breasoning_effort\b|\bthinking\b/
 
+const withoutComments = (template: string): string => {
+  let kept = ""
+  for (let at = 0; ;) {
+    const open = template.indexOf("{#", at)
+    const close = open < 0 ? -1 : template.indexOf("#}", open + 2)
+    if (close < 0) return kept + template.slice(at)
+    kept += template.slice(at, open)
+    at = close + 2
+  }
+}
+
 /** Whether a chat template reads `enable_thinking`, outside its comments. */
-export const readsThinkingSwitch = (template: string): boolean =>
-  /\benable_thinking\b/.test(template.replace(/\{#[\s\S]*?#\}/g, ""))
+export const readsThinkingSwitch = (template: string): boolean => /\benable_thinking\b/.test(withoutComments(template))
 
 /**
  * A template that never renders tools cannot pass them, so a missing marker rules tool calling out.

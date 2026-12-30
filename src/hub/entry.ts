@@ -149,7 +149,7 @@ export const generateEntry = (
     if (Result.isFailure(s)) return Result.fail(s.failure)
     weights = s.success
   }
-  const repoName = repo.slice(repo.indexOf("/") + 1)
+  const repoName = repositoryName(repo)
   const provider = repo.slice(0, repo.indexOf("/"))
   let modelId = modelIdIn
   if (modelId === "") modelId = available.lora !== "" ? slug(repoName) : modelIdFor(first.path, kind)
@@ -248,7 +248,7 @@ export const generateEntry = (
     set({
       displayName: display,
       kind: "image",
-      family: isStableDiffusion15(repo, info.tags) ? SD1_FAMILY : repoName,
+      family: isStableDiffusion15(repo, info.tags) || isSmallCheckpoint(first) ? SD1_FAMILY : repoName,
       size: (first.size / 1e9).toFixed(1) + "GB",
       quant: imageQuant(first.path, stem),
       storageGb: storageGB(first.size),
@@ -340,6 +340,12 @@ export const generateEntry = (
   }
   return Result.succeed(e)
 }
+
+/** A repository's name without its owner. */
+export const repositoryName = (repo: string): string => repo.slice(repo.indexOf("/") + 1)
+
+/** Stable Diffusion XL takes over 3 GB as safetensors, at any precision that comes in. */
+const isSmallCheckpoint = (f: File): boolean => f.path.endsWith(".safetensors") && f.size < 3e9
 
 const BF16_RE = /(^|[-_.])bf16($|[-_.])/i
 const FP16_RE = /(^|[-_.])fp16($|[-_.])/i

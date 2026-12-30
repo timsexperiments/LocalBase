@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { annotationJson, parseAnnotations } from "../../src/catalog/annotations.ts"
 import { builtInEntries } from "../../src/catalog/builtin.ts"
 import { Catalog, loadLayers } from "../../src/catalog/catalog.ts"
@@ -21,16 +21,37 @@ import {
   status,
   writeFeedSettings
 } from "../../src/catalog/feed.ts"
+import { writeUserEntry } from "../../src/catalog/user.ts"
 import { renderFeed } from "../../src/catalog/feedgen.ts"
 import { makeFeedCheck } from "../../src/catalog/scheduler.ts"
 import { MARKER_NAME } from "../../src/root/files.ts"
 import { failureOf, run, serveLocal, setEnv } from "../effects.ts"
 import { REPO } from "../fixture.ts"
+import { PICTURES, safetensorsHeader } from "../models/pictures.ts"
 import { capture } from "../runtime/logs.ts"
 import { tempDir } from "../tempDirs.ts"
 
 const PUBLISHED = fs.readFileSync(join(REPO, "catalog/feed-v2.json"), "utf8")
 const PLAIN = "must use https:// (plain http:// is allowed only for localhost)"
+
+test("a picture model added before has the family of its own file, once that is here", async () => {
+  const root = tempDir()
+  const file = join(root, "models", "image", "mine.safetensors")
+  const { kind, ...entry } = builtInEntries().find((e) => (e as { kind: string }).kind === "image") as {
+    kind: string
+    [k: string]: unknown
+  }
+  const mine = {
+    ...{ ...entry, kind, modelId: "mine", family: "DreamShaper", imageRuntime: undefined },
+    artifacts: [{ filename: "mine.safetensors", expectedSizeBytes: 9, sha256: "a".repeat(64), role: "primary" }]
+  }
+  await run(writeUserEntry(root, JSON.parse(JSON.stringify(mine))))
+  const family = async () => (await run(loadRoot(root))).byId("mine")?.family
+  expect(await family()).toBe("DreamShaper")
+  fs.mkdirSync(dirname(file), { recursive: true })
+  fs.writeFileSync(file, safetensorsHeader(PICTURES.sd1))
+  expect(await family()).toBe("Stable-Diffusion")
+})
 
 test("annotations are read, applied to the models they are for, and skipped when invalid", () => {
   const golden = JSON.parse(fs.readFileSync(join(import.meta.dir, "testdata/annotations.json"), "utf8"))

@@ -277,6 +277,10 @@ export const specJson = (s: SpecFields): Record<string, unknown> => {
 /** The name shown: displayName, else family. */
 export const name = (s: SpecFields): string => (s.displayName !== "" ? s.displayName : s.family)
 
+/** Whether an image model is one file with everything in it. */
+export const isImageCheckpoint = (s: Spec): boolean =>
+  s.kind === "image" && (s.imageRuntime === undefined || s.imageRuntime.kind === "checkpoint")
+
 /** The primary artifact (the first one when none says so). */
 export const primary = (s: SpecFields): Artifact | undefined =>
   s.artifacts.find((a) => a.role === "primary") ?? s.artifacts[0]

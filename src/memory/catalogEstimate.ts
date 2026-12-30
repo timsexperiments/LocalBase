@@ -128,17 +128,20 @@ interface ImageFamily {
   readonly vaeMaps: number
 }
 
-const imageFamilyFor = (s: Spec): ImageFamily => {
+/** A picture model, as far as its family and size say what it needs. */
+type Picture = Pick<Spec, "family"> & Partial<Pick<Spec, "size" | "imageRuntime">>
+
+const imageFamilyFor = (s: Picture): ImageFamily => {
   const mega = 1024 * 1024
   const kind = s.imageRuntime?.kind
-  if (kind === "diffusion-flux1") {
+  if (kind === "diffusion-flux1" || /^flux.?1/i.test(s.family)) {
     return { pixels: mega, tokens: 4096 + 256, heads: 24, width: 3072, vaeMaps: VAE_LIVE_FEATURE_MAPS }
   }
-  if (kind === "diffusion-qwen3") {
+  if (kind === "diffusion-qwen3" || /^(flux.?2|z.?image)/i.test(s.family)) {
     if (/z.?image/i.test(s.family)) {
       return { pixels: mega, tokens: 4096 + 512, heads: 30, width: 3840, vaeMaps: VAE_LIVE_FEATURE_MAPS }
     }
-    if (/9b/i.test(s.size)) {
+    if (s.size === undefined || /9b/i.test(s.size)) {
       return { pixels: mega, tokens: 4096 + 512, heads: 32, width: 4096, vaeMaps: VAE_LIVE_FEATURE_MAPS }
     }
     return { pixels: mega, tokens: 4096 + 512, heads: 24, width: 3072, vaeMaps: VAE_LIVE_FEATURE_MAPS }
@@ -146,25 +149,21 @@ const imageFamilyFor = (s: Spec): ImageFamily => {
   if (s.family.toLowerCase().includes("xl")) {
     return { pixels: mega, tokens: 4096, heads: 10, width: 640, vaeMaps: SDXL_VAE_LIVE_FEATURE_MAPS }
   }
-  const pixels = isStableDiffusion1(s) ? largestImagePixels(s) : 512 * 512
-  return { pixels, tokens: pixels / 64, heads: 8, width: 320, vaeMaps: VAE_LIVE_FEATURE_MAPS }
+  if (s.family === "Stable-Diffusion-3") {
+    return { pixels: mega, tokens: 4096 + 512, heads: 38, width: 2432, vaeMaps: VAE_LIVE_FEATURE_MAPS }
+  }
+  const pixels = largestImagePixels(s)
+  // An unknown family is planned like Stable Diffusion at the largest size, which needs the most of all.
+  const vaeMaps = isStableDiffusion1(s) ? VAE_LIVE_FEATURE_MAPS : SDXL_VAE_LIVE_FEATURE_MAPS
+  return { pixels, tokens: pixels / 64, heads: 8, width: 320, vaeMaps }
 }
 
 const imageFlash = (s: Spec) => s.imageLaunchOptions?.diffusionFlashAttention === true
 
-/**
- * sd-server weights plus the largest stage (attention, untiled VAE decode, text encoder); flux1
- * keeps its encoders on the host.
- */
-export const estimateImage = (s: Spec): Demand => {
+/** Weights, of which hostOnly bytes stay off the GPU, plus the largest stage: attention, untiled VAE decode or text encoder. */
+const pictureDemand = (s: Picture, weights: number, hostOnly: number, flash: boolean): Demand => {
   const f = imageFamilyFor(s)
-  const weights = totalArtifactBytes(s)
-  const rt = s.imageRuntime
-  const hostOnly =
-    rt !== undefined && rt.kind === "diffusion-flux1"
-      ? artifactSize(s, rt.artifacts.clipL) + artifactSize(s, rt.artifacts.t5xxl)
-      : 0
-  const activation = attentionActivation(f.tokens, f.heads, f.width, imageFlash(s))
+  const activation = attentionActivation(f.tokens, f.heads, f.width, flash)
   const vae = f.pixels * IMAGE_VAE_CHANNELS * 4 * f.vaeMaps
   const compute = Math.max(activation, vae, TEXT_ENCODER_COMPUTE_BYTES)
   return estimated(
@@ -174,6 +173,22 @@ export const estimateImage = (s: Spec): Demand => {
     "derived"
   )
 }
+
+/** sd-server's demand for a catalog model; flux1 keeps its encoders on the host. */
+export const estimateImage = (s: Spec): Demand => {
+  const rt = s.imageRuntime
+  const hostOnly =
+    rt !== undefined && rt.kind === "diffusion-flux1"
+      ? artifactSize(s, rt.artifacts.clipL) + artifactSize(s, rt.artifacts.t5xxl)
+      : 0
+  return pictureDemand(s, totalArtifactBytes(s), hostOnly, imageFlash(s))
+}
+
+/** sd-server's demand for an imported picture model, a family ("" for an unknown one) and its weights. */
+export const estimateImportedImage = (family: string, weights: number): Demand => ({
+  ...pictureDemand({ family }, weights, 0, false),
+  confidence: "estimated"
+})
 
 interface VideoFamily {
   readonly spatial: number

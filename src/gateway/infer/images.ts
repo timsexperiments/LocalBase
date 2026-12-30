@@ -100,10 +100,14 @@ const loraUnusable = (spec: Spec | undefined, strength: number | undefined): Api
 }
 
 /** A size the model isn't offered at. */
-const sizeUnusable = (spec: Spec | undefined, size: unknown): ApiError.ApiError | undefined => {
-  const sizes = imageSizesFor(spec)
+const sizeUnusable = (
+  modelId: string,
+  model: Pick<Spec, "family"> | undefined,
+  size: unknown
+): ApiError.ApiError | undefined => {
+  const sizes = imageSizesFor(model)
   if (typeof size !== "string" || sizes.includes(size)) return undefined
-  const whose = spec === undefined ? "size" : `size for model '${spec.modelId}'`
+  const whose = model === undefined ? "size" : `size for model '${modelId}'`
   return ApiError.badRequest(`${whose} must be one of ${sizes.join(", ")}.`, "size")
 }
 
@@ -176,7 +180,9 @@ export const imageGeneration = (h: Handler) =>
       const model = typeof req["model"] === "string" ? req["model"] : ""
       const target = model !== "" ? model : activeImageModel(h)
       const asked = h.opts.catalog.byId(target)
-      const unusable = loraUnusable(asked, tuning.loraStrength) ?? sizeUnusable(asked, req["size"])
+      const image = h.opts.runtimes.image
+      const sized = asked ?? (image === undefined ? undefined : yield* image.pictureFamily(target))
+      const unusable = loraUnusable(asked, tuning.loraStrength) ?? sizeUnusable(target, sized, req["size"])
       if (unusable !== undefined) return yield* unusable
       const lease = yield* acquireImage(h, scope, model)
       for (const k of ["negative_prompt", "seed", "steps", "cfg_scale", "lora_strength"]) delete req[k]
@@ -268,7 +274,7 @@ export const imageEdit = (h: Handler) =>
       const n = present("n") ? Number(text("n") ?? "") : 1
       if (n !== Math.trunc(n) || n < 1 || n > 10) return yield* bad("n must be an integer from 1 to 10.", "n")
       let size = text("size") ?? ""
-      const wrongSize = size === "" ? undefined : sizeUnusable(spec, size)
+      const wrongSize = size === "" ? undefined : sizeUnusable(modelId, spec, size)
       if (wrongSize !== undefined) return yield* wrongSize
       if (present("response_format")) {
         const v = text("response_format")
