@@ -181,7 +181,7 @@ test("a peak saved before the prompt cache filled doesn't win that cache a place
   const artifactSha256 = primary(m.d.catalog.byId(MODEL_A)!)!.sha256
   const peak = { modelId: MODEL_A, artifactSha256, launchShape: launchShape(launch), method: "footprint" }
   // As earlier versions saved it, on a computer with room for the whole load.
-  await run(store.recordObservedPeak({ ...peak, peakBytes: demand.unifiedBytes - 2.6 * GIB }))
+  await run(store.recordObservedPeak({ ...peak, peakBytes: demand.unifiedBytes - 3 * GIB }))
   const kept = memory.reserveBytes() / 3
   host.avail = demand.unifiedBytes - 1 * GIB + kept
   expect(await use(m, MODEL_A)).toBeUndefined()

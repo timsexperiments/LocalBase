@@ -78,16 +78,17 @@ test.skipIf(process.platform !== "darwin")("this macOS can measure what a proces
   expect(withFile).toBeGreaterThan(dirty!)
 })
 
-test.skipIf(process.platform !== "darwin")(
-  "memory that can't be measured is no figure at all, and is said",
-  async () => {
-    const logs = capture()
-    const sp = await run(spawner)
-    const refusing = { ...sp, spawn: () => sp.spawn(ChildProcess.make("sh", ["-c", "echo 1 MB 1 MB TOTAL; exit 64"])) }
-    expect(await run(footprintWith(refusing)(process.pid, "llm").pipe(Effect.provide(logs.layer)))).toBeUndefined()
-    expect(logs.events("memory.footprint-unavailable")).toHaveLength(1)
-  }
-)
+test.skipIf(process.platform !== "darwin").each([
+  ["fails", process.pid, "echo 1 MB 1 MB TOTAL; exit 64"],
+  ["is slow", process.ppid, "exec sleep 600"]
+])("when the tool %s there is no figure, which is said once", async (_, pid, script) => {
+  const logs = capture()
+  const sp = await run(spawner)
+  const broken = { ...sp, spawn: () => sp.spawn(ChildProcess.make("sh", ["-c", script])) }
+  const read = () => run(footprintWith(broken)(pid, "llm").pipe(Effect.provide(logs.layer)))
+  expect(await Promise.all([read(), read()])).toEqual([undefined, undefined])
+  expect(logs.events("memory.footprint-unavailable")).toHaveLength(1)
+})
 
 test("capabilities that cannot be stored are not silent", async () => {
   const store = await openStore()

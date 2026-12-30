@@ -223,6 +223,7 @@
   "backendAcceleratorBytes": 12101353472,
   "hostBufferBytes": 0,
   "peakRssBytes": 5983240192,
+  "systemDeltaBytes": 12876021760,
   "date": "2026-10-14",
   "hardware": "Apple M-series 64 GiB, macOS 26"
  },
@@ -239,6 +240,7 @@
   "backendAcceleratorBytes": 4682804101,
   "hostBufferBytes": 0,
   "peakRssBytes": 3007889408,
+  "systemDeltaBytes": 5603491840,
   "date": "2026-12-29",
   "hardware": "Apple M-series 64 GiB, macOS 26"
  },
@@ -352,6 +354,7 @@
   "backendAcceleratorBytes": 14999208591,
   "hostBufferBytes": 0,
   "peakRssBytes": 7788806144,
+  "systemDeltaBytes": 16023961600,
   "date": "2026-10-14",
   "hardware": "Apple M-series 64 GiB, macOS 26"
  },

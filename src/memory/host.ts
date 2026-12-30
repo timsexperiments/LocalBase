@@ -323,14 +323,21 @@ const running = (pid: number): boolean => {
   }
 }
 
-const unmeasured = (runtime: string) =>
-  Effect.logWarning(
-    "Could not read how much memory a running model uses; LocalBase goes by what it was planned to need."
-  ).pipe(Effect.annotateLogs({ event: "memory.footprint-unavailable", runtime }))
+const unmeasured = new Set<number>()
+
+/** Says once for each process that it can't be measured: it is asked about every few seconds. */
+const logUnmeasured = (pid: number, runtime: string) =>
+  Effect.suspend(() => {
+    if (unmeasured.has(pid) || !running(pid)) return Effect.void
+    unmeasured.add(pid)
+    return Effect.logWarning(
+      "Could not read how much memory a running model uses; LocalBase goes by what it was planned to need."
+    ).pipe(Effect.annotateLogs({ event: "memory.footprint-unavailable", runtime }))
+  })
 
 /**
  * The memory a runtime's process holds, as macOS's `footprint` sees it. It caps switch-preflight release credit
- * and records observed peaks. undefined elsewhere, and when the tool fails or is slow, which is logged.
+ * and records observed peaks. undefined elsewhere, and when the tool fails or is slow, which is logged once.
  */
 export const footprintWith =
   (sp: Spawner) =>
@@ -341,7 +348,7 @@ export const footprintWith =
         output(sp, "/usr/bin/footprint", ["--vmObjectDirty", "-p", String(pid)]).pipe(
           Effect.timeoutOrElse({ duration: FOOTPRINT_TIMEOUT_MS, orElse: () => Effect.succeed(undefined) }),
           Effect.map((out) => (out === undefined ? undefined : parseFootprint(out, runtime === "llm"))),
-          Effect.tap((bytes) => (bytes === undefined && running(pid) ? unmeasured(runtime) : Effect.void))
+          Effect.tap((bytes) => (bytes === undefined ? logUnmeasured(pid, runtime) : Effect.void))
         )
 
 export const footprint = (pid: number, runtime: string) =>
