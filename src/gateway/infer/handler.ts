@@ -26,9 +26,15 @@ export const CurrentRequestId: Context.Reference<string> = Context.Reference<str
   { defaultValue: () => "" }
 )
 
-/** An admitted LLM request. */
-export interface LLMLease extends Endpoint {
+/** What every admitted request holds of its backend. */
+export interface BackendLease extends Endpoint {
   readonly modelId: string
+  /** Reports that a call to the backend broke off, so that the next request doesn't get one that is ending. */
+  broken(): void
+}
+
+/** An admitted LLM request. */
+export interface LLMLease extends BackendLease {
   readonly spec: Spec | undefined
   readonly plan: { readonly ctxSize: number; readonly parallel: { readonly slots: number } }
   readonly waitedMs: number
@@ -51,8 +57,7 @@ export interface LLMRuntime {
 }
 
 /** A media request's exclusive use of its backend. */
-export interface ServiceLease extends Endpoint {
-  readonly modelId: string
+export interface ServiceLease extends BackendLease {
   readonly target: Target
   /** A transcription backend that passes over audio without speech. */
   readonly detectsVoice: boolean

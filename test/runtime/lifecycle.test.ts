@@ -20,10 +20,12 @@ import {
   UnavailableError,
   UnloadingError
 } from "../../src/runtime/errors.ts"
+import type { Endpoint } from "../../src/runtime/access.ts"
 import { IdleRecovery } from "../../src/runtime/recovery.ts"
 import { sweepBackends } from "../../src/runtime/survivors.ts"
 import type { LoadDetails, Supervisor } from "../../src/runtime/supervisor.ts"
 import type { Gate } from "../../src/runtime/target.ts"
+import { noticeExitsLate } from "../effects.ts"
 import { holdSample, KINDS, type RuntimeFixture } from "./lifecycletest.ts"
 import { acquireLater, run, sleep, tempDir, use, waitFor, withEnv } from "./llmtest.ts"
 import { checkRejected } from "./logs.ts"
@@ -35,6 +37,13 @@ const FITS_ONLY_WITH_CREDIT = 11.5 * GIB
 
 const starting = (f: RuntimeFixture, id: string) =>
   waitFor("the backend process", () => f.runtime.loading(id) && f.processes.size > 0)
+
+/** Whether something listens where the lease points. */
+const answers = ({ baseUrl, headers }: Endpoint) =>
+  fetch(`${baseUrl}/health`, { headers }).then(
+    () => true,
+    () => false
+  )
 
 const within = <A>(ms: number, promise: Promise<A>) =>
   Promise.race([
@@ -214,6 +223,45 @@ describe.each(KINDS.map((kind) => [kind.name, kind] as const))("%s runtime", (_,
     ])
     expect(f.processes.size).toBe(0)
   }, 60_000)
+
+  test("a backend whose call broke gets no request until its end is known", async () => {
+    noticeExitsLate(300)
+    const f = await kind.make()
+    const lease = await run(f.runtime.acquire(f.first))
+    const pid = f.runtime.runningPid()
+    const next = f.run(f.runtime.acquire(f.first))
+    process.kill(pid, "SIGKILL")
+    lease.broken()
+    lease.release()
+    const later = await next
+    expect(f.runtime.runningPid()).not.toBe(pid)
+    expect(await answers(later)).toBe(true)
+    later.release()
+    expect(f.stopsOf(f.first)).toEqual(["crash"])
+  }, 30_000)
+
+  test("a backend known to have exited gets no request while its output is still read", async () => {
+    const f = await kind.make()
+    await use(f.runtime, f.first)
+    const pid = f.runtime.runningPid()
+    f.runtime.resident()!.proc.exited = true
+    const next = f.run(f.runtime.acquire(f.first))
+    await sleep(50)
+    expect(f.runtime.activity()).toEqual({ inFlight: 0, queued: 1 })
+    process.kill(pid, "SIGKILL")
+    ;(await next).release()
+    expect(f.runtime.runningPid()).not.toBe(pid)
+  }, 30_000)
+
+  test("a backend that outlives a broken call serves on", async () => {
+    const f = await kind.make()
+    const lease = await run(f.runtime.acquire(f.first))
+    const pid = f.runtime.runningPid()
+    lease.broken()
+    lease.release()
+    ;(await run(f.runtime.acquire(f.first))).release()
+    expect([f.runtime.runningPid(), f.stopsOf(f.first)]).toEqual([pid, []])
+  }, 30_000)
 
   test.each(["start", "switch"])(
     "a %s that cannot fit is refused and logged, and keeps what runs",

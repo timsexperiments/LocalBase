@@ -393,7 +393,7 @@ export const speech = (h: Handler) =>
               param: "voice"
             })
           case "gone":
-            return yield* Effect.flip(backendGone(t, "TTS"))
+            return yield* Effect.flip(backendGone(t, "TTS", lease))
           case "busy":
             yield* t.finish("error", 503, "backend_busy")
             return yield* ApiError.backendBusy(err.message)
