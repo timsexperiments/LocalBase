@@ -85,6 +85,7 @@ describe("first run", () => {
   const huge = row("huge", { DownloadBytes: 1e9, Fit: "wont-fit" })
   const small = row("small", { DownloadBytes: 3e9, Fit: "tight" })
   const rough = row("rough", { DownloadBytes: 1e9, Fit: "wont-fit", MayNotFit: "May not fit" })
+  const doubtful = row("doubtful", { DownloadBytes: 1e9, Fit: "unlikely" })
   const here = row("here", { DownloadBytes: 4e9, Fit: "fits", Installed: true })
 
   const plain = row("plain", { DownloadBytes: 3e9, Fit: "fits", Room: "now" })
@@ -98,6 +99,8 @@ describe("first run", () => {
     ["one already here", [big, small, here], 100e9, "here"],
     ["one a rough figure doubts, only when nothing fits", [huge, rough], 100e9, "rough"],
     ["one that fits over a doubted one", [rough, small], 100e9, "small"],
+    ["one that is unlikely to load, only when nothing fits", [huge, doubtful], 100e9, "doubtful"],
+    ["one that fits over an unlikely one", [doubtful, small], 100e9, "small"],
     ["nothing without the disk space", [big, small], 9e8, undefined]
   ])("picks %s", (_, rows, disk, want) => {
     expect(chooseFrom(rows, disk).find((c) => c.Pick)?.ID).toBe(want)
@@ -165,6 +168,12 @@ describe("forecasts", () => {
       { Fit: "fits", Room: "never", Forecast: false }
     ],
     [
+      "refused for now, that needs nearly all memory",
+      refused("derived", false),
+      { Fit: "unlikely" },
+      { Fit: "unlikely", Room: "unlikely" }
+    ],
+    [
       "refused on a guess",
       refused("estimated", false),
       { Fit: "fits" },
@@ -190,14 +199,16 @@ describe("forecasts", () => {
 describe("room", () => {
   // 64 GiB in all, 12 of them free.
   const memory = controller(new StepHost(12))
-  test.each([
+  test.each<[string, number, string, string?]>([
     ["llm", 2, "Fits now"],
     ["llm", 20, "Close other apps first"],
     ["image", 20, "Close other apps first"],
-    ["llm", 90, "Too big"],
-    ["llm", 0, ""]
-  ])("%s asking for %d GiB: %s", async (kind, gib, want) => {
-    const need = { MinVramGB: gib, GPUMemoryGB: 0 }
+    ["llm", 0, ""],
+    ["llm", 20, "Too big", "wont-fit"],
+    ["llm", 20, "Needs nearly all of this computer’s memory", "unlikely"],
+    ["llm", 2, "Fits now", "unlikely"]
+  ])("%s asking for %d GiB: %s", async (...[kind, gib, want, verdict]) => {
+    const need = { Verdict: verdict ?? "tight", MinVramGB: gib, GPUMemoryGB: 0, FreeNeededGB: gib + 9.6 }
     expect(roomWords(await run(roomFor(openApp({ memory }).ui, kind, need)))).toBe(want)
   })
 
@@ -215,7 +226,9 @@ describe("room", () => {
     ["llm", 90, 90, "Too big"]
   ])("%s asking for %d GiB, %d of them on a separate GPU: %s", async (kind, MinVramGB, GPUMemoryGB, want) => {
     const { ui } = openApp({ memory: controller(separate) })
-    expect(roomWords(await run(roomFor(ui, kind, { MinVramGB, GPUMemoryGB }, gpu)))).toBe(want)
+    expect(roomWords(await run(roomFor(ui, kind, { Verdict: "", MinVramGB, GPUMemoryGB, FreeNeededGB: 0 }, gpu)))).toBe(
+      want
+    )
   })
 })
 

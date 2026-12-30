@@ -907,7 +907,7 @@ Unknown filter values are dropped.
 | Name | In | Type | Required | About |
 |---|---|---|---|---|
 | `capability` | query | string |  | Comma-separated capability ids. A model must have them all. |
-| `fit` | query | string |  | Comma-separated verdicts: `fits`, `tight`, `wont-fit`. |
+| `fit` | query | string |  | Comma-separated verdicts: `fits`, `tight` (only a smaller load fits, or one that uses memory kept for the computer), `unlikely` (it needs nearly all memory free), `wont-fit` (never loads here). |
 | `installed` | query | `true`, `false` |  | Only installed, or only not installed. |
 | `kind` | query | string |  | Comma-separated kinds: `llm`, `stt`, `tts`, `image`, `video`. |
 | `license` | query | string |  | Comma-separated: `open`, `conditional`, `prohibited`. |

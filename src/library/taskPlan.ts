@@ -8,13 +8,14 @@ import type { Catalog } from "../catalog/catalog.ts"
 import { installation } from "../catalog/download.ts"
 import { doesMoreThan, hasCapability, isDecision, isEmbedding, totalArtifactBytes, type Spec } from "../catalog/spec.ts"
 import { ineligible } from "../conf/conf.ts"
-import { reserveBytes } from "../memory/controller.ts"
-import { hostGpus, type HostProvider, machineMemory } from "../memory/host.ts"
+import { hostGpus, type HostProvider } from "../memory/host.ts"
+import { loadable, machineOn } from "../memory/machine.ts"
 import { spawner } from "../memory/process.ts"
 import { plannedGpu } from "../memory/specs.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
 import type { Root } from "../root/root.ts"
 import { observedFit } from "../runtime/fit.ts"
+import { readGpuLimit } from "../runtime/thisMachine.ts"
 import type { Config } from "../store/config.ts"
 import { ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"
@@ -86,11 +87,11 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         message:
           "Unknown catalog model ID. Check models catalog. For a library import, use its exact ID in your client."
       })
+    yield* readGpuLimit(e.host, e.root.runtimesDir)
     const topology = e.host.topology()
     const gpu = topology.unified ? undefined : plannedGpu(yield* hostGpus(e.host, yield* spawner))
     const { available, pressure } = yield* e.host.snapshot
-    const policy = e.config.systemReserve
-    const reserve = reserveBytes({ percent: policy.percent, minimumGB: policy.minimumGb }, topology.systemCapacity)
+    const machine = machineOn(e.host, e.config, gpu?.totalBytes)
     const disk = freeBytes(join(e.root.dir, "models"))
     const unchecked = ["runtime_download", "inference"]
     if (api === "responses") unchecked.push("client_compatibility")
@@ -111,7 +112,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         if (id) return yield* new UnsuitableModelError({ message: "This model does not support the requested task." })
         continue
       }
-      const { fit, err } = yield* observedFit(e.store, e.catalog, s, machineMemory(topology))
+      const { fit, err } = yield* observedFit(e.store, e.catalog, s, machine)
       if (err !== undefined) return yield* new ReadError({ step: "reading memory peaks", cause: err, kind: "" })
       const files = yield* installation(s, join(e.root.dir, "models", s.kind))
       const present = files.complete && s.artifacts.length > 0
@@ -136,11 +137,9 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
       // Placement keeps some of the GPU free.
       const exceedsGpu = gpu !== undefined && !cpuOnly && fit.acceleratorBytes + RESERVE_BYTES > gpu.totalBytes
       if (topology.unified) {
-        const needed = fit.demandBytes
-        if (topology.systemCapacity > 0 && needed + reserve > topology.systemCapacity) reasons.push("system_capacity")
-        else if (available >= 0 && needed + reserve > available) reasons.push("free_memory")
-        if (topology.gpuWorkingSetBytes > 0 && fit.acceleratorBytes > topology.gpuWorkingSetBytes)
-          reasons.push("gpu_working_set")
+        if (fit.refused === "gpu") reasons.push("gpu_working_set")
+        else if (fit.refused === "memory") reasons.push("system_capacity")
+        else if (available >= 0 && fit.freeNeededBytes > available) reasons.push("free_memory")
       }
       const fileBytes = totalArtifactBytes(s)
       if (
@@ -151,11 +150,11 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         (s.kind === "llm" || !exceedsGpu) &&
         reasons.every((reason) => PASSING.includes(reason)) &&
         topology.systemCapacity > 0 &&
-        fit.demandBytes + reserve <= topology.systemCapacity &&
+        loadable(fit.fit) &&
         fileBytes > (best?.fileBytes ?? 0) &&
         !sameWeights(s, best && e.catalog.byId(best.modelId))
       ) {
-        const freeFirst = available >= 0 ? Math.max(fit.demandBytes + reserve - available, 0) : null
+        const freeFirst = available >= 0 ? Math.max(fit.freeNeededBytes - available, 0) : null
         best = { modelId: s.modelId, fileBytes, freeFirst }
       }
       models.push({
@@ -202,7 +201,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
       activeModels: e.config.active,
       initialized: e.store !== undefined,
       availableSystemBytes: available < 0 ? null : available,
-      systemReserveBytes: reserve,
+      systemReserveBytes: machine.reserveBytes,
       pressure,
       unifiedMemory: topology.unified,
       gpuMemoryBytes: gpu?.totalBytes ?? null,

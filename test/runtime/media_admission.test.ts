@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // What a media model is admitted with, idle recovery for it, and undoing its switches.
+import { mac, pc } from "../memory/memorytest.ts"
 import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { primary } from "../../src/catalog/spec.ts"
 import { AdmissionError } from "../../src/memory/admission.ts"
-import { reserveBytes } from "../../src/memory/controller.ts"
+import { reserveBytes } from "../../src/memory/machine.ts"
 import { type Demand, GIB } from "../../src/memory/estimate.ts"
 import { NotInstalledError } from "../../src/runtime/errors.ts"
 import { fitFor } from "../../src/runtime/fit.ts"
@@ -161,7 +162,7 @@ test.each([
     const estimate = catalogServiceDemand(cat, spec, 0)
     for (const peaks of [[], [seen(1 << 20)], [seen(estimate.unifiedBytes * 2), seen(9, { launchShape: "default" })]]) {
       const demand = raiseToObserved(estimate, peaks, SHAPE)
-      const fit = fitFor(spec, { totalGb: 64, unified }, undefined, peaks, cat.plannableFeedPeaks(spec))
+      const fit = fitFor(spec, unified ? mac(64) : pc(64), undefined, peaks, cat.plannableFeedPeaks(spec))
       expect(fit.demandBytes, spec.modelId).toBe(unified ? demand.unifiedBytes : demand.hostBytes)
       expect(fit.minVramGb).toBe(Math.ceil(fit.demandBytes / GIB))
       expect(fit.gpuMemoryGb).toBe(unified ? 0 : Math.ceil(demand.acceleratorBytes / GIB))

@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { MemoryPeak } from "../catalog/annotations.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { installation } from "../catalog/download.ts"
-import { primary, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
+import { isDecision, isEmbedding, primary, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
 import { type Geometry, readGeometrySync } from "../gguf/gguf.ts"
 import {
   estimateCatalog,
@@ -15,11 +15,13 @@ import {
   measuredCatalog,
   selectFeedPeak
 } from "../memory/catalogEstimate.ts"
-import { type Demand, launchShape, raisedToPeak, systemBytes, wholeGb } from "../memory/estimate.ts"
-import type { MachineMemory } from "../memory/host.ts"
+import { type Demand, GIB, launchShape, raisedToPeak, systemBytes, wholeGb } from "../memory/estimate.ts"
+import { type Machine, type Room, roomFor, type Verdict } from "../memory/machine.ts"
 import { READ_PEAKS, ReadError } from "../store/errors.ts"
 import type { ObservedPeak } from "../store/records.ts"
 import type { Store } from "../store/handle.ts"
+import { chatLoads } from "./llmPlan.ts"
+import { raiseToChatPeak } from "./plan.ts"
 import { taskOf } from "./target.ts"
 
 /** The `memory` object of a /v1/models entry, with the detail /_localbase/models shows. */
@@ -31,7 +33,12 @@ export interface Fit {
   source: string
   launchShape: string
   observedPeakBytes: number | null
-  fit: string
+  /** Whether it can load here (memory/machine.ts). */
+  fit: Verdict
+  /** The free memory its smallest load needs. */
+  freeNeededBytes: number
+  /** What refuses it for good, when it can never load here. */
+  refused: Room["refused"]
   systemMemoryGb: number
   // Detail for /_localbase/models (not in the JSON).
   demandBytes: number
@@ -44,12 +51,16 @@ export interface Fit {
   feedPeak: MemoryPeak | undefined
 }
 
+/** What a model needs free, in GiB to one decimal, rounded up. */
+export const freeNeededGb = (f: Pick<Fit, "freeNeededBytes">): number => Math.ceil((f.freeNeededBytes * 10) / GIB) / 10
+
 export const fitJson = (f: Fit) => ({
   min_vram_gb: f.minVramGb,
   source: f.source,
   launch_shape: f.launchShape,
   observed_peak_bytes: f.observedPeakBytes,
   fit: f.fit,
+  free_memory_needed_gb: freeNeededGb(f),
   system_memory_gb: f.systemMemoryGb
 })
 
@@ -66,11 +77,12 @@ const media = (spec: Spec): boolean => taskOf(spec.kind) !== ""
  */
 export const fitFor = (
   spec: Spec,
-  { totalGb, unified }: MachineMemory,
+  machine: Machine,
   g: Geometry | undefined,
   observed: ReadonlyArray<ObservedPeak>,
   feed: ReadonlyArray<MemoryPeak>
 ): Fit => {
+  const { totalGb, unified } = machine
   let ref: Demand = estimateCatalog(spec, g)
   let source = "estimate"
   const shape = referenceShape(spec, g)
@@ -94,7 +106,9 @@ export const fitFor = (
     source,
     launchShape: figureShape,
     observedPeakBytes: null,
-    fit: "",
+    fit: "wont-fit",
+    freeNeededBytes: 0,
+    refused: undefined,
     systemMemoryGb: totalGb,
     demandBytes: 0,
     acceleratorBytes: 0,
@@ -110,7 +124,9 @@ export const fitFor = (
     if (p.method !== "footprint" || (!media(spec) && p.launchShape !== shape)) continue
     if (pick === undefined || p.peakBytes > pick.peakBytes) pick = p
   }
-  const demand = raisedToPeak(ref, pick?.peakBytes ?? 0)
+  const demand = media(spec)
+    ? raisedToPeak(ref, pick?.peakBytes ?? 0)
+    : raiseToChatPeak(ref, pick === undefined ? [] : [pick], shape, !isEmbedding(spec) && !isDecision(spec))
   if (pick !== undefined && demand !== ref) {
     f.source = "observed"
     f.launchShape = pick.launchShape
@@ -121,9 +137,11 @@ export const fitFor = (
   f.acceleratorBytes = demand.acceleratorBytes
   f.minVramGb = wholeGb(f.demandBytes)
   if (!unified && demand.acceleratorBytes > 0) f.gpuMemoryGb = wholeGb(demand.acceleratorBytes)
-  if (totalGb <= f.minVramGb) f.fit = "wont-fit"
-  else if (totalGb - f.minVramGb < 4 || f.minVramGb / totalGb > 0.75) f.fit = "tight"
-  else f.fit = "fits"
+  const [first = demand, ...smaller] = media(spec) ? [demand] : chatLoads(spec, machine, g, observed, feed)
+  const room = roomFor(machine, [first, ...smaller], !media(spec))
+  f.fit = room.verdict
+  f.freeNeededBytes = room.freeNeededBytes
+  f.refused = room.refused
   return f
 }
 
@@ -136,11 +154,11 @@ export const modelFit = Effect.fnUntraced(function* (
   cat: Catalog | undefined,
   spec: Spec,
   dir: string,
-  memory: MachineMemory
+  machine: Machine
 ) {
   const feed = cat?.plannableFeedPeaks(spec) ?? []
   const { complete } = yield* installation(spec, dir)
-  if (!complete) return fitFor(spec, memory, undefined, [], feed)
+  if (!complete) return fitFor(spec, machine, undefined, [], feed)
   let geo: Geometry | undefined
   const p = primary(spec)
   const filename = p?.filename ?? ""
@@ -160,7 +178,7 @@ export const modelFit = Effect.fnUntraced(function* (
     }
     peaks = r.success
   }
-  return fitFor(spec, memory, geo, peaks, feed)
+  return fitFor(spec, machine, geo, peaks, feed)
 })
 
 /**
@@ -171,7 +189,7 @@ export const observedFit = Effect.fnUntraced(function* (
   st: Store | undefined,
   cat: Catalog,
   s: Spec,
-  memory: MachineMemory
+  machine: Machine
 ) {
   let observed: ReadonlyArray<ObservedPeak> = []
   let err: unknown
@@ -181,5 +199,5 @@ export const observedFit = Effect.fnUntraced(function* (
     if (Result.isFailure(r)) err = r.failure
     else observed = r.success
   }
-  return { fit: fitFor(s, memory, undefined, observed, cat.plannableFeedPeaks(s)), err }
+  return { fit: fitFor(s, machine, undefined, observed, cat.plannableFeedPeaks(s)), err }
 })

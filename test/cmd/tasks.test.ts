@@ -69,8 +69,8 @@ const SEES = "qwen3.5-4b-vision-q4_k_m"
 const BEST = "qwen3.6-35b-a3b-iq4_nl_xl"
 test.each([
   [64, 48, SEES, BEST, 0],
-  [64, 20, SEES, BEST, 11],
-  [64, 10, null, BEST, 21],
+  [64, 20, SEES, BEST, 10],
+  [64, 10, null, BEST, 20],
   [16, 16, SEES, SEES, 0],
   [8, 8, null, null, null]
 ])("with %d GiB, %d free, chat starts with %p and is best with %p", async (gib, free, quick, best, more) => {
@@ -108,10 +108,10 @@ test("without unified memory, the best model also says when other apps must clos
   const cli = box.noRoot(hostOf(64, 2, false))
   const plan = await cli.json("models recommend --task chat")
   expect(plan).toMatchObject({ bestModelId: BEST, gpuMemoryBytes: null })
-  expect(Math.ceil(plan.bestFreeFirstBytes / 2 ** 30)).toBe(29)
+  expect(Math.ceil(plan.bestFreeFirstBytes / 2 ** 30)).toBe(28)
   const said = await cli.ok("models recommend --task chat")
   expect(said).toMatch(/Best for this computer[^\n]* GiB on the GPU[^\n]*Review the license/)
-  expect(said).toContain("about 29 GiB more must be free")
+  expect(said).toContain("about 28 GiB more must be free")
   // The same model is both, and still needs the room.
   expect(await box.noRoot(hostOf(16, 2, false)).ok("models recommend --task chat")).toMatch(
     /Quick start and best for this computer[^]*Close other apps/

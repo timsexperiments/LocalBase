@@ -16,7 +16,7 @@ local-base models install qwen3.5-4b-q4_k_m
 `recommend` changes nothing. It names two models that a backend on this computer can run, or one when they are the same:
 
 - **Quick start:** the smallest tested download, or one you already have. Of two models with the same weights, it is the one that does more, such as read pictures. On a computer with unified memory it must also fit in the memory free now.
-- **Best for this computer:** the largest tested model that fits in the computer's whole memory, after [the reserve](memory-reserve-guide.md), and in an NVIDIA GPU's memory if it can't run partly on the CPU. It says when you must close other apps first. There is none for `image`, where file size says little.
+- **Best for this computer:** the largest tested model that can load on this computer, if need be [with less context or part of the reserve](memory-reserve-guide.md#when-memory-is-short), and that fits in an NVIDIA GPU's memory if it can't run partly on the CPU. It says when you must close other apps first. There is none for `image`, where file size says little.
 
 With `--json`, these are `recommendedModelId` and `bestModelId`. `bestFreeFirstBytes` is how much more memory must be free, or `null` when that isn't known. The web interface offers both for chat. If nothing fits the memory free now, its quick start says to close other apps first.
 
@@ -57,6 +57,13 @@ A tool-calling label means a model can call tools, not that it does so well. In 
 | Images | `z-image-turbo-q4_0` | Z-Image-Turbo, 8 steps | 13 GiB |
 | Image editing | `juggernaut-xl-v9` | Juggernaut XL v9 (SDXL) | 15 GiB |
 | Video, experimental | `fastwan2.2-ti2v-5b-q6_k` | FastWan2.2, text and first frame | 16 GiB |
+
+The planning minimum isn't all that must be free, because LocalBase also keeps memory for the computer. `models show <id>` says what a model needs free, and whether it can load:
+
+- **Fits:** at its usual size.
+- **Tight fit:** only with less context, or by taking part of the memory kept for the computer.
+- **Unlikely to load:** only with nearly all memory free.
+- **Never loads here:** it is always refused.
 
 Experimental models need `allowExperimental = true` in a [configuration file](declarative-config.md).
 

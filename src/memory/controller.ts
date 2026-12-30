@@ -10,36 +10,18 @@ import { AdmissionError, admissionError, type AdmissionDiagnostics, type Admissi
 import type { Demand } from "./estimate.ts"
 import { footprintWith, hostHasNvidia, type HostProvider, type Snapshot, type Topology } from "./host.ts"
 import { spawner } from "./process.ts"
-import { GIB, systemBytes } from "./estimate.ts"
-
-/** A pool reserve: max(percent of capacity, minimum GiB). */
-export interface Reserve {
-  readonly percent: number
-  readonly minimumGB: number
-}
-
-/** The reserve in bytes for a pool of this capacity. */
-export const reserveBytes = (r: Reserve, capacity: number): number =>
-  Math.max(Math.ceil(r.minimumGB * GIB), Math.floor((capacity * r.percent) / 100))
+import { systemBytes } from "./estimate.ts"
+import {
+  refusedForGood,
+  type Reserve,
+  reserveBytes,
+  TIGHT_CRITICAL,
+  leastFreeBytes,
+  TIGHT_WARNING,
+  tightBytes
+} from "./machine.ts"
 
 export const WARNING_RESERVE_MULTIPLIER = 1.25
-
-/**
- * Where the system reports its own pressure, the reserve is a preference. As shares of it: what a
- * tight load must leave, below what idle models stop, and below what every model stops. The gaps
- * keep a tight load that uses a little more than planned from being stopped at once. The floors keep
- * a small reserve from shrinking to nothing; a reserve below a floor stays whole.
- */
-interface TightLimit {
-  readonly share: number
-  readonly floor: number
-}
-const TIGHT_KEPT: TightLimit = { share: 1 / 3, floor: 2 * GIB }
-const TIGHT_WARNING: TightLimit = { share: 1 / 4, floor: 1.5 * GIB }
-const TIGHT_CRITICAL: TightLimit = { share: 1 / 6, floor: GIB }
-
-const tightBytes = (reserve: number, { share, floor }: TightLimit): number =>
-  Math.min(reserve, Math.max(floor, Math.trunc(reserve * share)))
 
 export const RECOVERY_SAMPLES = 3
 
@@ -190,10 +172,14 @@ export class Controller {
     return d.tight === true && this.host.reportsPressure === true
   }
 
+  /** What must stay free beside a load that may take from the reserve. */
+  leastFreeBytes(): number {
+    return leastFreeBytes(this.host, this.reserveBytes())
+  }
+
   /** What must stay free beside a demand. */
   private keptBytes(d: Demand): number {
-    const reserve = this.reserveBytes()
-    return this.mayTakeReserve(d) ? tightBytes(reserve, TIGHT_KEPT) : reserve
+    return d.tight === true ? this.leastFreeBytes() : this.reserveBytes()
   }
 
   /** How short of memory the computer is with this much available: normal, constrained, critical or unknown. */
@@ -354,7 +340,15 @@ export class Controller {
     }
 
     // Can never fit, even on an idle host.
-    if (topo.unified && topo.gpuWorkingSetBytes > 0 && d.acceleratorBytes > topo.gpuWorkingSetBytes) {
+    const leastFreeBytes = this.keptBytes({ ...d, tight: true })
+    const limits = {
+      unified: topo.unified,
+      capacityBytes: topo.systemCapacity,
+      gpuLimitBytes: topo.unified ? topo.gpuWorkingSetBytes : 0,
+      leastFreeBytes
+    }
+    const never = refusedForGood(limits, d)
+    if (never === "gpu") {
       return reject({
         reason: "accelerator-memory",
         poolId: "gpu-working-set",
@@ -364,11 +358,10 @@ export class Controller {
         capacityBytes: topo.gpuWorkingSetBytes
       })
     }
-    const mostEver = Math.max(0, topo.systemCapacity - this.keptBytes({ ...d, tight: true }))
-    if (topo.systemCapacity > 0 && req > mostEver) {
+    if (never === "memory") {
       return reject({
         reason: "system-memory",
-        availableBytes: mostEver,
+        availableBytes: Math.max(0, topo.systemCapacity - leastFreeBytes),
         permanent: true,
         capacityBytes: topo.systemCapacity
       })

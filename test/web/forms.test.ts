@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test"
 import { DEFAULT_KEY_SCOPES } from "../../src/auth/auth.ts"
 import { CONNECT_PRESETS } from "../../src/web/connect.ts"
+import { controller, StepHost } from "../runtime/llmtest.ts"
 import { type AppOptions, CHAT_MODEL, chatComputer, computer, expectText, installedRoot, openApp } from "./harness.ts"
 
 interface Case {
@@ -637,7 +638,9 @@ describe("first run", () => {
   })
 
   test("going ahead past a warning applies only to the model the warning named", async () => {
-    const app = openApp({ catalog: idle.catalog })
+    const small = new StepHost(2)
+    small.topology = () => ({ unified: true, systemCapacity: 4 * 2 ** 30, gpuWorkingSetBytes: 0 })
+    const app = openApp({ catalog: idle.catalog, memory: controller(small) })
     const warning = await app.post(get, { modelId: CHAT_MODEL, anyway: "another-model" })
     expectText(warning.body, [`name="anyway" value="${CHAT_MODEL}"`])
     expect(app.api.changes).toEqual([])

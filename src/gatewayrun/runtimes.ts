@@ -15,11 +15,12 @@ import { GIB } from "../memory/estimate.ts"
 import { GPUPool } from "../memory/gpupool.ts"
 import { spawner } from "../memory/process.ts"
 import type { GPUMemory } from "../memory/specs.ts"
-import { hostGpus, type HostProvider, makeHostProvider, probeGpuWorkingSet } from "../memory/host.ts"
+import { hostGpus, type HostProvider, makeHostProvider } from "../memory/host.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
 import type { Root } from "../root/root.ts"
-import { ownPrograms, resolveBinary } from "../runtime/binaries.ts"
+import { ownPrograms } from "../runtime/binaries.ts"
 import { failure, type RuntimeFailure } from "../runtime/errors.ts"
+import { readGpuLimit } from "../runtime/thisMachine.ts"
 import { hostPlacement } from "../runtime/hostPlacement.ts"
 import { LLM, llmDeps } from "../runtime/llm.ts"
 import { MEDIA_DEFAULT_PORTS, portInBlock } from "../runtime/ports.ts"
@@ -37,19 +38,13 @@ import { newVideoJobs } from "./video.ts"
 const gpuProbe = (host: HostProvider, runtimesDir: string) => {
   let logged = false
   return Effect.suspend(() => {
-    const bin = resolveBinary(runtimesDir, "llama-server")
-    if (typeof bin !== "string") return Effect.void
-    return probeGpuWorkingSet(host, bin).pipe(
-      Effect.timeoutOption("5 seconds"),
-      Effect.flatMap((v) => {
-        if (v._tag === "None" || v.value === undefined || logged) return Effect.void
-        logged = true
-        return Effect.logInfo("Read the GPU memory limit from Metal.").pipe(
-          Effect.annotateLogs({ event: "memory.gpu-limit", gpu_limit_bytes: v.value, source: "metal" })
-        )
-      }),
-      Effect.ignore
-    )
+    return Effect.flatMap(readGpuLimit(host, runtimesDir), (limit) => {
+      if (limit === undefined || logged) return Effect.void
+      logged = true
+      return Effect.logInfo("Read the GPU memory limit from Metal.").pipe(
+        Effect.annotateLogs({ event: "memory.gpu-limit", gpu_limit_bytes: limit, source: "metal" })
+      )
+    })
   })
 }
 

@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Memory test hosts, controllers over them, and demands. */
 import { Effect } from "effect"
-import { Controller, type Reserve } from "../../src/memory/controller.ts"
+import { LOAD_DEFAULTS } from "../../src/conf/conf.ts"
+import { Controller } from "../../src/memory/controller.ts"
+import { machineOn, type Reserve } from "../../src/memory/machine.ts"
 import { type Demand, GIB } from "../../src/memory/estimate.ts"
-import type { HostProvider, Snapshot, Topology } from "../../src/memory/host.ts"
+import { appleWorkingSetHeuristic, type HostProvider, type Snapshot, type Topology } from "../../src/memory/host.ts"
 
 /** A host with fixed topology and an available figure that tests change; -1 is unavailable. */
 export class FakeHost implements HostProvider {
@@ -52,3 +54,21 @@ export const unified = (availableGiB: number, topology: Partial<Topology> = {}) 
   const measure: Parameters<typeof measured>[1] = { fn: undefined }
   return { h, measure, c: controllerOf(measured(h, measure)) }
 }
+
+/** A Mac of this size with the default settings, and the GPU limit LocalBase assumes or this one. */
+export const mac = (gib: number, gpuLimit = appleWorkingSetHeuristic(gib * GIB)) =>
+  machineOn(
+    {
+      topology: () => ({ unified: true, systemCapacity: gib * GIB, gpuWorkingSetBytes: gpuLimit }),
+      reportsPressure: true
+    },
+    LOAD_DEFAULTS
+  )
+
+/** A computer with this much system memory, and a GPU with its own when gpuGib is given. */
+export const pc = (gib: number, gpuGib = 0) =>
+  machineOn(
+    { topology: () => ({ unified: false, systemCapacity: gib * GIB, gpuWorkingSetBytes: 0 }) },
+    LOAD_DEFAULTS,
+    gpuGib * GIB
+  )

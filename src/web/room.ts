@@ -10,12 +10,13 @@ import type { GPUMemory } from "../memory/specs.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
 import type { UI } from "./core.ts"
 
-/** now | close-others | never, or "" when it can't be told. */
-export type Room = "now" | "close-others" | "never" | ""
+/** now | close-others | unlikely (it needs more free than a computer in use has) | never, or "" when it can't be told. */
+export type Room = "now" | "close-others" | "unlikely" | "never" | ""
 
 const WORDS: Readonly<Record<Room, string>> = {
   now: "Fits now",
   "close-others": "Close other apps first",
+  unlikely: "Needs nearly all of this computer’s memory",
   never: "Too big",
   "": ""
 }
@@ -23,24 +24,31 @@ const WORDS: Readonly<Record<Room, string>> = {
 export const roomWords = (room: string): string => WORDS[room as Room] ?? ""
 
 /**
- * The room for a model of this kind with this estimate. A GPU with memory of its own holds what it can of a
+ * The room for a model of this kind with this fit. A GPU with memory of its own holds what it can of a
  * chat model, and system memory the rest. It must hold all that any other model asks of it.
  */
 export const roomFor = Effect.fnUntraced(function* (
   u: UI,
   kind: string,
-  need: { readonly MinVramGB: number; readonly GPUMemoryGB: number },
+  need: {
+    readonly Verdict: string
+    readonly MinVramGB: number
+    readonly GPUMemoryGB: number
+    /** The free memory its smallest load needs. */
+    readonly FreeNeededGB: number
+  },
   gpu?: Pick<GPUMemory, "freeBytes" | "totalBytes">
 ) {
   const { memory } = u.d
   if (memory === undefined || need.MinVramGB <= 0) return ""
-  const bytes = need.MinVramGB * GIB
+  if (need.Verdict === "wont-fit") return "never"
+  const { unified } = memory.topology()
+  const bytes = unified ? need.FreeNeededGB * GIB - memory.leastFreeBytes() : need.MinVramGB * GIB
   const onGpu = need.GPUMemoryGB * GIB
   const splits = kind === "llm"
   const ask = (host: number) => {
-    const acceleratorBytes = memory.topology().unified ? host : 0
-    // A chat model gives up some of its context and the reserve before it is refused.
-    const demand = { unifiedBytes: host, hostBytes: host, acceleratorBytes, confidence: "estimated", tight: splits }
+    // The verdict has judged it against the GPU's limit. The smallest load may take from the reserve.
+    const demand = { unifiedBytes: host, hostBytes: host, acceleratorBytes: 0, confidence: "estimated", tight: true }
     return Effect.map(memory.preview(demand, [kind]), ({ err }) => err)
   }
   const free = Math.max(0, (gpu?.freeBytes ?? 0) - RESERVE_BYTES)
@@ -52,5 +60,6 @@ export const roomFor = Effect.fnUntraced(function* (
     const everFits = splits && gpu !== undefined && (yield* ask(Math.max(0, bytes - most)))?.permanent !== true
     return everFits ? "close-others" : "never"
   }
-  return err.reason === "measurement-unavailable" ? "" : "close-others"
+  if (err.reason === "measurement-unavailable") return ""
+  return need.Verdict === "unlikely" ? "unlikely" : "close-others"
 })

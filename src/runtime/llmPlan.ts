@@ -7,11 +7,14 @@ import { basename, join } from "node:path"
 import type { MemoryPeak } from "../catalog/annotations.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { primary, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
+import { catalogGeometry } from "../catalog/geometry.ts"
 import { type Geometry, readGeometrySync } from "../gguf/gguf.ts"
 import { feedDemand } from "../memory/catalogEstimate.ts"
 import { type Demand, launchShape } from "../memory/estimate.ts"
+import type { ChatSettings, Machine } from "../memory/machine.ts"
 import { CPU_ONLY, type Device } from "../placement/placement.ts"
-import type { Config } from "../store/config.ts"
+import { type Config, emptyConfig } from "../store/config.ts"
+import type { ObservedPeak } from "../store/records.ts"
 import type { Store } from "../store/handle.ts"
 import { failure, type RuntimeFailure } from "./errors.ts"
 import { type LLMPlan, planLLM, raiseToChatPeak, type Reduction, reductionsOf } from "./plan.ts"
@@ -34,6 +37,63 @@ export interface PlannerState {
   readonly device: (t: Target | undefined) => Effect.Effect<Device | undefined>
 }
 
+/**
+ * What a catalog model's plan asks for: the checked-in measurement, else a feed peak for exactly this file and
+ * launch shape, else the estimate. A peak seen on this machine raises it.
+ */
+const chatDemand = (
+  spec: Spec,
+  plan: LLMPlan,
+  peaks: ReadonlyArray<ObservedPeak>,
+  feed: ReadonlyArray<MemoryPeak>
+): Demand => {
+  const shape = launchShape(plan.launch)
+  const planned = () => {
+    if (plan.demand.confidence === "measured") return plan.demand
+    let best: MemoryPeak | undefined
+    for (const fp of feed) {
+      if (fp.launchShape === shape && (best === undefined || fp.peakBytes > best.peakBytes)) best = fp
+    }
+    if (best === undefined) return plan.demand
+    const catalogBytes = totalArtifactBytes(spec)
+    const d = feedDemand(spec, best, catalogBytes, plan.launch.promptCacheBytes)
+    // The feed measured the catalog file; a larger local file adds its extra.
+    const extra = Math.max(plan.artifactBytes, catalogBytes) - catalogBytes
+    return {
+      ...d,
+      unifiedBytes: d.unifiedBytes + extra,
+      hostBytes: d.hostBytes + extra,
+      acceleratorBytes: d.acceleratorBytes + extra
+    }
+  }
+  return raiseToChatPeak(planned(), peaks, shape, plan.reduced)
+}
+
+/** What each load of a catalog chat model would ask for on this machine, largest first. */
+export const chatLoads = (
+  spec: Spec,
+  machine: Machine,
+  geometry: Geometry | undefined,
+  peaks: ReadonlyArray<ObservedPeak>,
+  feed: ReadonlyArray<MemoryPeak>
+): ReadonlyArray<Demand> => {
+  const input = {
+    config: { ...emptyConfig(), ...machine.chat },
+    spec,
+    modelId: spec.modelId,
+    modelsDir: "",
+    memoryGB: machine.totalGb,
+    port: 0,
+    geometry: geometry ?? catalogGeometry(spec)
+  }
+  const full = planLLM(input)
+  if (full instanceof Error) return []
+  const smaller = reductionsOf(full, machine.chat.ctxMode === "explicit").map((reduction) =>
+    planLLM({ ...input, reduction })
+  )
+  return [full, ...smaller].flatMap((p) => (p instanceof Error ? [] : [chatDemand(spec, p, peaks, feed)]))
+}
+
 export class LlmPlanner {
   private readonly geometry = new Map<string, { mtime: number; g: Geometry | undefined }>()
 
@@ -41,6 +101,13 @@ export class LlmPlanner {
     private readonly deps: PlannerDeps,
     private readonly state: PlannerState
   ) {}
+
+  /** How chat models launch: the configuration, with this process's own context size. */
+  chatSettings(): ChatSettings {
+    const { ctxSize, ctxMode, parallel } = this.state.config()
+    const { ctxOverride } = this.deps
+    return ctxOverride > 0 ? { ctxSize: ctxOverride, ctxMode: "explicit", parallel } : { ctxSize, ctxMode, parallel }
+  }
 
   /** GGUF geometry, cached by path and modification time. */
   private geometryFor(path: string): Geometry | undefined {
@@ -144,42 +211,18 @@ export class LlmPlanner {
     return this.admissionDemand(this.specFor(modelId, t), plan)
   }
 
-  /**
-   * The checked-in measurement, else a feed peak for exactly this file and launch shape, else the estimate. A
-   * peak seen on this machine raises it. Evidence applies only when the launch loads the catalog's primary file.
-   */
+  /** The demand a plan is admitted with. Evidence applies only when the launch loads the catalog's primary file. */
   readonly admissionDemand = Effect.fnUntraced(
     { self: this },
     function* (spec: Spec | undefined, plan: LLMPlan): Effect.fn.Return<Demand> {
       const p = spec === undefined ? undefined : primary(spec)
       if (spec === undefined || basename(plan.modelPath) !== (p?.filename ?? "")) return plan.demand
-      const planned = this.plannedDemand(spec, plan)
       const sha = p?.sha256 ?? ""
       const store = this.deps.store ?? this.deps.reads
-      if (sha === "" || store === undefined) return planned
-      const peaks = yield* Effect.result(store.observedPeaks(spec.modelId, sha))
-      if (Result.isFailure(peaks)) return planned
-      return raiseToChatPeak(planned, peaks.success, launchShape(plan.launch), plan.reduced)
+      const peaks =
+        sha === "" || store === undefined ? undefined : yield* Effect.result(store.observedPeaks(spec.modelId, sha))
+      const seen = peaks !== undefined && Result.isSuccess(peaks) ? peaks.success : []
+      return chatDemand(spec, plan, seen, this.deps.catalog.plannableFeedPeaks(spec))
     }
   )
-
-  private plannedDemand(spec: Spec, plan: LLMPlan): Demand {
-    if (plan.demand.confidence === "measured") return plan.demand
-    const shape = launchShape(plan.launch)
-    let best: MemoryPeak | undefined
-    for (const fp of this.deps.catalog.plannableFeedPeaks(spec)) {
-      if (fp.launchShape === shape && (best === undefined || fp.peakBytes > best.peakBytes)) best = fp
-    }
-    if (best === undefined) return plan.demand
-    const catalogBytes = totalArtifactBytes(spec)
-    const feed = feedDemand(spec, best, catalogBytes, plan.launch.promptCacheBytes)
-    // The feed measured the catalog file; a larger local file adds its extra.
-    const extra = Math.max(plan.artifactBytes, catalogBytes) - catalogBytes
-    return {
-      ...feed,
-      unifiedBytes: feed.unifiedBytes + extra,
-      hostBytes: feed.hostBytes + extra,
-      acceleratorBytes: feed.acceleratorBytes + extra
-    }
-  }
 }

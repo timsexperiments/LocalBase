@@ -6,22 +6,26 @@ import { Effect } from "effect"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
-import { primary } from "../../src/catalog/spec.ts"
+import { primary, type Spec } from "../../src/catalog/spec.ts"
 import {
   analyzeChatTemplate,
   mismatchJson,
   readsThinkingSwitch,
   resolveCapabilities
 } from "../../src/runtime/capabilities.ts"
+import { measuredCatalog, estimateCatalog } from "../../src/memory/catalogEstimate.ts"
 import { fitFor, modelFit, observedFit } from "../../src/runtime/fit.ts"
+import { chatLoads } from "../../src/runtime/llmPlan.ts"
 import { ReadError } from "../../src/store/errors.ts"
-import { openStore, run } from "../effects.ts"
+import { failureOf, openStore, run } from "../effects.ts"
+import { controllerOf, mac, pc, unified } from "../memory/memorytest.ts"
 import { tempDir } from "../tempDirs.ts"
 import { installSparse } from "./llmtest.ts"
 
 const catalog = builtInCatalog()
-const UNIFIED = { totalGb: 64, unified: true }
-const SEPARATE = { totalGb: 64, unified: false }
+const UNIFIED = mac(64)
+const SEPARATE = pc(64)
+const estimateOf = (s: Spec) => measuredCatalog(s, undefined) ?? estimateCatalog(s, undefined)
 const hashed = catalog.all().find((s) => s.kind === "llm" && (primary(s)?.sha256 ?? "") !== "")!
 
 test.each([
@@ -45,6 +49,58 @@ test.each([
   ["separate", SEPARATE, "qwen3.5-4b-q4_k_m", 4, 4]
 ])("with %s GPU memory %s shows each pool it needs", (_, machine, modelId, minVramGb, gpuMemoryGb) => {
   expect(fitFor(catalog.byId(modelId)!, machine, undefined, [], [])).toMatchObject({ minVramGb, gpuMemoryGb })
+})
+
+/** The free memory in MiB that a load needs on a Mac of 8, 16, 24, 32 and 64 GiB, or how it is refused for good. */
+test.each<[string, ...Array<number | "gpu" | "memory">]>([
+  ["qwen3.5-4b-q4_k_m", 6646, 6781, 6781, 6781, 7327],
+  ["qwen3.6-35b-a3b-iq4_nl_xl", "gpu", "gpu", "gpu", 23213, 23759],
+  ["clef-flash-q4_k_m", "gpu", 12290, 12290, 12290, 12836],
+  ["qwen3-embedding-0.6b-q8_0", 7831, 7822, 7822, 7822, 8368],
+  ["whisper-base-q8_0", 3463, 3463, 3463, 3463, 4009],
+  ["whisper-large-v3-turbo", 4711, 4711, 4711, 4711, 5257],
+  ["z-image-turbo-q4_0", "gpu", "gpu", 16092, 16092, 16638],
+  ["flux2-klein-4b-q4_0", "gpu", "gpu", 15011, 15011, 15557],
+  ["dreamshaper-8-lcm", 8075, 8075, 8075, 8075, 8621],
+  ["fastwan2.2-ti2v-5b-q6_k", "gpu", "memory", 19093, 19093, 19639]
+])("%s needs this much free, or never loads", (id, ...want) => {
+  const got = [8, 16, 24, 32, 64].map((gib) => {
+    const f = fitFor(catalog.byId(id)!, mac(gib), undefined, [], [])
+    expect(f.fit === "wont-fit").toBe(f.refused !== undefined)
+    return f.refused ?? Math.ceil(f.freeNeededBytes / 2 ** 20)
+  })
+  expect(got).toEqual(want)
+})
+
+test.each([
+  ["its usual load fits beside the reserve", "qwen3.5-4b-q4_k_m", mac(24), "fits"],
+  ["only a smaller load does", "qwen3.5-4b-q4_k_m", mac(16), "tight"],
+  ["it takes from the reserve", "z-image-turbo-q4_0", mac(24), "tight"],
+  ["nearly all memory must be free", "dreamshaper-8-lcm", mac(8), "unlikely"],
+  ["it is past the assumed GPU limit", "flux2-klein-4b-q4_0", mac(16), "wont-fit"],
+  ["Metal reports a higher GPU limit", "flux2-klein-4b-q4_0", mac(16, 12124 * 2 ** 20), "unlikely"],
+  ["a GPU of its own holds part of a chat model", "qwen3.8-27b-q4_k_m", pc(16, 24), "fits"],
+  ["without one it is past system memory", "qwen3.8-27b-q4_k_m", pc(16), "wont-fit"],
+  ["a GPU of its own can't hold a picture model", "juggernaut-xl-v9", pc(64, 8), "wont-fit"]
+])("%s: %s", (_, id, machine, verdict) => {
+  expect(fitFor(catalog.byId(id)!, machine, undefined, [], [])).toMatchObject({ fit: verdict })
+})
+
+test.each([8, 16, 24, 64])("what a model needs free on a Mac of %d GiB is what admission goes by", async (gib) => {
+  const machine = mac(gib)
+  for (const s of catalog.all()) {
+    const f = fitFor(s, machine, undefined, [], [])
+    const loads = s.kind === "llm" ? chatLoads(s, machine, undefined, [], []) : [estimateOf(s)]
+    const smallest = { ...loads.reduce((a, b) => (b.unifiedBytes < a.unifiedBytes ? b : a)), tight: true }
+    const topology = { systemCapacity: machine.capacityBytes, gpuWorkingSetBytes: machine.gpuLimitBytes }
+    const refusedWith = async (free: number) => {
+      const { h } = unified(0, topology)
+      h.avail = free
+      return await failureOf(controllerOf({ ...h, reportsPressure: true }).checkAdmission(smallest))
+    }
+    expect((await refusedWith(f.freeNeededBytes)) !== undefined, s.modelId).toBe(f.fit === "wont-fit")
+    expect(await refusedWith(f.freeNeededBytes - 1), s.modelId).toBeDefined()
+  }
 })
 
 test("a model's fit says when the peaks seen for it cannot be read", async () => {
@@ -75,9 +131,14 @@ test("an observed peak only raises the figure, until it cannot be read", async (
   await seen(plain.demandBytes - 1)
   await seen(plain.demandBytes * 3, "ctx=131072;slots=4;kv=q8_0/q8_0")
   expect((await observed()).fit).toMatchObject({ source: plain.source, demandBytes: plain.demandBytes })
-  const peakBytes = plain.demandBytes + 2 ** 30
+  // A peak includes the 2 GiB prompt cache, which the figure leaves out.
+  const demandBytes = plain.demandBytes + 2 ** 30
+  const peakBytes = demandBytes + 2 * 2 ** 30
   await seen(peakBytes)
-  expect(await observed()).toMatchObject({ fit: { source: "observed", observedPeakBytes: peakBytes }, err: undefined })
+  expect(await observed()).toMatchObject({
+    fit: { source: "observed", observedPeakBytes: peakBytes, demandBytes },
+    err: undefined
+  })
   await run(store.close)
   const unread = await observed()
   expect(unread.err).toBeDefined()

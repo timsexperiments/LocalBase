@@ -63,8 +63,9 @@ export const withLiveState = Effect.fnUntraced(function* (u: UI, r: Req, rows: A
       row.Room = "close-others"
       row.FreeFirstBytes = Math.max(num(a.requestedBytes) + num(a.reserveBytes) - num(a.availableBytes), 0)
     }
+    if (row.Room === "close-others" && row.Fit === "unlikely") row.Room = "unlikely"
     if (row.Installed || row.Room === "") continue
-    row.Fit = row.Room === "now" ? "fits" : row.Room === "never" ? "wont-fit" : "close-others"
+    row.Fit = row.Room === "now" ? "fits" : row.Room === "never" ? "wont-fit" : row.Room
     if (a.demandSource === "estimated") continue
     row.Forecast = true
     const requested = optionalNumber(a.requestedBytes)
@@ -102,11 +103,16 @@ export const chooseFrom = (rows: ReadonlyArray<CatalogRow>, disk: number): Array
       pick < 0 ||
       (row.Installed && cur !== undefined && !cur.Installed) ||
       (cur !== undefined && row.Installed === cur.Installed && row.DownloadBytes < cur.DownloadBytes)
-    if (!c.TooBigDisk && row.Fit !== "wont-fit" && better) pick = i
+    const suits = !c.TooBigDisk && row.Fit !== "wont-fit" && row.Fit !== "unlikely"
+    if (suits && better) pick = i
     const holds = row.Room === "now" || row.Room === "close-others"
-    if (!c.TooBigDisk && row.Fit !== "wont-fit" && holds && row.SizeBytes > (out[best]?.SizeBytes ?? 0)) best = i
+    if (suits && holds && row.SizeBytes > (out[best]?.SizeBytes ?? 0)) best = i
     // Only consider models with a warning when nothing clearly fits.
-    if (!c.TooBigDisk && c.MayNotFit !== "" && (fallback < 0 || c.DownloadBytes < out[fallback]!.DownloadBytes))
+    if (
+      !c.TooBigDisk &&
+      (c.MayNotFit !== "" || c.Fit === "unlikely") &&
+      (fallback < 0 || c.DownloadBytes < out[fallback]!.DownloadBytes)
+    )
       fallback = i
     out.push(c)
   })

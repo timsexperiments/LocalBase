@@ -105,7 +105,7 @@ export const modelMetadata = (
       store: h.opts.store,
       rootDir: h.opts.root.dir,
       config: h.llm.config(),
-      memory: h.opts.machine,
+      memory: yield* h.opts.machine,
       voices: yield* voicesOf(h),
       snapshot,
       catalog: h.opts.catalog

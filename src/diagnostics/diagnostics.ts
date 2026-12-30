@@ -17,7 +17,9 @@ import { installation } from "../catalog/download.ts"
 import { loadRoot, status as feedStatus } from "../catalog/feed.ts"
 import { feedUrlForDiagnostics } from "../catalog/scheduler.ts"
 import type { Spec } from "../catalog/spec.ts"
-import { type HostProvider, type MachineMemory, machineMemory } from "../memory/host.ts"
+import type { HostProvider } from "../memory/host.ts"
+import type { Machine } from "../memory/machine.ts"
+import { thisMachine } from "../runtime/thisMachine.ts"
 import { detectSpecs } from "../memory/specs.ts"
 import { diagnosticsEvent } from "../obs/diagnostics.ts"
 import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
@@ -120,7 +122,7 @@ export const diagnosticModels = (
   st: Store | undefined,
   cat: Catalog,
   cfg: Config,
-  memory: MachineMemory,
+  memory: Machine,
   problems: ReadProblems
 ) =>
   Effect.gen(function* () {
@@ -178,7 +180,7 @@ const modelEntry = (
     readonly evidence: ReadonlyArray<string>
     readonly runtimeBuild: string
   },
-  memory: MachineMemory
+  memory: Machine
 ): Obj => ({
   id: s.modelId,
   kind: s.kind,
@@ -215,7 +217,6 @@ export const collect = (dir: string, svc: ServiceManager | undefined, host: Host
   Effect.gen(function* () {
     const generatedAt = new Date().toISOString()
     const specs = yield* detectSpecs()
-    const memory = machineMemory(host.topology())
     const hardware = available({
       os: specs.osName,
       arch: osArch(),
@@ -244,7 +245,7 @@ export const collect = (dir: string, svc: ServiceManager | undefined, host: Host
     }
     const store = st
     const finish = store === undefined ? Effect.void : Effect.ignore(store.close)
-    return yield* Effect.ensuring(gather(dir, store, databaseErr, problems, svc, memory, generatedAt, hardware), finish)
+    return yield* Effect.ensuring(gather(dir, store, databaseErr, problems, svc, host, generatedAt, hardware), finish)
   })
 
 const configurationSection = (st: Store | undefined, haveCatalog: boolean, problems: ReadProblems) =>
@@ -361,7 +362,7 @@ const gather = (
   databaseErr: unknown,
   problems: ReadProblems,
   svc: ServiceManager | undefined,
-  memory: MachineMemory,
+  host: HostProvider,
   generatedAt: string,
   hardware: Obj
 ) =>
@@ -372,7 +373,8 @@ const gather = (
     let models = unavailable("models_unavailable")
     let modelData: Obj | undefined
     if (cfg !== undefined && Option.isSome(cat)) {
-      modelData = yield* diagnosticModels(dir, st, cat.value, cfg, memory, problems)
+      const machine = yield* thisMachine(host, new R.Root(dir).runtimesDir, cfg)
+      modelData = yield* diagnosticModels(dir, st, cat.value, cfg, machine, problems)
       models = available(modelData)
     }
 

@@ -23,8 +23,8 @@ import {
 import { imageSizesFor } from "../catalog/imageSizes.ts"
 import { compare, fold } from "../collate/collate.ts"
 import { capabilitiesFor, type Mismatch, mismatchJson } from "../runtime/capabilities.ts"
-import type { MachineMemory } from "../memory/host.ts"
-import { type Fit, fitFor, modelFit } from "../runtime/fit.ts"
+import { loadable, type Machine } from "../memory/machine.ts"
+import { type Fit, fitFor, freeNeededGb, modelFit } from "../runtime/fit.ts"
 import type { Snapshot } from "../runtime/supervisor.ts"
 import { type Config, KINDS } from "../store/config.ts"
 import { READ_PEAKS, ReadError } from "../store/errors.ts"
@@ -58,7 +58,7 @@ export interface Memory {
   observedPeaks: Array<Peak>
   observed: Peak | null
   feedPeak: unknown
-  fit: { verdict: string; systemMemoryGb: number; headroomGb: number }
+  fit: { verdict: string; systemMemoryGb: number; freeMemoryNeededGb: number }
 }
 
 export interface CapabilityResolution {
@@ -243,7 +243,7 @@ export interface Input {
   readonly store: Store | undefined
   readonly rootDir: string
   readonly config: Config
-  readonly memory: MachineMemory
+  readonly memory: Machine
   readonly voices?: ReadonlyArray<Voice>
   /** The LLM runtime state (gateway only). */
   readonly snapshot?: Snapshot | undefined
@@ -308,7 +308,7 @@ export const project = Effect.fnUntraced(function* (input: Input, spec: Spec) {
     observedPeaks: fit.peaks.map(peakOf),
     observed: fit.observed !== undefined ? peakOf(fit.observed) : null,
     feedPeak: null,
-    fit: { verdict: fit.fit, systemMemoryGb: fit.systemMemoryGb, headroomGb: fit.systemMemoryGb - fit.minVramGb }
+    fit: { verdict: fit.fit, systemMemoryGb: fit.systemMemoryGb, freeMemoryNeededGb: freeNeededGb(fit) }
   }
   // every checked-in record shares one machine
   if (fit.referenceSource === "measured") memory.reference.hardware = MEASUREMENT_HARDWARE
@@ -331,7 +331,7 @@ export const project = Effect.fnUntraced(function* (input: Input, spec: Spec) {
     memory.demandBytes = 0
     memory.source = "unavailable"
     memory.fit.verdict = "unknown"
-    memory.fit.headroomGb = 0
+    memory.fit.freeMemoryNeededGb = 0
   }
   const artifacts = spec.artifacts.map((a): Artifact => ({
     role: a.role,
@@ -401,8 +401,8 @@ const runtimeView = (snap: Snapshot): Runtime => {
   }
 }
 
-const FIT_RANK: { readonly [verdict: string]: number } = { fits: 0, tight: 1, "wont-fit": 2 }
-const UNKNOWN_FIT_RANK = 3
+const FIT_RANK: { readonly [verdict: string]: number } = { fits: 0, tight: 1, unlikely: 2, "wont-fit": 3 }
+const UNKNOWN_FIT_RANK = 4
 const SORT_KEYS = ["name", "size", "memory", "fit", "context"]
 const LICENSE_NAMES = ["open", "conditional", "prohibited"]
 
@@ -489,8 +489,8 @@ export const queryWithText = (
 }
 
 /**
- * `models recommend`'s picks: at most six of these models of one kind that fit in this memory, or in gpuGb
- * of the GPU's when given.
+ * `models recommend`'s picks: at most six of these models of one kind that load on this computer, or fit in
+ * gpuGb of a GPU's memory when given.
  * LLMs come largest first and leave out those with their own runtime; other kinds come smallest on disk
  * first. Video has none.
  */
@@ -498,13 +498,12 @@ export const recommend = (
   cat: Catalog,
   models: ReadonlyArray<Spec>,
   kind: string,
-  memory: MachineMemory,
+  memory: Machine,
   gpuGb?: number
 ): Array<Spec> => {
   const fit = (s: Spec) => fitFor(s, memory, undefined, [], cat.plannableFeedPeaks(s))
   const minGb = (s: Spec) => fit(s).minVramGb
-  const fits = (s: Spec) =>
-    gpuGb === undefined ? minGb(s) <= memory.totalGb : (fit(s).gpuMemoryGb || minGb(s)) <= gpuGb
+  const fits = (s: Spec) => (gpuGb === undefined ? loadable(fit(s).fit) : (fit(s).gpuMemoryGb || minGb(s)) <= gpuGb)
   const picks = models.filter(
     (s) => s.kind === kind && kind !== "video" && fits(s) && !(kind === "llm" && s.llmRuntime !== undefined)
   )

@@ -2222,7 +2222,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.1,
+                "message": "Fits, needs 5.1 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2237,7 +2238,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2252,7 +2254,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2267,7 +2270,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2282,7 +2286,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2297,7 +2302,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2312,7 +2318,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2327,7 +2334,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2342,7 +2350,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2357,7 +2366,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2372,7 +2382,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2387,7 +2398,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.3,
+                "message": "Fits, needs 5.3 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2402,7 +2414,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2417,7 +2430,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.3,
+                "message": "Fits, needs 5.3 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2432,7 +2446,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.3,
+                "message": "Fits, needs 5.3 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2447,7 +2462,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (feed)"
+                "freeMemoryNeededGb": 5.3,
+                "message": "Fits, needs 5.3 of 64 GiB free (feed)"
               },
               "start": null,
               "annotation": {
@@ -2483,7 +2499,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2498,7 +2515,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.4,
+                "message": "Fits, needs 5.4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2513,7 +2531,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.3,
+                "message": "Fits, needs 5.3 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2528,7 +2547,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.3,
+                "message": "Fits, needs 5.3 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2543,7 +2563,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.4,
+                "message": "Fits, needs 5.4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2558,7 +2579,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.4,
+                "message": "Fits, needs 5.4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2573,7 +2595,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.5,
+                "message": "Fits, needs 5.5 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
@@ -2598,7 +2621,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 6.2,
+                "message": "Fits, needs 6.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2663,7 +2687,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.4,
+                "message": "Fits, needs 5.4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2678,7 +2703,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.5,
+                "message": "Fits, needs 5.5 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2693,7 +2719,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.7,
+                "message": "Fits, needs 5.7 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2708,7 +2735,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.7,
+                "message": "Fits, needs 5.7 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
@@ -2740,7 +2768,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.8,
+                "message": "Fits, needs 5.8 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2755,7 +2784,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.9,
+                "message": "Fits, needs 5.9 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2770,7 +2800,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 6,
+                "message": "Fits, needs 6 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2785,7 +2816,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 6.4,
+                "message": "Fits, needs 6.4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2833,7 +2865,8 @@
               "fit": {
                 "verdict": "wont-fit",
                 "minVramGb": 152,
-                "message": "Requires 152 GiB (estimate), you have 64 GiB"
+                "freeMemoryNeededGb": 157.3,
+                "message": "Never loads here (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2846,9 +2879,10 @@
               "modelId": "qwen3-coder-next-q4_k_m",
               "existing": null,
               "fit": {
-                "verdict": "fits",
+                "verdict": "wont-fit",
                 "minVramGb": 48,
-                "message": "Leaves 16.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 52.1,
+                "message": "Never loads here (estimate)"
               },
               "start": null,
               "annotation": {
@@ -2893,9 +2927,10 @@
               "modelId": "qwen3-coder-next-q5_0",
               "existing": null,
               "fit": {
-                "verdict": "tight",
+                "verdict": "wont-fit",
                 "minVramGb": 54,
-                "message": "Leaves 10.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 58.3,
+                "message": "Never loads here (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2908,9 +2943,10 @@
               "modelId": "qwen3-coder-next-q5_k_m",
               "existing": null,
               "fit": {
-                "verdict": "tight",
+                "verdict": "wont-fit",
                 "minVramGb": 56,
-                "message": "Leaves 8.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 59.9,
+                "message": "Never loads here (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2925,7 +2961,8 @@
               "fit": {
                 "verdict": "wont-fit",
                 "minVramGb": 64,
-                "message": "Requires 64 GiB (estimate), you have 64 GiB"
+                "freeMemoryNeededGb": 68.1,
+                "message": "Never loads here (estimate)"
               },
               "start": null,
               "annotation": null
@@ -2940,7 +2977,8 @@
               "fit": {
                 "verdict": "wont-fit",
                 "minVramGb": 82,
-                "message": "Requires 82 GiB (estimate), you have 64 GiB"
+                "freeMemoryNeededGb": 86,
+                "message": "Never loads here (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3003,7 +3041,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 21,
-                "message": "Leaves 43.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 22.1,
+                "message": "Fits, needs 22.1 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3018,7 +3057,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 10,
-                "message": "Leaves 54.0 GiB to spare (measured)"
+                "freeMemoryNeededGb": 11.3,
+                "message": "Fits, needs 11.3 of 64 GiB free (measured)"
               },
               "start": null,
               "annotation": {
@@ -3068,7 +3108,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 13,
-                "message": "Leaves 51.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 14.2,
+                "message": "Fits, needs 14.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3134,7 +3175,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 3.9,
+                "message": "Fits, needs 3.9 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3149,7 +3191,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4,
+                "message": "Fits, needs 4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
@@ -3174,7 +3217,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4,
+                "message": "Fits, needs 4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3189,7 +3233,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 3.9,
+                "message": "Fits, needs 3.9 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3204,7 +3249,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4,
+                "message": "Fits, needs 4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
@@ -3229,7 +3275,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4,
+                "message": "Fits, needs 4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3244,7 +3291,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 5,
-                "message": "Leaves 59.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 7.4,
+                "message": "Fits, needs 7.4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3259,7 +3307,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.6,
+                "message": "Fits, needs 5.6 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3274,7 +3323,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 6.1,
+                "message": "Fits, needs 6.1 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3289,7 +3339,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 5,
-                "message": "Leaves 59.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 7.4,
+                "message": "Fits, needs 7.4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3304,7 +3355,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.6,
+                "message": "Fits, needs 5.6 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3319,7 +3371,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4.6,
+                "message": "Fits, needs 4.6 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
@@ -3344,7 +3397,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4.9,
+                "message": "Fits, needs 4.9 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3359,7 +3413,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (measured)"
+                "freeMemoryNeededGb": 5.2,
+                "message": "Fits, needs 5.2 of 64 GiB free (measured)"
               },
               "start": null,
               "annotation": {
@@ -3395,7 +3450,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 5,
-                "message": "Leaves 59.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 7.4,
+                "message": "Fits, needs 7.4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3410,7 +3466,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4.8,
+                "message": "Fits, needs 4.8 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3425,7 +3482,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.1,
+                "message": "Fits, needs 5.1 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
@@ -3450,7 +3508,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.7,
+                "message": "Fits, needs 5.7 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3465,7 +3524,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4.8,
+                "message": "Fits, needs 4.8 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3480,7 +3540,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.1,
+                "message": "Fits, needs 5.1 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3495,7 +3556,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 5.7,
+                "message": "Fits, needs 5.7 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3510,7 +3572,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4.2,
+                "message": "Fits, needs 4.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3525,7 +3588,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4.3,
+                "message": "Fits, needs 4.3 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
@@ -3550,7 +3614,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4.5,
+                "message": "Fits, needs 4.5 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3565,7 +3630,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4.2,
+                "message": "Fits, needs 4.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3580,7 +3646,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4.3,
+                "message": "Fits, needs 4.3 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3595,7 +3662,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 4.5,
+                "message": "Fits, needs 4.5 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3610,7 +3678,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 3.9,
+                "message": "Fits, needs 3.9 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3625,7 +3694,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 3.9,
+                "message": "Fits, needs 3.9 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
@@ -3650,7 +3720,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 3.9,
+                "message": "Fits, needs 3.9 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3665,7 +3736,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 3.9,
+                "message": "Fits, needs 3.9 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3680,7 +3752,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (feed)"
+                "freeMemoryNeededGb": 3.6,
+                "message": "Fits, needs 3.6 of 64 GiB free (feed)"
               },
               "start": null,
               "annotation": {
@@ -3716,7 +3789,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 1,
-                "message": "Leaves 63.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 3.9,
+                "message": "Fits, needs 3.9 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3801,7 +3875,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 2,
-                "message": "Leaves 62.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 8.2,
+                "message": "Fits, needs 8.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
@@ -3826,7 +3901,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 3,
-                "message": "Leaves 61.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 7,
+                "message": "Fits, needs 7 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3867,7 +3943,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 15,
-                "message": "Leaves 49.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 17.7,
+                "message": "Fits, needs 17.7 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
@@ -3918,7 +3995,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 39,
-                "message": "Leaves 25.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 42.1,
+                "message": "Fits, needs 42.1 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3945,7 +4023,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 15,
-                "message": "Leaves 49.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 17.9,
+                "message": "Fits, needs 17.9 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -3972,7 +4051,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 5,
-                "message": "Leaves 59.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 7.4,
+                "message": "Fits, needs 7.4 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
@@ -4054,7 +4134,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 15,
-                "message": "Leaves 49.0 GiB to spare (estimate)"
+                "freeMemoryNeededGb": 17.9,
+                "message": "Fits, needs 17.9 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": null
@@ -4252,7 +4333,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 14,
-                  "message": "Leaves 50.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 17.7,
+                  "message": "Fits, needs 17.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4267,7 +4349,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 16,
-                  "message": "Leaves 48.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 20,
+                  "message": "Fits, needs 20 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4282,7 +4365,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 19,
-                  "message": "Leaves 45.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 22.3,
+                  "message": "Fits, needs 22.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4295,9 +4379,10 @@
                 "modelId": "qwen3.8-27b-turbofcfusion-735-882-here-uncen-neo-coder-max-q4_k_m",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 20,
-                  "message": "Leaves 44.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 23.7,
+                  "message": "Tight fit, needs 23.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4312,7 +4397,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 19,
-                  "message": "Leaves 45.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 22.8,
+                  "message": "Fits, needs 22.8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4325,9 +4411,10 @@
                 "modelId": "qwen3.8-27b-turbofcfusion-735-882-here-uncen-neo-coder-max-q5_k_m",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 23,
-                  "message": "Leaves 41.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 26.2,
+                  "message": "Tight fit, needs 26.2 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4340,9 +4427,10 @@
                 "modelId": "qwen3.8-27b-turbofcfusion-735-882-here-uncen-neo-coder-max-q5_k_s",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 22,
-                  "message": "Leaves 42.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 25.6,
+                  "message": "Tight fit, needs 25.6 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4357,7 +4445,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 25,
-                  "message": "Leaves 39.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 28.8,
+                  "message": "Fits, needs 28.8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4370,9 +4459,10 @@
                 "modelId": "qwen3.8-27b-turbofcfusion-735-882-here-uncen-neo-coder-max-q8_0",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 31,
-                  "message": "Leaves 33.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 34.6,
+                  "message": "Tight fit, needs 34.6 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4408,9 +4498,10 @@
                 "modelId": "qwen3-coder-30b-a3b-instruct-bf16",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
+                  "verdict": "wont-fit",
                   "minVramGb": 59,
-                  "message": "Leaves 5.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 62,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4423,9 +4514,10 @@
                 "modelId": "qwen3-coder-30b-a3b-instruct-iq4_nl",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 19,
-                  "message": "Leaves 45.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 22.2,
+                  "message": "Tight fit, needs 22.2 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4440,7 +4532,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 18,
-                  "message": "Leaves 46.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 21.3,
+                  "message": "Fits, needs 21.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4455,7 +4548,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 13,
-                  "message": "Leaves 51.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 16.6,
+                  "message": "Fits, needs 16.6 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4470,7 +4564,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 13,
-                  "message": "Leaves 51.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 16.6,
+                  "message": "Fits, needs 16.6 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4485,7 +4580,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 16,
-                  "message": "Leaves 48.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 19.8,
+                  "message": "Fits, needs 19.8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4500,7 +4596,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 15,
-                  "message": "Leaves 49.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 18.5,
+                  "message": "Fits, needs 18.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4513,9 +4610,10 @@
                 "modelId": "qwen3-coder-30b-a3b-instruct-q4_0",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 19,
-                  "message": "Leaves 45.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 22.3,
+                  "message": "Tight fit, needs 22.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4528,9 +4626,10 @@
                 "modelId": "qwen3-coder-30b-a3b-instruct-q4_1",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 20,
-                  "message": "Leaves 44.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 23.9,
+                  "message": "Tight fit, needs 23.9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4543,9 +4642,10 @@
                 "modelId": "qwen3-coder-30b-a3b-instruct-q4_k_m",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 20,
-                  "message": "Leaves 44.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 23.4,
+                  "message": "Tight fit, needs 23.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4558,9 +4658,10 @@
                 "modelId": "qwen3-coder-30b-a3b-instruct-q4_k_s",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 19,
-                  "message": "Leaves 45.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 22.3,
+                  "message": "Tight fit, needs 22.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4575,7 +4676,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 23,
-                  "message": "Leaves 41.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 26.3,
+                  "message": "Fits, needs 26.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4590,7 +4692,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 22,
-                  "message": "Leaves 42.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 25.7,
+                  "message": "Fits, needs 25.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4605,7 +4708,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 26,
-                  "message": "Leaves 38.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 29.4,
+                  "message": "Fits, needs 29.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4620,7 +4724,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 33,
-                  "message": "Leaves 31.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 36.3,
+                  "message": "Fits, needs 36.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4635,7 +4740,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 11,
-                  "message": "Leaves 53.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 15,
+                  "message": "Fits, needs 15 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4650,7 +4756,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 11,
-                  "message": "Leaves 53.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 14.4,
+                  "message": "Fits, needs 14.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4665,7 +4772,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 12,
-                  "message": "Leaves 52.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 16.2,
+                  "message": "Fits, needs 16.2 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4680,7 +4788,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 12,
-                  "message": "Leaves 52.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 15.7,
+                  "message": "Fits, needs 15.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4695,7 +4804,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 14,
-                  "message": "Leaves 50.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 18,
+                  "message": "Fits, needs 18 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4710,7 +4820,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 13,
-                  "message": "Leaves 51.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 17.1,
+                  "message": "Fits, needs 17.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4725,7 +4836,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 15,
-                  "message": "Leaves 49.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 18.9,
+                  "message": "Fits, needs 18.9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4738,9 +4850,10 @@
                 "modelId": "qwen3-coder-30b-a3b-instruct-ud-q4_k_xl",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 19,
-                  "message": "Leaves 45.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 22.5,
+                  "message": "Tight fit, needs 22.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4755,7 +4868,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 23,
-                  "message": "Leaves 41.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 26.3,
+                  "message": "Fits, needs 26.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4768,9 +4882,10 @@
                 "modelId": "qwen3-coder-30b-a3b-instruct-ud-q6_k_xl",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 27,
-                  "message": "Leaves 37.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 30.6,
+                  "message": "Tight fit, needs 30.6 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4783,9 +4898,10 @@
                 "modelId": "qwen3-coder-30b-a3b-instruct-ud-q8_k_xl",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 36,
-                  "message": "Leaves 28.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 39.6,
+                  "message": "Tight fit, needs 39.6 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4800,7 +4916,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 10,
-                  "message": "Leaves 54.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 13.5,
+                  "message": "Fits, needs 13.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4836,9 +4953,10 @@
                 "modelId": "qwen3.8-flash-next-gsq-rco-iq1_m",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
+                  "verdict": "wont-fit",
                   "minVramGb": 58,
-                  "message": "Leaves 6.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 62.5,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4876,7 +4994,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 15,
-                  "message": "Leaves 49.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 19.1,
+                  "message": "Fits, needs 19.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4891,7 +5010,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 19,
-                  "message": "Leaves 45.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 22.9,
+                  "message": "Fits, needs 22.9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4904,9 +5024,10 @@
                 "modelId": "qwen3.8-27b-coder390-efficientthink-q4lynnstyle-q8mtp",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 21,
-                  "message": "Leaves 43.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 25,
+                  "message": "Tight fit, needs 25 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4944,7 +5065,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 16,
-                  "message": "Leaves 48.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 19.4,
+                  "message": "Fits, needs 19.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4959,7 +5081,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 16,
-                  "message": "Leaves 48.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 19.4,
+                  "message": "Fits, needs 19.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4974,7 +5097,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 8,
+                  "message": "Fits, needs 8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -4989,7 +5113,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 8.7,
+                  "message": "Fits, needs 8.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5004,7 +5129,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.3,
+                  "message": "Fits, needs 9.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5019,7 +5145,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.3,
+                  "message": "Fits, needs 9.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5034,7 +5161,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.5,
+                  "message": "Fits, needs 9.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5049,7 +5177,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.5,
+                  "message": "Fits, needs 9.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5064,7 +5193,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 7,
-                  "message": "Leaves 57.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 10.1,
+                  "message": "Fits, needs 10.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5079,7 +5209,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 7,
-                  "message": "Leaves 57.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 10.3,
+                  "message": "Fits, needs 10.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5094,7 +5225,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 7,
-                  "message": "Leaves 57.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 10.3,
+                  "message": "Fits, needs 10.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5109,7 +5241,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 8,
-                  "message": "Leaves 56.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 11,
+                  "message": "Fits, needs 11 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5124,7 +5257,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 8,
-                  "message": "Leaves 56.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 11,
+                  "message": "Fits, needs 11 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5139,7 +5273,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 9,
-                  "message": "Leaves 55.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 12.7,
+                  "message": "Fits, needs 12.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5154,7 +5289,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 9,
-                  "message": "Leaves 55.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 12.7,
+                  "message": "Fits, needs 12.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5192,7 +5328,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 2,
-                  "message": "Leaves 62.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 5.4,
+                  "message": "Fits, needs 5.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5207,7 +5344,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 5.5,
+                  "message": "Fits, needs 5.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5222,7 +5360,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 5.7,
+                  "message": "Fits, needs 5.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5237,7 +5376,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 5.7,
+                  "message": "Fits, needs 5.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5252,7 +5392,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 5.8,
+                  "message": "Fits, needs 5.8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5267,7 +5408,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 5.9,
+                  "message": "Fits, needs 5.9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5282,7 +5424,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 6,
+                  "message": "Fits, needs 6 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5297,7 +5440,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 6.4,
+                  "message": "Fits, needs 6.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5335,7 +5479,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 15,
-                  "message": "Leaves 49.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 19.1,
+                  "message": "Fits, needs 19.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5350,7 +5495,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 19,
-                  "message": "Leaves 45.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 22.9,
+                  "message": "Fits, needs 22.9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5363,9 +5509,10 @@
                 "modelId": "qwen3.8-27b-coder390-efficientthink-q4lynnstyle-q8mtp",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 21,
-                  "message": "Leaves 43.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 25,
+                  "message": "Tight fit, needs 25 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5403,7 +5550,8 @@
                 "fit": {
                   "verdict": "wont-fit",
                   "minVramGb": 151,
-                  "message": "Requires 151 GiB (estimate), you have 64 GiB"
+                  "freeMemoryNeededGb": 155.5,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5416,9 +5564,10 @@
                 "modelId": "qwen3-coder-next-q4_1",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
+                  "verdict": "wont-fit",
                   "minVramGb": 50,
-                  "message": "Leaves 14.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 53.7,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5431,9 +5580,10 @@
                 "modelId": "qwen3-coder-next-q5_k_m",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
+                  "verdict": "wont-fit",
                   "minVramGb": 56,
-                  "message": "Leaves 8.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 60,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5446,9 +5596,10 @@
                 "modelId": "qwen3-coder-next-q5_k_s",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
+                  "verdict": "wont-fit",
                   "minVramGb": 54,
-                  "message": "Leaves 10.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 58.5,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5463,7 +5614,8 @@
                 "fit": {
                   "verdict": "wont-fit",
                   "minVramGb": 64,
-                  "message": "Requires 64 GiB (estimate), you have 64 GiB"
+                  "freeMemoryNeededGb": 68.1,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5478,7 +5630,8 @@
                 "fit": {
                   "verdict": "wont-fit",
                   "minVramGb": 82,
-                  "message": "Requires 82 GiB (estimate), you have 64 GiB"
+                  "freeMemoryNeededGb": 86,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5493,7 +5646,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 45,
-                  "message": "Leaves 19.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 49,
+                  "message": "Fits, needs 49 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5508,7 +5662,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 43,
-                  "message": "Leaves 21.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 46.7,
+                  "message": "Fits, needs 46.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5521,9 +5676,10 @@
                 "modelId": "qwen3-coder-next-mxfp4_moe",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "wont-fit",
                   "minVramGb": 48,
-                  "message": "Leaves 16.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 51.8,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5538,7 +5694,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 30,
-                  "message": "Leaves 34.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 33.8,
+                  "message": "Fits, needs 33.8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5553,7 +5710,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 30,
-                  "message": "Leaves 34.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 33.8,
+                  "message": "Fits, needs 33.8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5568,7 +5726,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 38,
-                  "message": "Leaves 26.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 42.5,
+                  "message": "Fits, needs 42.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5583,7 +5742,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 35,
-                  "message": "Leaves 29.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 38.9,
+                  "message": "Fits, needs 38.9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5598,7 +5758,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 45,
-                  "message": "Leaves 19.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 49.3,
+                  "message": "Fits, needs 49.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5611,9 +5772,10 @@
                 "modelId": "qwen3-coder-next-q4_k_m",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "wont-fit",
                   "minVramGb": 48,
-                  "message": "Leaves 16.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 52.3,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5628,7 +5790,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 45,
-                  "message": "Leaves 19.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 49.4,
+                  "message": "Fits, needs 49.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5643,7 +5806,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 23,
-                  "message": "Leaves 41.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 26.5,
+                  "message": "Fits, needs 26.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5658,7 +5822,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 23,
-                  "message": "Leaves 41.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 26.3,
+                  "message": "Fits, needs 26.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5673,7 +5838,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 26,
-                  "message": "Leaves 38.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 29.6,
+                  "message": "Fits, needs 29.6 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5688,7 +5854,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 24,
-                  "message": "Leaves 40.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 28,
+                  "message": "Fits, needs 28 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5703,7 +5870,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 30,
-                  "message": "Leaves 34.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 34.2,
+                  "message": "Fits, needs 34.2 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5718,7 +5886,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 29,
-                  "message": "Leaves 35.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 33,
+                  "message": "Fits, needs 33 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5733,7 +5902,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 39,
-                  "message": "Leaves 25.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 43.4,
+                  "message": "Fits, needs 43.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5748,7 +5918,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 39,
-                  "message": "Leaves 25.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 42.6,
+                  "message": "Fits, needs 42.6 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5763,7 +5934,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 27,
-                  "message": "Leaves 37.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 31.4,
+                  "message": "Fits, needs 31.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5778,7 +5950,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 36,
-                  "message": "Leaves 28.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 40.2,
+                  "message": "Fits, needs 40.2 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5793,7 +5966,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 34,
-                  "message": "Leaves 30.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 37.7,
+                  "message": "Fits, needs 37.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5808,7 +5982,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 37,
-                  "message": "Leaves 27.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 40.5,
+                  "message": "Fits, needs 40.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5821,9 +5996,10 @@
                 "modelId": "qwen3-coder-next-ud-q4_k_m",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
+                  "verdict": "wont-fit",
                   "minVramGb": 49,
-                  "message": "Leaves 15.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 53,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5838,7 +6014,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 46,
-                  "message": "Leaves 18.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 49.9,
+                  "message": "Fits, needs 49.9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5851,9 +6028,10 @@
                 "modelId": "qwen3-coder-next-ud-q4_k_xl",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
+                  "verdict": "wont-fit",
                   "minVramGb": 49,
-                  "message": "Leaves 15.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 53.3,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5868,7 +6046,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 20,
-                  "message": "Leaves 44.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 23.8,
+                  "message": "Fits, needs 23.8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5881,9 +6060,10 @@
                 "modelId": "qwen3-coder-next-ud-q5_k_m",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
+                  "verdict": "wont-fit",
                   "minVramGb": 58,
-                  "message": "Leaves 6.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 62.3,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5896,9 +6076,10 @@
                 "modelId": "qwen3-coder-next-ud-q5_k_s",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
+                  "verdict": "wont-fit",
                   "minVramGb": 55,
-                  "message": "Leaves 9.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 59.2,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5911,9 +6092,10 @@
                 "modelId": "qwen3-coder-next-ud-q5_k_xl",
                 "existing": null,
                 "fit": {
-                  "verdict": "tight",
+                  "verdict": "wont-fit",
                   "minVramGb": 58,
-                  "message": "Leaves 6.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 62.8,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5928,7 +6110,8 @@
                 "fit": {
                   "verdict": "wont-fit",
                   "minVramGb": 64,
-                  "message": "Requires 64 GiB (estimate), you have 64 GiB"
+                  "freeMemoryNeededGb": 68.3,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5943,7 +6126,8 @@
                 "fit": {
                   "verdict": "wont-fit",
                   "minVramGb": 71,
-                  "message": "Requires 71 GiB (estimate), you have 64 GiB"
+                  "freeMemoryNeededGb": 75.6,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5958,7 +6142,8 @@
                 "fit": {
                   "verdict": "wont-fit",
                   "minVramGb": 84,
-                  "message": "Requires 84 GiB (estimate), you have 64 GiB"
+                  "freeMemoryNeededGb": 88.2,
+                  "message": "Never loads here (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -5994,9 +6179,10 @@
                 "modelId": "qwen2.5-coder-14b-instruct-fp16",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 30,
-                  "message": "Leaves 34.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 33.1,
+                  "message": "Tight fit, needs 33.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6009,9 +6195,10 @@
                 "modelId": "qwen2.5-coder-14b-instruct-fp16",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 30,
-                  "message": "Leaves 34.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 33.1,
+                  "message": "Tight fit, needs 33.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6026,7 +6213,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 7,
-                  "message": "Leaves 57.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 10.9,
+                  "message": "Fits, needs 10.9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6041,7 +6229,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 9,
-                  "message": "Leaves 55.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 12.4,
+                  "message": "Fits, needs 12.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6056,7 +6245,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 10,
-                  "message": "Leaves 54.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 13.5,
+                  "message": "Fits, needs 13.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6071,7 +6261,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 10,
-                  "message": "Leaves 54.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 13.9,
+                  "message": "Fits, needs 13.9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6086,7 +6277,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 10,
-                  "message": "Leaves 54.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 13.9,
+                  "message": "Fits, needs 13.9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6101,7 +6293,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 12,
-                  "message": "Leaves 52.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 15.1,
+                  "message": "Fits, needs 15.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6116,7 +6309,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 12,
-                  "message": "Leaves 52.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 15.1,
+                  "message": "Fits, needs 15.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6131,7 +6325,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 12,
-                  "message": "Leaves 52.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 15.3,
+                  "message": "Fits, needs 15.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6146,7 +6341,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 12,
-                  "message": "Leaves 52.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 15.3,
+                  "message": "Fits, needs 15.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6161,7 +6357,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 13,
-                  "message": "Leaves 51.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 16.8,
+                  "message": "Fits, needs 16.8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6176,7 +6373,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 13,
-                  "message": "Leaves 51.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 16.8,
+                  "message": "Fits, needs 16.8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6191,7 +6389,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 17,
-                  "message": "Leaves 47.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 20.2,
+                  "message": "Fits, needs 20.2 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6206,7 +6405,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 17,
-                  "message": "Leaves 47.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 20.2,
+                  "message": "Fits, needs 20.2 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6244,7 +6444,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 8,
-                  "message": "Leaves 56.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 11.2,
+                  "message": "Fits, needs 11.2 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6259,7 +6460,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 6.1,
+                  "message": "Fits, needs 6.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6274,7 +6476,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 3,
-                  "message": "Leaves 61.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 6.5,
+                  "message": "Fits, needs 6.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6289,7 +6492,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 4,
-                  "message": "Leaves 60.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 6.7,
+                  "message": "Fits, needs 6.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6304,7 +6508,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 4,
-                  "message": "Leaves 60.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 6.8,
+                  "message": "Fits, needs 6.8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6319,7 +6524,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 4,
-                  "message": "Leaves 60.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 7.1,
+                  "message": "Fits, needs 7.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6334,7 +6540,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 4,
-                  "message": "Leaves 60.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 7.1,
+                  "message": "Fits, needs 7.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6349,7 +6556,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 4,
-                  "message": "Leaves 60.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 7.5,
+                  "message": "Fits, needs 7.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6364,7 +6572,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 8.2,
+                  "message": "Fits, needs 8.2 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6402,7 +6611,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 16,
-                  "message": "Leaves 48.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 19.7,
+                  "message": "Fits, needs 19.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6415,9 +6625,10 @@
                 "modelId": "qwen3-coder-30b-a3b-instruct-q4_k_m",
                 "existing": null,
                 "fit": {
-                  "verdict": "fits",
+                  "verdict": "tight",
                   "minVramGb": 20,
-                  "message": "Leaves 44.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 23.4,
+                  "message": "Tight fit, needs 23.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6432,7 +6643,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 26,
-                  "message": "Leaves 38.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 29.5,
+                  "message": "Fits, needs 29.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6447,7 +6659,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 33,
-                  "message": "Leaves 31.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 36.3,
+                  "message": "Fits, needs 36.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6485,7 +6698,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 7.8,
+                  "message": "Fits, needs 7.8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6500,7 +6714,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 8.5,
+                  "message": "Fits, needs 8.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6515,7 +6730,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 8.3,
+                  "message": "Fits, needs 8.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6530,7 +6746,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.1,
+                  "message": "Fits, needs 9.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6545,7 +6762,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 8,
+                  "message": "Fits, needs 8 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6560,7 +6778,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 8.5,
+                  "message": "Fits, needs 8.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6575,7 +6794,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9,
+                  "message": "Fits, needs 9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6590,7 +6810,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 8.7,
+                  "message": "Fits, needs 8.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6605,7 +6826,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 5,
-                  "message": "Leaves 59.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 8.4,
+                  "message": "Fits, needs 8.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6620,7 +6842,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.4,
+                  "message": "Fits, needs 9.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6635,7 +6858,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.3,
+                  "message": "Fits, needs 9.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6650,7 +6874,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.3,
+                  "message": "Fits, needs 9.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6665,7 +6890,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.3,
+                  "message": "Fits, needs 9.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6680,7 +6906,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.3,
+                  "message": "Fits, needs 9.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6695,7 +6922,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 7,
-                  "message": "Leaves 57.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.9,
+                  "message": "Fits, needs 9.9 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6710,7 +6938,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.5,
+                  "message": "Fits, needs 9.5 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6725,7 +6954,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 6,
-                  "message": "Leaves 58.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 9.3,
+                  "message": "Fits, needs 9.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6740,7 +6970,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 7,
-                  "message": "Leaves 57.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 10.6,
+                  "message": "Fits, needs 10.6 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6755,7 +6986,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 7,
-                  "message": "Leaves 57.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 10.3,
+                  "message": "Fits, needs 10.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6770,7 +7002,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 7,
-                  "message": "Leaves 57.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 10.1,
+                  "message": "Fits, needs 10.1 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6785,7 +7018,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 8,
-                  "message": "Leaves 56.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 11,
+                  "message": "Fits, needs 11 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6800,7 +7034,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 8,
-                  "message": "Leaves 56.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 11.3,
+                  "message": "Fits, needs 11.3 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6815,7 +7050,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 9,
-                  "message": "Leaves 55.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 12.7,
+                  "message": "Fits, needs 12.7 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null
@@ -6830,7 +7066,8 @@
                 "fit": {
                   "verdict": "fits",
                   "minVramGb": 16,
-                  "message": "Leaves 48.0 GiB to spare (estimate)"
+                  "freeMemoryNeededGb": 19.4,
+                  "message": "Fits, needs 19.4 of 64 GiB free (estimate)"
                 },
                 "start": null,
                 "annotation": null

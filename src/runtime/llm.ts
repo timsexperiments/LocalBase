@@ -485,6 +485,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     admissionDemand: planner.admissionDemand,
     previewPlacement,
     nextLoadBytes,
+    chatSettings: () => planner.chatSettings(),
     fitsNow,
     previewAdmission,
     defaultModel,

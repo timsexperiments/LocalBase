@@ -35,7 +35,12 @@ export const MEMORY_FIGURE_LABELS: Labels = {
   feed: "Measured (catalog feed)",
   observed: "Seen on this machine"
 }
-export const FIT_LABELS: Labels = { fits: "Fits", tight: "Tight fit", "wont-fit": "Won't fit" }
+export const FIT_LABELS: Labels = {
+  fits: "Fits",
+  tight: "Tight fit",
+  unlikely: "Unlikely to load",
+  "wont-fit": "Never loads here"
+}
 export const SOURCE_LABELS: Labels = {
   declared: "Listed in the catalog",
   detected: "Found in the installed files",
@@ -122,10 +127,12 @@ const atoi = (s: string): number | undefined => {
 
 const round1 = (v: number): string => String(goRound(v * 10) / 10)
 
-/** The fit with the memory left over, or how far short it falls. */
-export const describeFit = (verdict: string, systemGb: number, headroom: number): string => {
-  const spare = headroom < 0 ? round1(-headroom) + " GiB short" : round1(headroom) + " GiB to spare"
-  return `${label(FIT_LABELS, verdict)}, ${spare} of ${round1(systemGb)} GiB`
+/** The fit, with the free memory the model needs before it loads. */
+export const describeFit = (verdict: string, freeNeededGb: number, systemGb: number): string => {
+  const words = label(FIT_LABELS, verdict)
+  return verdict === "wont-fit" || verdict === "unknown"
+    ? words
+    : `${words}, needs ${round1(freeNeededGb)} of ${round1(systemGb)} GiB free`
 }
 
 const SENTENCE_END = /[.!?]$/
@@ -236,7 +243,7 @@ export const detailLines = (
     lines.push(`  Seen on this machine: ${formatGiB(p.peakBytes)} with ${describeLaunchShape(p.launchShape)}, ${day}`)
   }
   if (mem.source === "observed") lines.push(`  Clear these:    local-base models forget-peaks ${m.id}`)
-  lines.push("  This machine:   " + describeFit(mem.fit.verdict, mem.fit.systemMemoryGb, mem.fit.headroomGb))
+  lines.push("  This machine:   " + describeFit(mem.fit.verdict, mem.fit.freeMemoryNeededGb, mem.fit.systemMemoryGb))
   lines.push("  Note:           " + PLANNING_MINIMUM_NOTE)
   if (c.feedAnnotation !== null) lines.push("", ...feedAnnotationLines(c.feedAnnotation))
   return lines

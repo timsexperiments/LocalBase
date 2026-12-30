@@ -108,14 +108,15 @@ export const makeGateway = Effect.fnUntraced(function* (input: GatewayInput) {
   // before the listener opens, so no request finds it unset.
   let server: Server | undefined
   const processes = yield* spawner
+  const gpu = memory.topology().unified
+    ? undefined
+    : Effect.map(hostGpus(memory.host, processes), (gpus) => plannedGpu(gpus))
   const ui = makeUI({
     store,
     catalog,
     llm,
     memory,
-    gpu: memory.topology().unified
-      ? undefined
-      : Effect.map(hostGpus(memory.host, processes), (gpus) => plannedGpu(gpus)),
+    gpu,
     noAuth,
     rootDir: root.dir,
     principal: (ar) =>
@@ -154,6 +155,7 @@ export const makeGateway = Effect.fnUntraced(function* (input: GatewayInput) {
     runMemoryLimit: options.runMemoryLimit,
     runsMemoryLimit: options.runsMemoryLimit,
     memory,
+    gpu,
     browser,
     library,
     voices,

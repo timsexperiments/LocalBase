@@ -6,6 +6,8 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { loadRoot } from "../catalog/feed.ts"
 import { decodeStrict, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
+import { LOAD_DEFAULTS } from "../conf/conf.ts"
+import { thisMachine } from "../runtime/thisMachine.ts"
 import { type Env, hostFor, machineOf, openEnv } from "./env.ts"
 import { readEnv } from "./readenv.ts"
 import { userEntryPath } from "../catalog/user.ts"
@@ -75,7 +77,7 @@ const searchHub = (c: Ctx, kind: string, query: string, limit: number) =>
           yield* loadRoot(dir),
           kind,
           query,
-          machineOf({ host: yield* hostFor }),
+          yield* thisMachine(yield* hostFor, new root.Root(dir).runtimesDir, LOAD_DEFAULTS),
           limit,
           12,
           yield* thisDevice(new root.Root(dir))
@@ -264,7 +266,7 @@ const previewEntry = (c: Ctx, e: Env, resolved: Resolved) =>
     const start = yield* startFor(e, resolved)
     const path = yield* Effect.fromResult(userEntryPath(e.root.dir, entry.modelId))
     const model = yield* Effect.fromResult(decodeStrict(spec))
-    const fit = fitOf(e.catalog, spec, machineOf(e))
+    const fit = fitOf(e.catalog, spec, yield* machineOf(e))
     printEntry(c, entry, model, replaced ? "Would update" : "Would add", path, start)
     c.info`  Total files:   ${formatFileSize(totalArtifactBytes(model))} including companions`
     c.info`  Memory:        ${fit?.message ?? "unknown"}`

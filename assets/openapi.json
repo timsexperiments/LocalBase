@@ -1912,7 +1912,7 @@
           {
             "name": "fit",
             "in": "query",
-            "description": "Comma-separated verdicts: `fits`, `tight`, `wont-fit`.",
+            "description": "Comma-separated verdicts: `fits`, `tight` (only a smaller load fits, or one that uses memory kept for the computer), `unlikely` (it needs nearly all memory free), `wont-fit` (never loads here).",
             "schema": {"type": "string"}
           },
           {
@@ -5520,11 +5520,11 @@
                   "fit": {
                     "type": "object",
                     "properties": {
-                      "verdict": {"type": "string", "enum": ["fits", "tight", "wont-fit", "unknown"], "description": "`unknown` when what was seen of the model couldn't be read."},
+                      "verdict": {"type": "string", "enum": ["fits", "tight", "unlikely", "wont-fit", "unknown"], "description": "`unknown` when what was seen of the model couldn't be read."},
                       "systemMemoryGb": {"type": "integer"},
-                      "headroomGb": {"type": "number"}
+                      "freeMemoryNeededGb": {"type": "number", "description": "The free memory its smallest load needs. 0 when unknown."}
                     },
-                    "required": ["verdict", "systemMemoryGb", "headroomGb"]
+                    "required": ["verdict", "systemMemoryGb", "freeMemoryNeededGb"]
                   }
                 },
                 "required": [
@@ -6162,12 +6162,13 @@
                 "fit": {
                   "type": ["object", "null"],
                   "properties": {
-                    "verdict": {"type": "string", "enum": ["fits", "tight", "wont-fit"]},
+                    "verdict": {"type": "string", "enum": ["fits", "tight", "unlikely", "wont-fit"]},
                     "minVramGb": {"type": "integer"},
                     "gpuMemoryGb": {"type": "integer", "description": "What it needs of a GPU with memory of its own. Left out where memory is shared."},
+                    "freeMemoryNeededGb": {"type": "number", "description": "The free memory its smallest load needs."},
                     "message": {"type": "string"}
                   },
-                  "required": ["verdict", "minVramGb", "message"]
+                  "required": ["verdict", "minVramGb", "freeMemoryNeededGb", "message"]
                 },
                 "start": {
                   "type": ["object", "null"],
@@ -6918,10 +6919,11 @@
               "source": {"type": "string"},
               "launch_shape": {"type": "string"},
               "observed_peak_bytes": {"type": ["integer", "null"]},
-              "fit": {"type": "string"},
+              "fit": {"type": "string", "enum": ["fits", "tight", "unlikely", "wont-fit"]},
+              "free_memory_needed_gb": {"type": "number", "description": "The free memory its smallest load needs."},
               "system_memory_gb": {"type": "integer"}
             },
-            "required": ["min_vram_gb", "source", "launch_shape", "fit", "system_memory_gb"]
+            "required": ["min_vram_gb", "source", "launch_shape", "fit", "free_memory_needed_gb", "system_memory_gb"]
           },
           "capabilities": {
             "type": "array",

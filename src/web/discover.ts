@@ -124,6 +124,8 @@ interface FitView {
   readonly MinVramGB: number
   /** What it needs of a GPU with memory of its own; 0 when the computer has none. */
   readonly GPUMemoryGB: number
+  /** The free memory its smallest load needs. */
+  readonly FreeNeededGB: number
 }
 
 interface ChoiceData {
@@ -159,7 +161,12 @@ const choiceData = (v: unknown): ChoiceData => {
     Fit:
       fit === undefined
         ? undefined
-        : { Verdict: s(fit, "verdict"), MinVramGB: n(fit, "minVramGb"), GPUMemoryGB: n(fit, "gpuMemoryGb") },
+        : {
+            Verdict: s(fit, "verdict"),
+            MinVramGB: n(fit, "minVramGb"),
+            GPUMemoryGB: n(fit, "gpuMemoryGb"),
+            FreeNeededGB: n(fit, "freeMemoryNeededGb")
+          },
     Problem: problemOf(start),
     Annotation: annotationView(obj(v, "annotation"))
   }
@@ -343,7 +350,8 @@ const roomsFor = Effect.fnUntraced(function* (u: UI, previews: ReadonlyArray<Pre
   return rooms
 })
 
-const roomKey = (p: PreviewData | undefined, c: ChoiceData): string => `${p?.Kind} ${c.Fit?.MinVramGB}`
+const roomKey = (p: PreviewData | undefined, c: ChoiceData): string =>
+  `${p?.Kind} ${c.Fit?.Verdict} ${c.Fit?.MinVramGB} ${c.Fit?.FreeNeededGB}`
 
 /** The download part of a card, from a preview; `wanted` is the file or quantization a person asked for by name. */
 const files = (

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Models as people see them: recommended, projected onto this computer, searched and described. */
+import { loadable } from "../../src/memory/machine.ts"
+import { mac } from "../memory/memorytest.ts"
 import { expect, test } from "bun:test"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { IMAGE_SIZES } from "../../src/catalog/imageSizes.ts"
@@ -34,18 +36,18 @@ test("a model's tier is the catalog's own, or follows from its trust", () => {
 })
 
 test.each(["llm", "stt", "tts", "image"])("at most six %s models are recommended, all fitting, best first", (kind) => {
-  const machine = (totalGb: number) => ({ totalGb, unified: true })
-  const minimum = (s: Spec) => fitFor(s, machine(0), undefined, [], catalog.plannableFeedPeaks(s)).minVramGb
-  for (const vram of [4, 8, 24, 1000]) {
-    const picks = recommend(catalog, catalog.all(), kind, machine(vram))
+  const fit = (s: Spec, gib: number) => fitFor(s, mac(gib), undefined, [], catalog.plannableFeedPeaks(s))
+  const minimum = (s: Spec) => fit(s, 0).minVramGb
+  for (const gib of [8, 16, 24, 1000]) {
+    const picks = recommend(catalog, catalog.all(), kind, mac(gib))
     expect(picks.length).toBeLessThanOrEqual(6)
-    expect(picks.every((s) => s.kind === kind && minimum(s) <= vram)).toBe(true)
+    expect(picks.every((s) => s.kind === kind && loadable(fit(s, gib).fit))).toBe(true)
     const order = picks.map((s) => (kind === "llm" ? -minimum(s) : s.storageGb))
     expect(order).toEqual(order.toSorted((a, b) => a - b))
     if (kind === "llm") expect(picks.some((s) => s.llmRuntime !== undefined)).toBe(false)
   }
   const offered = catalog.all().filter((s) => s.kind === kind && s.llmRuntime === undefined)
-  expect(recommend(catalog, catalog.all(), kind, machine(1000))).toHaveLength(Math.min(offered.length, 6))
+  expect(recommend(catalog, catalog.all(), kind, mac(1000))).toHaveLength(Math.min(offered.length, 6))
 })
 
 test("a model is projected onto this computer, and a failed read of its measurements is told", async () => {
@@ -54,7 +56,7 @@ test("a model is projected onto this computer, and a failed read of its measurem
     store,
     rootDir: tempDir(),
     catalog,
-    memory: { totalGb: 64, unified: true },
+    memory: mac(64),
     cli: true,
     config: emptyConfig()
   }
@@ -86,7 +88,7 @@ test.each([
   const input = {
     rootDir: tempDir(),
     catalog,
-    memory: { totalGb: 64, unified: true },
+    memory: mac(64),
     cli: true,
     config: emptyConfig()
   }
@@ -145,8 +147,8 @@ test("sizes, counts and fits in words", () => {
     ...["Unknown size", "1 KB", "2 KB", "5.0 MB", "3.0 GB"]
   ])
   expect([1234567, -1000].map(thousands)).toEqual(["1,234,567", "-1,000"])
-  expect(describeFit("tight", 16, 2.25)).toBe("Tight fit, 2.3 GiB to spare of 16 GiB")
-  expect(describeFit("wont-fit", 16, -4)).toBe("Won't fit, 4 GiB short of 16 GiB")
+  expect(describeFit("tight", 6.6, 16)).toBe("Tight fit, needs 6.6 of 16 GiB free")
+  expect(describeFit("wont-fit", 14, 16)).toBe("Never loads here")
 })
 
 test.each([

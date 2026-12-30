@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Commands on a database that is busy, unreadable or missing. */
+import { mac } from "../memory/memorytest.ts"
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
@@ -78,6 +79,7 @@ test.each<[string, (e: Env) => Effect.Effect<unknown, unknown>]>([
     (e) =>
       cliFit(
         e,
+        mac(64),
         catalog.all().find((s) => primary(s)?.sha256)!
       )
   ],
