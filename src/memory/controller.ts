@@ -320,7 +320,7 @@ export class Controller {
     const req = this.projected(d)
     const { freed, resident, growth, ...counted } = this.ledger(releasing, measured, seen)
     // The loaded models may still grow to their plans, and must then leave at least what a tight load leaves.
-    const least = tightBytes(this.reserveBytes(), TIGHT_KEPT)
+    const least = this.leastFreeBytes()
     const grown = this.host.reportsPressure === true && least + growth > this.keptBytes(d)
     const kept = grown ? least : this.keptBytes(d)
     const pending = counted.pending + (grown ? growth : 0)
@@ -345,12 +345,11 @@ export class Controller {
     }
 
     // Can never fit, even on an idle host.
-    const leastFreeBytes = this.keptBytes({ ...d, tight: true })
     const limits = {
       unified: topo.unified,
       capacityBytes: topo.systemCapacity,
       gpuLimitBytes: topo.unified ? topo.gpuWorkingSetBytes : 0,
-      leastFreeBytes
+      leastFreeBytes: this.leastFreeBytes()
     }
     const never = refusedForGood(limits, d)
     if (never === "gpu") {
@@ -366,7 +365,7 @@ export class Controller {
     if (never === "memory") {
       return reject({
         reason: "system-memory",
-        availableBytes: Math.max(0, topo.systemCapacity - leastFreeBytes),
+        availableBytes: Math.max(0, topo.systemCapacity - limits.leastFreeBytes),
         permanent: true,
         capacityBytes: topo.systemCapacity
       })
