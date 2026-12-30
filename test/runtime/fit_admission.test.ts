@@ -33,7 +33,7 @@ import type { ObservedPeak } from "../../src/store/records.ts"
 import { failureOf, run } from "../effects.ts"
 import { newGGUF } from "../gguf/builder.ts"
 import { controllerOf, FakeHost, mac, pc } from "../memory/memorytest.ts"
-import { UNKNOWN_FAMILY } from "../../src/models/pictureFamily.ts"
+import { UNKNOWN_FAMILY } from "../../src/catalog/spec.ts"
 import { PICTURES, safetensorsHeader } from "../models/pictures.ts"
 import { tempDir } from "../tempDirs.ts"
 
@@ -129,7 +129,7 @@ const realLoads = (
   const planner = new LlmPlanner(
     { ...deps, ctxOverride: 0, modelFileOverride: "", portOverride: 0 },
     {
-      config: () => ({ ...emptyConfig(), ...LOAD_DEFAULTS }),
+      config: () => ({ ...emptyConfig(), ...m.chat }),
       device: () => Effect.succeed({ platform: platformOf(m) })
     }
   )
@@ -235,6 +235,23 @@ test.each(computers)("on %s, every catalog model's verdict is what its load meet
   }
   expect(compared).toBeGreaterThan(10)
 })
+
+test.each([
+  ["explicit", 4096],
+  ["explicit", 6144],
+  ["auto", 4096]
+])(
+  "a chat model asked for four requests in too little context loads as its verdict says (%s %d)",
+  async (ctxMode, ctxSize) => {
+    const chat = { ctxMode, ctxSize, parallel: "4" }
+    for (const [, c] of computers) {
+      const small = { ...c, m: { ...c.m, chat } }
+      for (const s of catalog.all().filter((s) => s.kind === "llm")) {
+        await agrees(small, s, await run(realLoads(s, small, [])), fitFor(s, small.m, undefined, [], []))
+      }
+    }
+  }
+)
 
 const HEADERS: Readonly<Record<string, Uint8Array>> = {
   "Stable-Diffusion": safetensorsHeader(PICTURES.sd1),

@@ -24,9 +24,6 @@ const FAMILIES = {
 } as const
 export type PictureArchitecture = keyof typeof FAMILIES
 
-/** What a model is given whose own file names none of these. No rule goes by this name. */
-export const UNKNOWN_FAMILY = "Unknown"
-
 /** The family of an architecture, "" for an unknown one. */
 export const pictureFamily = (a: PictureArchitecture | undefined): string => (a === undefined ? "" : FAMILIES[a])
 

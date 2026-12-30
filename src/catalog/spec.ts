@@ -274,8 +274,15 @@ export const specJson = (s: SpecFields): Record<string, unknown> => {
 
 // ---- what a spec says about itself
 
+/** The family of a picture model whose own file names none that LocalBase knows. No rule goes by this name. */
+export const UNKNOWN_FAMILY = "Unknown"
+
+/** The family as a name to show, or for an unknown one the model's own. */
+export const familyName = (s: SpecFields): string =>
+  s.family !== UNKNOWN_FAMILY ? s.family : s.displayName !== "" ? s.displayName : s.modelId
+
 /** The name shown: displayName, else family. */
-export const name = (s: SpecFields): string => (s.displayName !== "" ? s.displayName : s.family)
+export const name = (s: SpecFields): string => (s.displayName !== "" ? s.displayName : familyName(s))
 
 /** Whether an image model is one file with everything in it. */
 export const isImageCheckpoint = (s: Spec): boolean =>

@@ -335,7 +335,7 @@ const modelsAdd = (): Cmd => ({
         const id = c.string("id")
         if (c.has("id") && !validId(id)) return yield* inputf("id: use lowercase letters, digits, '.', '_' and '-'")
         const ref = yield* Effect.fromResult(parseReference(c.args[0] ?? ""))
-        const e = preview ? yield* readEnv(c.global.root, false) : yield* openEnv(c.global.root, c.stderr)
+        const e = preview ? yield* readEnv(c.global.root, true) : yield* openEnv(c.global.root, c.stderr)
         const resolved = yield* resolveEntry(e, ref, id, expected)
         return preview ? yield* previewEntry(c, e, resolved) : yield* addEntry(c, e, resolved)
       })

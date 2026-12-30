@@ -7,7 +7,7 @@
 import { Effect } from "effect"
 import { HttpServerRequest } from "effect/http"
 import { can, type Principal } from "../../auth/auth.ts"
-import { isDecision, isEmbedding, type Spec } from "../../catalog/spec.ts"
+import { familyName, isDecision, isEmbedding, type Spec } from "../../catalog/spec.ts"
 import type { Entry } from "../../library/library.ts"
 import { importTask } from "../../models/model.ts"
 import { fitJson } from "../../runtime/fit.ts"
@@ -99,7 +99,7 @@ const project = (
           fps: q.fps
         }
       }
-      if (spec.family !== "") m.name = spec.family
+      if (spec.family !== "") m.name = familyName(spec)
       m.architecture = { input_modalities: spec.inputModalities, output_modalities: spec.outputModalities }
       if (isEmbedding(spec)) m.architecture.output_modalities = ["embeddings"]
       else if (isDecision(spec)) m.architecture.output_modalities = ["decisions"]

@@ -694,6 +694,17 @@ describe("first run", () => {
     expect(app.api.changes).toEqual([])
     expectText((await install({ anyway: CHAT_MODEL })).body, ["Installing Recipe Model"])
     expect(app.api.changes).toHaveLength(1)
+    const tooSmall = new StepHost(2)
+    tooSmall.topology = () => ({ unified: true, systemCapacity: 4 * 2 ** 30, gpuWorkingSetBytes: 0 })
+    const never = async (demandSource: string) => {
+      const app = opened(tooSmall)
+      const refusal = { code: "insufficient_memory", permanent: true }
+      app.api.replies[`GET /_localbase/models/${CHAT_MODEL}/admission`] = { admitted: false, refusal, demandSource }
+      return (await app.post("/app/models/get/recipe", { modelId: CHAT_MODEL })).body
+    }
+    const won = ["It is too big for this computer.", "it won’t load on this computer"]
+    expectText(await never("derived"), won, ["may not load"])
+    expectText(await never("estimated"), ["By a guess from its size", "may not load"], won)
     const roomy = opened(new StepHost(50))
     expectText((await roomy.post("/app/models/get/recipe", { modelId: CHAT_MODEL })).body, ["Installing Recipe Model"])
   })

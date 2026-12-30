@@ -276,7 +276,7 @@ const modelsCatalog = (): Cmd => ({
 })
 
 const listCatalog = (query: URLSearchParams) =>
-  withReadEnv(false, (c, e) =>
+  withReadEnv(true, (c, e) =>
     Effect.gen(function* () {
       const machine = yield* machineOf(e)
       const { picked, listed } = yield* queryCatalog(e, machine, query)
@@ -305,7 +305,7 @@ const modelsRecommend = (): Cmd => ({
       Effect.gen(function* () {
         if (taskOptions.some((o) => c.has(o.name))) return yield* taskPlan(c)
         const kind = (yield* kindArg(c)) || "llm"
-        const e = yield* readEnv(c.global.root, false)
+        const e = yield* readEnv(c.global.root, true)
         const vram = yield* c.int("vram")
         if (vram !== undefined && vram <= 0) return yield* inputf("vram: must be a positive integer")
         const machine = yield* machineOf(e)

@@ -26,10 +26,10 @@ import { feedUrlProblem, MAX_FEED_ANNOTATIONS, parseAnnotations, parseUrl } from
 import { reservedIds } from "./builtin.ts"
 import { Catalog, loadLayers, type RemoteLayer } from "./catalog.ts"
 import { environment, valueOf } from "../conf/environment.ts"
-import { pictureFamily, pictureFileSays, UNKNOWN_FAMILY } from "../models/pictureFamily.ts"
+import { pictureFamily, pictureFileSays } from "../models/pictureFamily.ts"
 import { isObject } from "../shared/guards.ts"
 import { isStableDiffusion1 } from "./imageSizes.ts"
-import { isImageCheckpoint, primary, type Spec } from "./spec.ts"
+import { isImageCheckpoint, primary, type Spec, UNKNOWN_FAMILY } from "./spec.ts"
 
 export const FEED_FORMAT = "localbase-catalog-feed"
 export const FEED_SCHEMA_VERSION = 2

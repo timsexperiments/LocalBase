@@ -41,9 +41,15 @@ export const DEFAULT_KV_CACHE_TYPE = "q8_0"
 /** The resolved slot allocation. */
 export interface Parallel {
   slots: number
+  /** The setting, where the context has no room for that many. */
+  asked?: number
   isAuto: boolean
   contextPerSlot: number
 }
+
+/** The most slots that each get the least context from this much; one for a smaller context. */
+export const slotsWithin = (ctx: number): number =>
+  Math.max(1, Math.min(MAX_PARALLEL_SLOTS, Math.trunc(ctx / MIN_CONTEXT_PER_SLOT)))
 
 /** `kvGB`, when given, is the KV cache in GiB for s slots. */
 export const allocateParallel = (
@@ -53,16 +59,14 @@ export const allocateParallel = (
   ctx: number,
   kvGB?: (slots: number) => number
 ): Parallel | RuntimeError => {
-  if (ctx < MIN_CONTEXT_PER_SLOT) return failure(`context size must be at least ${MIN_CONTEXT_PER_SLOT} tokens`)
+  if (ctx < 1) return failure("context size must be at least 1 token")
   if (setting !== "auto") {
     const n = atoi(setting)
     if (n === undefined || n < 1 || n > MAX_PARALLEL_SLOTS) return failure(`invalid parallel slots ${quoted(setting)}`)
-    if (ctx < n * MIN_CONTEXT_PER_SLOT) {
-      return failure(`parallel slots ${n} require at least ${n * MIN_CONTEXT_PER_SLOT} total context tokens`)
-    }
-    return { slots: n, isAuto: false, contextPerSlot: Math.trunc(ctx / n) }
+    const slots = Math.min(n, slotsWithin(ctx))
+    return { slots, ...(slots < n ? { asked: n } : {}), isAuto: false, contextPerSlot: Math.trunc(ctx / slots) }
   }
-  const ctxSlots = Math.max(1, Math.min(MAX_PARALLEL_SLOTS, Math.trunc(ctx / MIN_CONTEXT_PER_SLOT)))
+  const ctxSlots = slotsWithin(ctx)
   if (memoryGB <= 0 || modelGB < 0) return { slots: 1, isAuto: true, contextPerSlot: ctx }
   const avail = memoryGB - modelGB - RESERVED_RUNTIME_GB
   let memSlots = 1
@@ -301,6 +305,11 @@ const contextBudget = (input: BudgetInput): ContextBudget => {
   if (decision && DECISION_CONTEXT_TOKENS * par.slots < window) {
     b.reasons.push(
       `Decision models evaluate a prompt as one micro-batch, so each slot is capped at ${fmtInt(DECISION_CONTEXT_TOKENS)} tokens to bound the compute buffer.`
+    )
+  }
+  if (par.asked !== undefined) {
+    b.reasons.push(
+      `parallel = ${par.asked} needs ${fmtInt(par.asked * MIN_CONTEXT_PER_SLOT)} tokens of context, ${fmtInt(MIN_CONTEXT_PER_SLOT)} for each request; with ${fmtInt(window)}, ${par.slots} run${par.slots === 1 ? "s" : ""} at once.`
     )
   }
   const perSlot = contextPerSequence(ctxSize, par.slots)

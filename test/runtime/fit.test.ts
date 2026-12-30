@@ -105,6 +105,12 @@ test.each([8, 16, 24, 64])("what a model needs free on a Mac of %d GiB is what a
   }
 })
 
+test("a chat model that no request can load doesn't fit, whatever is free", () => {
+  const chat = { ...UNIFIED.chat, parallel: "9" }
+  expect(fitFor(hashed, UNIFIED, undefined, [], []).fit).toBe("fits")
+  expect(fitFor(hashed, { ...UNIFIED, chat }, undefined, [], []).fit).toBe("wont-fit")
+})
+
 test("a model's fit says when the peaks seen for it cannot be read", async () => {
   const dir = tempDir()
   const store = await openStore(dir)

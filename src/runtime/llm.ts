@@ -21,7 +21,7 @@ import { toSpec } from "../models/toSpec.ts"
 import { probeLlamaServer } from "./capabilities.ts"
 import { DefaultChooser, type DefaultChoice, NOT_INSTALLED } from "./defaultModel.ts"
 import { failure, ModelNotFoundError, NotInstalledError, type RuntimeFailure } from "./errors.ts"
-import { logAdmissionRejected, logSmallerLoad } from "./events.ts"
+import { logAdmissionRejected, logFewerSlots, logSmallerLoad } from "./events.ts"
 import { onPlannedGpu } from "./gpuPin.ts"
 import { Life } from "./life.ts"
 import { installEngine, llmCommand } from "./llmCommand.ts"
@@ -218,6 +218,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     const { plan, demand } = yield* chosenLoad(modelId, target, (p) => place(modelId, p, target))
     const intoReserve = d.memory.mayTakeReserve(demand)
     const running = current()?.modelId
+    const { asked, slots } = plan.parallel
     // Only a chat model becomes the active LLM: a decision or embedding request must not make the
     // next default a model that rejects chat.
     const activates = d.activate !== undefined && target?.imported !== true && isChat(modelId)
@@ -227,10 +228,11 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
       replaces: running ?? "",
       preflight: running === undefined ? undefined : switchPreflight(running, modelId),
       beforeStop: Effect.void,
-      afterStart: Effect.andThen(
-        plan.reduced || intoReserve ? logSmallerLoad("llm", modelId, plan.ctxSize, demand, intoReserve) : Effect.void,
-        activates ? d.activate!("llm", modelId) : Effect.void
-      )
+      afterStart: Effect.gen(function* () {
+        if (plan.reduced || intoReserve) yield* logSmallerLoad("llm", modelId, plan.ctxSize, demand, intoReserve)
+        if (asked !== undefined) yield* logFewerSlots(modelId, asked, slots, plan.ctxSize)
+        if (activates) yield* d.activate!("llm", modelId)
+      })
     }
   })
 

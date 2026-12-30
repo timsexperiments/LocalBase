@@ -13,6 +13,7 @@ import { installation } from "../catalog/download.ts"
 import {
   artifactSource,
   type Capability,
+  familyName,
   isDecision,
   isEmbedding,
   name,
@@ -347,7 +348,7 @@ export const project = Effect.fnUntraced(function* (input: Input, spec: Spec) {
     sizeBytes: a.expectedSizeBytes > 0 ? a.expectedSizeBytes : null
   }))
   const catalog: CatalogInfo = {
-    name: spec.family,
+    name: familyName(spec),
     displayName: name(spec),
     provider: spec.provider,
     source: spec.source,

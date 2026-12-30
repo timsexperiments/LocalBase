@@ -175,15 +175,23 @@ test("a Hub model is previewed without a root, and added only at the revision re
   expect(existsSync(added)).toBe(true)
 })
 
-test("a search preview judges the fit with the saved memory reserve", async () => {
+test("every command judges the fit with the saved memory reserve", async () => {
   fakeHub()
   const cli = (await box.root()).on(hostOf(32))
-  const verdict = async () => (await cli.json("models search demo --preview")).results[0].preview.choices[0].fit.verdict
-  expect(await verdict()).toBe("fits")
+  const id = "qwen3.5-4b-q4_k_m"
+  const listed = async (command: string) =>
+    (await cli.json(command)).models.find((m: { modelId: string }) => m.modelId === id)?.fitVerdict
+  const verdicts = async () => [
+    (await cli.json("models search demo --preview")).results[0].preview.choices[0].fit.verdict,
+    (await cli.json("models add hf:demo/example:q4_k_m --id mine --dry-run")).fit.verdict,
+    await listed("models catalog"),
+    await listed("models recommend")
+  ]
+  expect(await verdicts()).toEqual(["fits", "fits", "fits", "fits"])
   await cli.store((st) =>
     Effect.flatMap(st.loadConfig(), (c) => st.saveConfig({ ...c, systemReserve: { percent: 15, minimumGb: 30 } }))
   )
-  expect(await verdict()).toBe("wont-fit")
+  expect(await verdicts()).toEqual(["wont-fit", "wont-fit", "wont-fit", undefined])
 })
 
 test("an id that breaks the rule is refused before the Hub is asked", async () => {
