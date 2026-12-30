@@ -323,7 +323,7 @@ describe("an image run", () => {
   test("stops its backend, and holds nothing when it fails or can't be held", async () => {
     const backendStopped = cancelLog()
     const { runs, create, mgr } = await images()
-    const slow = await create("fake:slow-image")
+    const slow = await create("fake:stalled-image")
     await runs.ended(slow.id, "in_progress")
     expect((await runs.send("POST", `/${slow.id}/cancel`)).json.status).toBe("cancelled")
     expect(await backendStopped()).toBe(true)
