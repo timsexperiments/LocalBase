@@ -34,11 +34,11 @@
           "stripComponents": 0
         },
         "tts-server": {
-          "tag": "tts-server-v0.0.2",
+          "tag": "tts-server-v0.0.3",
           "assetName": "tts-server-macos-arm64.zip",
-          "url": "https://github.com/timsexperiments/LocalBase/releases/download/tts-server-v0.0.2/tts-server-macos-arm64.zip",
-          "expectedSizeBytes": 3817941,
-          "sha256": "5a56f4f21fa0e62eccd64fbf3b8d41291d1826fc14cee2d8a3375f58e9def789",
+          "url": "https://github.com/timsexperiments/LocalBase/releases/download/tts-server-v0.0.3/tts-server-macos-arm64.zip",
+          "expectedSizeBytes": 4148668,
+          "sha256": "508ea8931f36a826ecde5e6db5c0bf0635890a51d9246508400965ba7633fe45",
           "format": "zip",
           "stripComponents": 0
         }
@@ -83,11 +83,11 @@
           "stripComponents": 0
         },
         "tts-server": {
-          "tag": "tts-server-v0.0.2",
+          "tag": "tts-server-v0.0.3",
           "assetName": "tts-server-linux-x64.tar.gz",
-          "url": "https://github.com/timsexperiments/LocalBase/releases/download/tts-server-v0.0.2/tts-server-linux-x64.tar.gz",
-          "expectedSizeBytes": 17927859,
-          "sha256": "f2ffe93f6b15cc12e44de1d070bce72d9ba0cda11d5e7310fb3b2133e22769a4",
+          "url": "https://github.com/timsexperiments/LocalBase/releases/download/tts-server-v0.0.3/tts-server-linux-x64.tar.gz",
+          "expectedSizeBytes": 19175902,
+          "sha256": "32ece074b886c3ada478ea659e879bb5a15caf0d709ee2da9db6004f9d198038",
           "format": "tar.gz",
           "stripComponents": 0
         }
