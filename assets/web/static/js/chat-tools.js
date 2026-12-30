@@ -16,7 +16,7 @@ export function catalogModels(models, mode) {
 export const availableModels = (models, mode) => catalogModels(models, mode).filter((m) => m.device.installed && m.device.selected);
 export const modelName = (model) => model.catalog.displayName ?? model.catalog.name;
 
-export const imageSizes = [
+const imageSizes = [
   { value: "512x512", label: "Square · 512 × 512" },
   { value: "512x768", label: "Portrait 2:3 · 512 × 768" },
   { value: "768x512", label: "Landscape 3:2 · 768 × 512" },
@@ -25,6 +25,9 @@ export const imageSizes = [
   { value: "1024x1024", label: "Square · 1024 × 1024" },
   { value: "256x256", label: "Square · 256 × 256" },
 ];
+
+/** The sizes a picture model makes. */
+export const imageSizesOf = (model) => imageSizes.filter(({ value }) => model.catalog.capabilities.sizes.includes(value));
 
 export function imageLora(model) {
   const cap = model.catalog.capabilities;

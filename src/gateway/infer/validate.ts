@@ -622,15 +622,6 @@ export const validateDecision = (req: Obj): Checker => {
 
 // --- images -------------------------------------------------------------------------------------
 
-export const IMAGE_SIZES: ReadonlyArray<string> = [
-  "256x256",
-  "512x512",
-  "1024x1024",
-  "512x768",
-  "768x512",
-  "768x1024",
-  "1024x768"
-]
 export const IMAGE_LORA_MAX_STRENGTH = 2
 export const EXTRA_ARGS_MARKER = "sd_cpp_extra_args"
 
@@ -665,7 +656,8 @@ export const validateImageGeneration = (req: Obj): Checker => {
   c.optNumber(req, "", "n", 1, 10, false)
   c.optEnum(req, "quality", "standard", "hd")
   c.optEnum(req, "response_format", "url", "b64_json")
-  c.optEnum(req, "size", ...IMAGE_SIZES)
+  // Which sizes it can be depends on the model.
+  c.optString(req, "", "size")
   c.optEnum(req, "style", "vivid", "natural")
   c.optString(req, "", "user")
   return c

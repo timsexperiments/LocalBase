@@ -139,7 +139,7 @@ const wavForm = (say: string) => {
   return form
 }
 
-const EDIT_MODEL = "dreamshaper-v8"
+export const EDIT_MODEL = "dreamshaper-v8"
 const TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAADklEQVR4nGNgGAWgEAAAAQgAAaUERR4AAAAASUVORK5CYII="
 const editForm = (say: string) => {
   const form = new FormData()

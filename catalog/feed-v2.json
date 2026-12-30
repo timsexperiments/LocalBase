@@ -2,7 +2,7 @@
   "format": "localbase-catalog-feed",
   "schemaVersion": 2,
   "minReaderVersion": 2,
-  "sha256": "8cc4b4095e1325b4bb8f2d1d2b2cdc4703587c5476bee128f64057ead12f77e5",
+  "sha256": "9ca1a900cd26c9278b5d445ff71451905fff9959b81dd93e3a00c05522072d4c",
   "models": [
     {
       "modelId": "qwen3.5-4b-q4_k_m",
@@ -3810,12 +3810,12 @@
       "memoryPeaks": [
         {
           "variant": "safetensors F16 (LCM)",
-          "launchShape": "512x512;steps=4;diffusion-fa=on",
-          "peakBytes": 3878745539,
-          "backendAcceleratorBytes": 3878745539,
+          "launchShape": "512x768;steps=4;diffusion-fa=on",
+          "peakBytes": 4682804101,
+          "backendAcceleratorBytes": 4682804101,
           "hostBufferBytes": 0,
-          "peakRssBytes": 3006021632,
-          "measuredAt": "2026-10-14",
+          "peakRssBytes": 3007889408,
+          "measuredAt": "2026-12-29",
           "hardware": "Apple M-series 64 GiB, macOS 26"
         }
       ]
@@ -4579,12 +4579,12 @@
       "memoryPeaks": [
         {
           "variant": "safetensors F16",
-          "launchShape": "512x512;steps=20;diffusion-fa=on",
-          "peakBytes": 4996431872,
-          "backendAcceleratorBytes": 4664600822,
+          "launchShape": "512x768;steps=20;diffusion-fa=on",
+          "peakBytes": 5468669870,
+          "backendAcceleratorBytes": 5468669870,
           "hostBufferBytes": 0,
-          "peakRssBytes": 4996431872,
-          "measuredAt": "2026-10-14",
+          "peakRssBytes": 4975673344,
+          "measuredAt": "2026-12-29",
           "hardware": "Apple M-series 64 GiB, macOS 26"
         }
       ]
@@ -4599,12 +4599,12 @@
       "memoryPeaks": [
         {
           "variant": "safetensors F16",
-          "launchShape": "512x512;steps=20;diffusion-fa=on",
-          "peakBytes": 3878745539,
-          "backendAcceleratorBytes": 3878745539,
+          "launchShape": "512x768;steps=20;diffusion-fa=on",
+          "peakBytes": 4682804101,
+          "backendAcceleratorBytes": 4682804101,
           "hostBufferBytes": 0,
-          "peakRssBytes": 2988212224,
-          "measuredAt": "2026-10-14",
+          "peakRssBytes": 3036381184,
+          "measuredAt": "2026-12-29",
           "hardware": "Apple M-series 64 GiB, macOS 26"
         }
       ]

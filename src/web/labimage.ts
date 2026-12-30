@@ -8,6 +8,8 @@
 import { randomInt } from "node:crypto"
 import { Effect } from "effect"
 import { apiErrorMessage } from "./api.ts"
+import { fittedEditSize, imageSizesFor } from "../catalog/imageSizes.ts"
+import type { Spec } from "../catalog/spec.ts"
 import type { UI } from "./core.ts"
 import { encodeJSON, parseInteger } from "./json.ts"
 import { type Req, type Res, formFile } from "./http.ts"
@@ -20,6 +22,12 @@ export const IMAGE_SHAPES: Readonly<Record<string, { readonly standard: string; 
   square: { standard: "512x512", large: "1024x1024" },
   portrait: { standard: "512x768", large: "768x1024" },
   landscape: { standard: "768x512", large: "1024x768" }
+}
+
+/** Whether a model makes every shape at the large resolution. */
+export const makesLarge = (spec: Spec | undefined): boolean => {
+  const sizes = imageSizesFor(spec)
+  return Object.values(IMAGE_SHAPES).every((shape) => sizes.includes(shape.large))
 }
 
 /** The shape closest to a size such as 896x1152, for a picture that brought its own. */
@@ -140,7 +148,7 @@ export const imageBody = (q: ImageRequest): Uint8Array => {
   return encodeJSON(req)
 }
 
-const editBody = (q: ImageRequest, picture: Uint8Array, ctype: string) => {
+const editBody = (q: ImageRequest, spec: Spec | undefined, picture: Uint8Array, ctype: string) => {
   const { prompt, avoid } = words(q)
   const fields: Array<{ name: string; value: string | Uint8Array; filename?: string; ctype?: string }> = []
   const field = (name: string, value: string) => {
@@ -154,13 +162,10 @@ const editBody = (q: ImageRequest, picture: Uint8Array, ctype: string) => {
   field("steps", q.Steps)
   field("strength", changeByID(q.Change).Strength)
   if (q.N > 1) field("n", String(q.N))
-  if (imageSizeOffered(q.Size)) field("size", q.Size)
+  if (imageSizesFor(spec).includes(q.Size)) field("size", q.Size)
   fields.push({ name: "image", filename: "picture", ctype, value: picture })
   return multipartBody(fields)
 }
-
-const imageSizeOffered = (size: string): boolean =>
-  Object.values(IMAGE_SHAPES).some((s) => s.standard === size || s.large === size)
 
 /** Reads a PNG's or a JPEG's size, or undefined. */
 const imageSize = (b: Uint8Array): { width: number; height: number } | undefined => {
@@ -240,14 +245,17 @@ const editRequest = Effect.fnUntraced(function* (u: UI, r: Req, q: ImageRequest)
     return { msg: "This model can’t edit pictures. Choose one that can." } as const
   }
   const size = imageSize(source.body)
-  if (size !== undefined) q.Size = `${size.width}x${size.height}`
-  return { msg: "", ...editBody(q, source.body, source.ctype) } as const
+  const spec = u.d.catalog.byId(q.Model)
+  if (size !== undefined) {
+    q.Size = fittedEditSize(spec, size.width, size.height) ?? `${size.width}x${size.height}`
+  }
+  return { msg: "", ...editBody(q, spec, source.body, source.ctype) } as const
 })
 
 /** Leaves room for a batch: the API takes seeds up to 2^31-1. */
 export const randomSeed = (): number => randomInt(0, 2147483647 - 10)
 
-export const imageForm = (r: Req): { q: ImageRequest; msg: string } => {
+export const imageForm = (u: UI, r: Req): { q: ImageRequest; msg: string } => {
   const v = (n: string) => r.postFormValue(n)
   const q: ImageRequest = {
     Prompt: v("prompt"),
@@ -265,7 +273,7 @@ export const imageForm = (r: Req): { q: ImageRequest; msg: string } => {
   if (sizes !== undefined) {
     q.Size = sizes.standard
     const res = v("resolution")
-    if (res === "standard" || res === "large") q.Size = sizes[res]
+    if (res === "large" && makesLarge(u.d.catalog?.byId(q.Model))) q.Size = sizes.large
   }
   const seed = parseSeed(v("seed"))
   if (seed !== undefined && seed < 0) return { q, msg: SEED_ERROR }

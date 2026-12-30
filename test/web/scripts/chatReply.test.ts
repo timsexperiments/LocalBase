@@ -13,7 +13,7 @@ const ABLE = { id: "able", name: "Able", ready: true, tools: true }
 const PLAIN = { id: "plain", name: "Plain", ready: true, tools: false }
 const PAINTER = {
   id: "painter",
-  catalog: { kind: "image", features: [], capabilities: { kind: "image" } },
+  catalog: { kind: "image", features: [], capabilities: { kind: "image", sizes: ["512x512"] } },
   device: { installed: true, selected: true }
 }
 const SEARCH = { name: "google_search:search", kind: "search" }

@@ -37,6 +37,7 @@ test.each<[string, Array<number>, Array<number> | null]>([
   ["clef-flash-q4_k_m", [9965762048, 7666759168, 9946551808], [10527703040, 8551874560, 9256828928]],
   ["whisper-base-q8_0", [767316617, 618639497, 364663433], null],
   ["whisper-large-v3-turbo", [2494821387, 2161426187, 2092168203], [2076017728, 1900625920, 2076017728]],
+  ["dreamshaper-8-lcm", [5287921600, 2670675904, 5287921600], [5219675013, 3007889408, 5219675013]],
   ["kokoro-82m-v1.0-q8", [1237992704, 1237992704, 0], null],
   ["z-image-turbo-q4_0", [14032149220, 7052827364, 14032149220], [13859679109, 7087439872, 13859679109]],
   ["fastwan2.2-ti2v-5b-q6_k", [16947204016, 10813034416, 6979321856], [17156810998, 13746454528, 6979321856]]
@@ -94,6 +95,7 @@ test.each<[string, Spec, string, boolean]>([
   ["speech with a context", first("tts"), "ctx=2048", true],
   ["speech with no number for its context", first("tts"), "ctx=x", false],
   ["an image", image, `1024x1024;diffusion-fa=${on(image.imageLaunchOptions?.diffusionFlashAttention)}`, true],
+  ["an image below the largest size", image, "512x512;diffusion-fa=on", false],
   [
     "a video",
     video,

@@ -28,7 +28,8 @@ import {
   waitFor
 } from "../gatewaytest.ts"
 import { totals } from "./usagetest.ts"
-import { mediaGateway, MODALITIES, openModality, SPEECH_MODEL, TRANSCRIPTION_MODEL } from "./media.ts"
+import { png } from "../infer/files.ts"
+import { EDIT_MODEL, mediaGateway, MODALITIES, openModality, SPEECH_MODEL, TRANSCRIPTION_MODEL } from "./media.ts"
 
 const cleanup = cleanupStack()
 afterEach(async () => {
@@ -289,6 +290,39 @@ describe("each kind of runtime", () => {
     const { say } = await openModality(name)
     expect(retryable(await say(how))).toEqual([503, "service_unavailable", true])
     expect(await waitFor(5000, async () => (await say("hi")).status === 200)).toBe(true)
+  })
+})
+
+describe("a picture's size", () => {
+  const editing = (g: Gateway, picture: Uint8Array, size?: string) => {
+    const form = new FormData()
+    for (const [name, value] of Object.entries({ model: EDIT_MODEL, prompt: "a", ...(size && { size }) })) {
+      form.append(name, value)
+    }
+    form.append("image", new Blob([new Uint8Array(picture)], { type: "image/png" }), "a.png")
+    return g.post("/v1/images/edits", form)
+  }
+
+  test("above the model's largest is refused with the sizes it makes", async () => {
+    const { g } = await mediaGateway("image", EDIT_MODEL)
+    const body = { model: EDIT_MODEL, prompt: "a", size: "1024x1024" }
+    for (const r of [await g.post("/v1/images/generations", body), await editing(g, png(64, 64), body.size)]) {
+      expect([r.status, r.error.param]).toEqual([400, "size"])
+      expect(r.error.message).toBe(`size for model '${EDIT_MODEL}' must be one of 256x256, 512x512, 512x768, 768x512.`)
+    }
+    const auto = await g.post("/v1/images/generations", { ...body, size: "auto" })
+    expect(auto.error.message).toEndWith("must be one of 256x256, 512x512, 512x768, 768x512.")
+    expect((await g.post("/v1/images/generations", { ...body, size: 512 })).status).toBe(400)
+    expect((await g.post("/v1/images/generations", { ...body, size: "512x768" })).status).toBe(200)
+  })
+
+  test("is scaled down for an edit of a larger picture that names none", async () => {
+    const { g } = await mediaGateway("image", EDIT_MODEL)
+    const made = async (width: number, height: number) => {
+      const { json } = await editing(g, png(width, height))
+      return /Size: (\d*x?\d*),/.exec(Buffer.from(json.data[0].b64_json, "base64").toString("latin1"))?.[1]
+    }
+    expect([await made(512, 768), await made(1024, 1536)]).toEqual(["", "512x768"])
   })
 })
 

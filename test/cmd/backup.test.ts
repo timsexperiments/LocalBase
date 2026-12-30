@@ -222,7 +222,9 @@ test.skipIf(process.platform === "win32")(
       ["answers", (child) => child.terminal?.write(`PLANTED typo\r${PASSWORD}\r`), 0],
       ["Ctrl-C", (child) => child.terminal?.write("PLANTED\x03"), 130],
       ["Ctrl-D", (child) => child.terminal?.write("PLANTED\x04"), 1],
-      ["SIGTERM", (child) => (child.terminal?.write("PLANTED"), child.kill("SIGTERM")), 130],
+      // The next question shows that the half-typed word after the first answer has arrived. A signal sent along with
+      // the word can overtake it, and the terminal then rightly shows it, as typing is back on.
+      ["SIGTERM", (child) => child.terminal?.write("PLANTED typo\rPLANTED"), 130],
       // The answer is taken once the line has ended, and making the key from it takes far longer than this does.
       ["Ctrl-C while the key is made", (child) => child.terminal?.write("PLANTED typo\r"), 130]
     ]
@@ -238,6 +240,7 @@ test.skipIf(process.platform === "win32")(
           data(terminal, chunk) {
             out += Buffer.from(chunk).toString()
             if (hidden !== undefined && how.includes("while") && /\n$/.test(out)) terminal.write("\x03")
+            if (how === "SIGTERM" && !child.killed && out.split(OPEN).length === 3) child.kill("SIGTERM")
             if (hidden !== undefined || !out.includes(OPEN)) return
             hidden = !shows(terminal)
             end(child)
