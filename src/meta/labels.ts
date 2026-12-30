@@ -127,11 +127,12 @@ const atoi = (s: string): number | undefined => {
 
 const round1 = (v: number): string => String(goRound(v * 10) / 10)
 
-/** The fit, with the free memory the model needs before it loads. */
-export const describeFit = (verdict: string, freeNeededGb: number, systemGb: number): string => {
+/** The fit, with the free memory the model needs before it loads, or that the graphics card is too small for it. */
+export const describeFit = (verdict: string, freeNeededGb: number, systemGb: number, exceedsGpu = false): string => {
   const words = label(FIT_LABELS, verdict)
-  return verdict === "wont-fit" || verdict === "unknown"
-    ? words
+  if (verdict === "wont-fit" || verdict === "unknown") return words
+  return exceedsGpu
+    ? `${words}, needs more than this graphics card's memory`
     : `${words}, needs ${round1(freeNeededGb)} of ${round1(systemGb)} GiB free`
 }
 
@@ -243,7 +244,10 @@ export const detailLines = (
     lines.push(`  Seen on this machine: ${formatGiB(p.peakBytes)} with ${describeLaunchShape(p.launchShape)}, ${day}`)
   }
   if (mem.source === "observed") lines.push(`  Clear these:    local-base models forget-peaks ${m.id}`)
-  lines.push("  This machine:   " + describeFit(mem.fit.verdict, mem.fit.freeMemoryNeededGb, mem.fit.systemMemoryGb))
+  lines.push(
+    "  This machine:   " +
+      describeFit(mem.fit.verdict, mem.fit.freeMemoryNeededGb, mem.fit.systemMemoryGb, mem.fit.exceedsGpu)
+  )
   lines.push("  Note:           " + PLANNING_MINIMUM_NOTE)
   if (c.feedAnnotation !== null) lines.push("", ...feedAnnotationLines(c.feedAnnotation))
   return lines

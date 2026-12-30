@@ -10,6 +10,7 @@ import { HttpServerRequest } from "effect/http"
 import type { ChildProcessSpawner } from "effect/process"
 import type { Principal } from "../auth/auth.ts"
 import type { AuthRequest } from "../auth/web.ts"
+import { pickedBackend } from "../library/deviceBackends.ts"
 import { type Machine, machineFor } from "../memory/machine.ts"
 import type { Sampler } from "../obs/sampler.ts"
 import { Root } from "../root/root.ts"
@@ -105,9 +106,11 @@ export class Server implements AuditHost {
     return Effect.gen(function* () {
       // A listing asks once for every model, and reading the GPU starts a program.
       const gpu = yield* Effect.cachedWithTTL(cfg.gpu ?? Effect.succeed(undefined), "1 minute")
-      self.machine = Effect.map(gpu, (g) =>
-        machineFor(cfg.memory.host, cfg.memory.system, cfg.llm.chatSettings(), g?.totalBytes)
-      )
+      self.machine = Effect.map(gpu, (g) => {
+        const { library, llm, memory } = cfg
+        const backendOf = library && pickedBackend(library.registry, library.host())
+        return machineFor(memory.host, memory.system, llm.chatSettings(), g?.totalBytes, backendOf)
+      })
       const infer = self.inferHandler(context)
       const records = self.recordsHandler()
       const keys = new Keys.Handler({

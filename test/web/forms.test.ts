@@ -637,12 +637,19 @@ describe("first run", () => {
     }
   })
 
-  test("going ahead past a warning applies only to the model the warning named", async () => {
-    const small = new StepHost(2)
-    small.topology = () => ({ unified: true, systemCapacity: 4 * 2 ** 30, gpuWorkingSetBytes: 0 })
-    const app = openApp({ catalog: idle.catalog, memory: controller(small) })
+  class SmallMac extends StepHost {
+    readonly reportsPressure = true
+    override topology = () => ({ unified: true, systemCapacity: 8 * 2 ** 30, gpuWorkingSetBytes: 0 })
+  }
+  const four = new StepHost(2)
+  four.topology = () => ({ unified: true, systemCapacity: 4 * 2 ** 30, gpuWorkingSetBytes: 0 })
+  test.each([
+    ["is too big by a guess", four, "By a guess from its size"],
+    ["is unlikely to load", new SmallMac(4), "It needs nearly all of this computer’s memory."]
+  ])("a model that %s is got only past a warning that names it", async (_, host, says) => {
+    const app = openApp({ catalog: idle.catalog, memory: controller(host) })
     const warning = await app.post(get, { modelId: CHAT_MODEL, anyway: "another-model" })
-    expectText(warning.body, [`name="anyway" value="${CHAT_MODEL}"`])
+    expectText(warning.body, [`name="anyway" value="${CHAT_MODEL}"`, says])
     expect(app.api.changes).toEqual([])
     const accepted = await app.post(get, { modelId: CHAT_MODEL, anyway: CHAT_MODEL })
     expect(app.api.changes).toHaveLength(1)

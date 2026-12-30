@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { loadRoot } from "../catalog/feed.ts"
 import { decodeStrict, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
 import { LOAD_DEFAULTS } from "../conf/conf.ts"
-import { thisMachine } from "../runtime/thisMachine.ts"
+import { thisMachine } from "../library/thisMachine.ts"
 import { type Env, hostFor, machineOf, openEnv } from "./env.ts"
 import { readEnv } from "./readenv.ts"
 import { userEntryPath } from "../catalog/user.ts"
@@ -77,7 +77,7 @@ const searchHub = (c: Ctx, kind: string, query: string, limit: number) =>
           yield* loadRoot(dir),
           kind,
           query,
-          yield* thisMachine(yield* hostFor, new root.Root(dir).runtimesDir, LOAD_DEFAULTS),
+          yield* thisMachine(yield* hostFor, new root.Root(dir), LOAD_DEFAULTS),
           limit,
           12,
           yield* thisDevice(new root.Root(dir))

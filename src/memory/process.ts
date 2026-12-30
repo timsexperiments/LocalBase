@@ -28,6 +28,8 @@ export const output = (
         ChildProcess.make(command, [...args], {
           ...(options.env !== undefined ? { env: options.env, extendEnv: false } : {}),
           stdin: "ignore",
+          // One that ignores the polite signal would otherwise hold up its caller for good.
+          forceKillAfter: "1 second",
           ...(options.combined === true ? {} : { stderr: "ignore" })
         })
       )

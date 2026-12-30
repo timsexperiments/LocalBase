@@ -142,6 +142,25 @@ test("a model planned to need more than the NVIDIA GPU has isn't the best, unles
   expect([chat?.gpuMemoryGiB, chat?.exceedsGpu]).toEqual([4, true])
 })
 
+test("a model that system memory can't hold isn't offered, whatever the GPU holds", async () => {
+  const gpu = nvidiaGpu(0, { freeBytes: 24 * 2 ** 30, totalBytes: 24 * 2 ** 30 })
+  const cli = box.noRoot({ ...hostOf(16, 14, false), gpus: Effect.succeed([gpu]) })
+  const plan = await cli.json("models recommend --task chat")
+  expect(plan.bestModelId).toStartWith("qwen3.5-4b")
+  const large = plan.models.find((m: { modelId: string }) => m.modelId === "qwen3.8-27b-q4_k_m")
+  expect(large.reasons).toEqual(["system_capacity"])
+})
+
+test("closing other apps is suggested only where it can help", async () => {
+  const say = (gib: number, free: number) =>
+    box.noRoot({ ...hostOf(gib, free), reportsPressure: true }).ok("models recommend --task chat")
+  const small = await say(8, 4)
+  expect(small).toContain("No candidate for chat. None is likely to load")
+  expect(small).toContain("qwen3.5-4b-q4_k_m: unlikely_to_load")
+  expect(small).not.toMatch(/free_memory|Close other apps/)
+  expect(await say(16, 4)).toMatch(/No candidate for chat right now. Too little memory is free.[^]*Close other apps/)
+})
+
 test("recommend names the best model once, and says when other apps must close", async () => {
   const say = (free: number, gib = 64) => box.noRoot(hostOf(gib, free)).ok("models recommend --task chat")
   expect(await say(20)).toMatch(

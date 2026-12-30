@@ -9,13 +9,13 @@ import { installation } from "../catalog/download.ts"
 import { doesMoreThan, hasCapability, isDecision, isEmbedding, totalArtifactBytes, type Spec } from "../catalog/spec.ts"
 import { ineligible } from "../conf/conf.ts"
 import { hostGpus, type HostProvider } from "../memory/host.ts"
-import { loadable, machineOn } from "../memory/machine.ts"
+import { loadable } from "../memory/machine.ts"
 import { spawner } from "../memory/process.ts"
 import { plannedGpu } from "../memory/specs.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
 import type { Root } from "../root/root.ts"
 import { observedFit } from "../runtime/fit.ts"
-import { readGpuLimit } from "../runtime/thisMachine.ts"
+import { machineWith, readGpuLimit } from "./thisMachine.ts"
 import type { Config } from "../store/config.ts"
 import { ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"
@@ -75,6 +75,8 @@ const freeBytes = (path: string): number | null => {
 /** What closing other apps clears. A model stopped only by these still suits the computer. */
 const PASSING: ReadonlyArray<string> = ["free_memory", "critical_memory_pressure"]
 
+const passes = (reason: string): boolean => PASSING.includes(reason)
+
 /** File size says little about these models, so none is called the best. */
 const NO_BEST: ReadonlyArray<string> = ["image"]
 
@@ -91,7 +93,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
     const topology = e.host.topology()
     const gpu = topology.unified ? undefined : plannedGpu(yield* hostGpus(e.host, yield* spawner))
     const { available, pressure } = yield* e.host.snapshot
-    const machine = machineOn(e.host, e.config, gpu?.totalBytes)
+    const machine = yield* machineWith(e.host, e.root, e.config, gpu)
     const disk = freeBytes(join(e.root.dir, "models"))
     const unchecked = ["runtime_download", "inference"]
     if (api === "responses") unchecked.push("client_compatibility")
@@ -132,23 +134,19 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
       if (bytes === null && max !== undefined) reasons.push("size_unknown")
       if (bytes !== null && max !== undefined && bytes > max * 1_000_000) reasons.push("over_weight_budget")
       if (bytes !== null && disk !== null && bytes > disk) reasons.push("disk_space")
-      // Discrete accelerators have separate pools. A system RAM snapshot cannot predict their placement.
       if (pressure === "critical") reasons.push("critical_memory_pressure")
       // Placement keeps some of the GPU free.
       const exceedsGpu = gpu !== undefined && !cpuOnly && fit.acceleratorBytes + RESERVE_BYTES > gpu.totalBytes
-      if (topology.unified) {
-        if (fit.refused === "gpu") reasons.push("gpu_working_set")
-        else if (fit.refused === "memory") reasons.push("system_capacity")
-        else if (available >= 0 && fit.freeNeededBytes > available) reasons.push("free_memory")
-      }
+      if (fit.refused === "gpu") reasons.push("gpu_working_set")
+      else if (fit.refused === "memory") reasons.push("system_capacity")
+      else if (topology.unified && available >= 0 && fit.freeNeededBytes > available)
+        reasons.push(loadable(fit.fit) ? "free_memory" : "unlikely_to_load")
       const fileBytes = totalArtifactBytes(s)
       if (
         !id &&
         !NO_BEST.includes(task) &&
         s.trust === "qualified" &&
-        // A language model can run partly on the CPU. Others need the GPU to hold them.
-        (s.kind === "llm" || !exceedsGpu) &&
-        reasons.every((reason) => PASSING.includes(reason)) &&
+        reasons.every(passes) &&
         topology.systemCapacity > 0 &&
         loadable(fit.fit) &&
         fileBytes > (best?.fileBytes ?? 0) &&
@@ -194,6 +192,8 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
       task,
       api: api || null,
       status: pick ? "candidate" : "no_match",
+      /** Nothing suits now, but something would with more memory free. */
+      waitsForMemory: pick === undefined && models.some((m) => m.reasons.length > 0 && m.reasons.every(passes)),
       recommendedModelId: pick?.modelId ?? null,
       bestModelId: best?.modelId ?? null,
       bestFreeFirstBytes: best?.freeFirst ?? null,

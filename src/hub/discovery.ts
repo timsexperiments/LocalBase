@@ -35,6 +35,7 @@ export interface Fit {
   readonly gpuMemoryGb?: number
   /** The free memory its smallest load needs. */
   readonly freeMemoryNeededGb: number
+  readonly exceedsGpu?: true
   readonly message: string
 }
 
@@ -150,7 +151,8 @@ export const fitOf = (cat: Catalog, spec: JsonObject, memory: Machine): Fit | nu
     minVramGb: f.minVramGb,
     ...(f.gpuMemoryGb > 0 ? { gpuMemoryGb: f.gpuMemoryGb } : {}),
     freeMemoryNeededGb: freeNeededGb(f),
-    message: `${describeFit(f.fit, freeNeededGb(f), memory.totalGb)} (${f.source})`
+    ...(f.exceedsGpu ? { exceedsGpu: true as const } : {}),
+    message: `${describeFit(f.fit, freeNeededGb(f), memory.totalGb, f.exceedsGpu)} (${f.source})`
   }
 }
 

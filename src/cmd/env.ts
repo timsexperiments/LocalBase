@@ -14,7 +14,7 @@ import { updateConfig, writeConfig } from "../conf/active.ts"
 import { check, defaultConfig, InvalidError, validateModels } from "../conf/conf.ts"
 import { GIB } from "../memory/estimate.ts"
 import { type HostProvider, type LabHostError, makeHostProvider } from "../memory/host.ts"
-import { thisMachine } from "../runtime/thisMachine.ts"
+import { thisMachine } from "../library/thisMachine.ts"
 import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
 import * as root from "../root/root.ts"
 import * as Store from "../store/store.ts"
@@ -53,7 +53,7 @@ export interface Env {
 export const memoryGB = (e: Pick<Env, "host">): number => Math.floor(e.host.topology().systemCapacity / GIB + 0.5)
 
 /** What a model's memory figures are for: this computer, as this configuration loads models on it. */
-export const machineOf = (e: Pick<Env, "host" | "root" | "config">) => thisMachine(e.host, e.root.runtimesDir, e.config)
+export const machineOf = (e: Pick<Env, "host" | "root" | "config">) => thisMachine(e.host, e.root, e.config)
 
 /** The open store of an env that has one: openEnv's always does. */
 export const storeOf = (e: Env): Store.Store => {

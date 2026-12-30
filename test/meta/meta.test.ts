@@ -149,6 +149,7 @@ test("sizes, counts and fits in words", () => {
   expect([1234567, -1000].map(thousands)).toEqual(["1,234,567", "-1,000"])
   expect(describeFit("tight", 6.6, 16)).toBe("Tight fit, needs 6.6 of 16 GiB free")
   expect(describeFit("wont-fit", 14, 16)).toBe("Never loads here")
+  expect(describeFit("unlikely", 14, 16, true)).toBe("Unlikely to load, needs more than this graphics card's memory")
 })
 
 test.each([

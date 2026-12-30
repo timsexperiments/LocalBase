@@ -79,9 +79,10 @@ test.each([
   ["nearly all memory must be free", "dreamshaper-8-lcm", mac(8), "unlikely"],
   ["it is past the assumed GPU limit", "flux2-klein-4b-q4_0", mac(16), "wont-fit"],
   ["Metal reports a higher GPU limit", "flux2-klein-4b-q4_0", mac(16, 12124 * 2 ** 20), "unlikely"],
-  ["a GPU of its own holds part of a chat model", "qwen3.8-27b-q4_k_m", pc(16, 24), "fits"],
-  ["without one it is past system memory", "qwen3.8-27b-q4_k_m", pc(16), "wont-fit"],
-  ["a GPU of its own can't hold a picture model", "juggernaut-xl-v9", pc(64, 8), "wont-fit"]
+  ["system memory must hold it, whatever a separate GPU holds", "qwen3.8-27b-q4_k_m", pc(16, 24), "wont-fit"],
+  ["a separate GPU can't hold it", "juggernaut-xl-v9", pc(64, 8), "unlikely"],
+  ["nothing loads below 1.25 reserves without a pressure reading", "whisper-base-q8_0", pc(9), "wont-fit"],
+  ["with that much it does", "whisper-base-q8_0", pc(16), "fits"]
 ])("%s: %s", (_, id, machine, verdict) => {
   expect(fitFor(catalog.byId(id)!, machine, undefined, [], [])).toMatchObject({ fit: verdict })
 })

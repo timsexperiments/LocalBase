@@ -33,7 +33,7 @@ import {
   modelsImportCommand,
   modelsInspectCommand
 } from "./imports.ts"
-import { machineFitLine, modelsPlacementCommand, showPlacementLines } from "./placement.ts"
+import { modelsPlacementCommand, showPlacementLines } from "./placement.ts"
 import { installModel, modelsProvisionCommand, taskOptions, taskPlan } from "./provision.ts"
 import { readEnv, withReadEnv } from "./readenv.ts"
 import { modelsRemoveWeightsCommand } from "./weights.ts"
@@ -452,13 +452,7 @@ const modelsShow = (): Cmd => ({
       const isDefault = KINDS.some((k) => e.config.active[k] === s.modelId)
       // The contributing file or feed position.
       const path = s.layerPath
-      // On a GPU with its own memory, the placement decides what the next load asks for.
-      const separate = !e.host.topology().unified
-      const fit = s.kind === "llm" && separate && !c.global.json ? yield* machineFitLine(e, s.modelId) : undefined
-      for (let l of detailLines(m, m.device.installed, m.device.selected, isDefault, path)) {
-        if (fit !== undefined && l.startsWith("  This machine:")) l = fit
-        c.info`${l}`
-      }
+      for (const l of detailLines(m, m.device.installed, m.device.selected, isDefault, path)) c.info`${l}`
       // The CPU/GPU placement is text only: `models placement` gives it as JSON.
       if (s.kind === "llm" && !c.global.json) {
         for (const l of yield* showPlacementLines(e, s.modelId)) c.info`${l}`

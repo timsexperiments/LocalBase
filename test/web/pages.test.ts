@@ -143,7 +143,7 @@ const choice = (file: string, quant: string, verdict: string, existing: string |
   quant,
   modelId: `good-${quant.toLowerCase()}`,
   existing,
-  fit: { verdict, minVramGb: 3, message: "Leaves room" },
+  fit: { verdict, minVramGb: 3, freeMemoryNeededGb: 11, message: "Leaves room" },
   start: { backendId: "llama.cpp-metal", tryBackendId: null, warn: false, message: "LocalBase would choose llama.cpp." }
 })
 const wontStart = {

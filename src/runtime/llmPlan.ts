@@ -69,7 +69,7 @@ const chatDemand = (
   return raiseToChatPeak(planned(), peaks, shape, plan.reduced)
 }
 
-/** What each load of a catalog chat model would ask for on this machine, largest first. */
+/** What each load of a chat model would ask for on this machine, largest first. */
 export const chatLoads = (
   spec: Spec,
   machine: Machine,
@@ -78,6 +78,8 @@ export const chatLoads = (
   feed: ReadonlyArray<MemoryPeak>
 ): ReadonlyArray<Demand> => {
   const input = {
+    // Only an NVIDIA GPU takes layers of a chat model.
+    cpuOnly: !machine.unified && (machine.ownGpuBytes === 0 || machine.backendOf(spec)?.cpuOnly === true),
     config: { ...emptyConfig(), ...machine.chat },
     spec,
     modelId: spec.modelId,

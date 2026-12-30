@@ -19,7 +19,7 @@ import { feedUrlForDiagnostics } from "../catalog/scheduler.ts"
 import type { Spec } from "../catalog/spec.ts"
 import type { HostProvider } from "../memory/host.ts"
 import type { Machine } from "../memory/machine.ts"
-import { thisMachine } from "../runtime/thisMachine.ts"
+import { thisMachine } from "../library/thisMachine.ts"
 import { detectSpecs } from "../memory/specs.ts"
 import { diagnosticsEvent } from "../obs/diagnostics.ts"
 import { resolveOtelWithEnvironment } from "../obs/otelresolve.ts"
@@ -373,7 +373,7 @@ const gather = (
     let models = unavailable("models_unavailable")
     let modelData: Obj | undefined
     if (cfg !== undefined && Option.isSome(cat)) {
-      const machine = yield* thisMachine(host, new R.Root(dir).runtimesDir, cfg)
+      const machine = yield* thisMachine(host, new R.Root(dir), cfg)
       modelData = yield* diagnosticModels(dir, st, cat.value, cfg, machine, problems)
       models = available(modelData)
     }

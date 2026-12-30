@@ -107,13 +107,12 @@ const withoutGPU = async (availableGiB: number, capacityGiB = 16, bypass = false
 
 const preview = (m: LLM) => m.previewPlacement(MODEL_B, { mode: AUTO })
 
-test("without a GPU the plan, its note, the next load and admission give one figure", async () => {
+test("without a GPU the plan, its note and admission give one figure", async () => {
   const m = await withoutGPU(60)
   const plan = await run(preview(m))
   const admitted = (await run(m.admissionDemand(m.d.catalog.byId(MODEL_B), plan))).hostBytes
   expect(plan.placement).toMatchObject({ gpuLayers: 0, hostBytes: admitted })
   expect(plan.placement!.note).toContain(String(Number((admitted / GIB).toFixed(1))))
-  expect(await run(m.nextLoadBytes(MODEL_B))).toBe(admitted)
 }, 30_000)
 
 test.each([

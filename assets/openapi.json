@@ -1912,7 +1912,7 @@
           {
             "name": "fit",
             "in": "query",
-            "description": "Comma-separated verdicts: `fits`, `tight` (only a smaller load fits, or one that uses memory kept for the computer), `unlikely` (it needs nearly all memory free), `wont-fit` (never loads here).",
+            "description": "Comma-separated verdicts: `fits`, `tight` (only a smaller load fits, or one that uses memory kept for the computer), `unlikely` (it needs nearly all memory free, or more than the graphics card's memory), `wont-fit` (never loads here).",
             "schema": {"type": "string"}
           },
           {
@@ -5522,9 +5522,10 @@
                     "properties": {
                       "verdict": {"type": "string", "enum": ["fits", "tight", "unlikely", "wont-fit", "unknown"], "description": "`unknown` when what was seen of the model couldn't be read."},
                       "systemMemoryGb": {"type": "integer"},
-                      "freeMemoryNeededGb": {"type": "number", "description": "The free memory its smallest load needs. 0 when unknown."}
+                      "freeMemoryNeededGb": {"type": "number", "description": "The free memory its smallest load needs. 0 when unknown."},
+                      "exceedsGpu": {"type": "boolean", "description": "It needs more than the graphics card's memory. Always false for chat models, which can run partly on the CPU."}
                     },
-                    "required": ["verdict", "systemMemoryGb", "freeMemoryNeededGb"]
+                    "required": ["verdict", "systemMemoryGb", "freeMemoryNeededGb", "exceedsGpu"]
                   }
                 },
                 "required": [
@@ -6166,6 +6167,7 @@
                     "minVramGb": {"type": "integer"},
                     "gpuMemoryGb": {"type": "integer", "description": "What it needs of a GPU with memory of its own. Left out where memory is shared."},
                     "freeMemoryNeededGb": {"type": "number", "description": "The free memory its smallest load needs."},
+                    "exceedsGpu": {"type": "boolean", "description": "Present when it needs more than the graphics card's memory."},
                     "message": {"type": "string"}
                   },
                   "required": ["verdict", "minVramGb", "freeMemoryNeededGb", "message"]

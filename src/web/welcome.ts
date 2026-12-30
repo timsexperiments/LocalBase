@@ -14,6 +14,7 @@ import { type Req, type Res, goTo, notFound, redirect } from "./http.ts"
 import { num, optionalNumber, record, records, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
 import { removalOf } from "./removal.ts"
+import { roomDoubt } from "./room.ts"
 import { type CatalogRow, catalogRows, freeDisk, installedBytes, task } from "./models.ts"
 
 /** The API's answer, or undefined when the request failed. */
@@ -63,9 +64,11 @@ export const withLiveState = Effect.fnUntraced(function* (u: UI, r: Req, rows: A
       row.Room = "close-others"
       row.FreeFirstBytes = Math.max(num(a.requestedBytes) + num(a.reserveBytes) - num(a.availableBytes), 0)
     }
-    if (row.Room === "close-others" && row.Fit === "unlikely") row.Room = "unlikely"
+    if (row.ExceedsGpu && row.Room !== "" && row.Room !== "never") row.Room = "over-gpu"
+    else if (row.Room === "close-others" && row.Fit === "unlikely") row.Room = "unlikely"
     if (row.Installed || row.Room === "") continue
-    row.Fit = row.Room === "now" ? "fits" : row.Room === "never" ? "wont-fit" : row.Room
+    row.Doubt = roomDoubt(row.Room)
+    row.Fit = row.Room === "now" ? "fits" : row.Room === "never" ? "wont-fit" : row.Doubt !== "" ? "unlikely" : row.Room
     if (a.demandSource === "estimated") continue
     row.Forecast = true
     const requested = optionalNumber(a.requestedBytes)
@@ -76,6 +79,7 @@ export const withLiveState = Effect.fnUntraced(function* (u: UI, r: Req, rows: A
     if (row.Fit !== "wont-fit" || row.Forecast || row.Installed) continue
     row.Room = "never"
     row.MayNotFit = F.mayNotFitText(row.UsesBytes, total)
+    row.Doubt = row.MayNotFit
   }
   return rows
 })
@@ -110,7 +114,7 @@ export const chooseFrom = (rows: ReadonlyArray<CatalogRow>, disk: number): Array
     // Only consider models with a warning when nothing clearly fits.
     if (
       !c.TooBigDisk &&
-      (c.MayNotFit !== "" || c.Fit === "unlikely") &&
+      (c.Doubt !== "" || c.Fit === "unlikely") &&
       (fallback < 0 || c.DownloadBytes < out[fallback]!.DownloadBytes)
     )
       fallback = i
@@ -162,7 +166,7 @@ export const downloading = Effect.fnUntraced(function* (u: UI, r: Req) {
   )
 })
 
-/** Draws choose, asking first about a model that may not fit. */
+/** Draws choose, asking first about a model that may not load. */
 const renderChooseAsking = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, failure: string, ask: string) {
   const choices = yield* welcomeChoices(u, r)
   if (ask !== "") for (const c of choices) c.Pick = c.ID === ask
@@ -199,7 +203,7 @@ export const getFromCatalog = Effect.fnUntraced(function* (u: UI, r: Req, w: Res
     ID: s.modelId,
     Name: CatalogSpec.name(s),
     Fit: "",
-    MayNotFit: "",
+    Doubt: "",
     CanManage: true,
     Installing: Failure === "",
     Failure
@@ -214,10 +218,7 @@ export const welcomeGet = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     goTo(w, r, yield* finishInstall(u, r, id))
     return
   }
-  if (
-    r.postFormValue("anyway") !== id &&
-    (yield* welcomeChoices(u, r)).some((c) => c.ID === id && c.MayNotFit !== "")
-  ) {
+  if (r.postFormValue("anyway") !== id && (yield* welcomeChoices(u, r)).some((c) => c.ID === id && c.Doubt !== "")) {
     yield* renderChooseAsking(u, r, w, "", id)
     return
   }

@@ -15,13 +15,13 @@ import {
   measuredCatalog,
   selectFeedPeak
 } from "../memory/catalogEstimate.ts"
-import { type Demand, GIB, launchShape, raisedToPeak, systemBytes, wholeGb } from "../memory/estimate.ts"
+import { type Demand, GIB, launchShape, onProcessor, raisedToPeak, systemBytes, wholeGb } from "../memory/estimate.ts"
 import { type Machine, type Room, roomFor, type Verdict } from "../memory/machine.ts"
 import { READ_PEAKS, ReadError } from "../store/errors.ts"
 import type { ObservedPeak } from "../store/records.ts"
 import type { Store } from "../store/handle.ts"
 import { chatLoads } from "./llmPlan.ts"
-import { raiseToChatPeak } from "./plan.ts"
+import { mediaShape, raiseToChatPeak } from "./plan.ts"
 import { taskOf } from "./target.ts"
 
 /** The `memory` object of a /v1/models entry, with the detail /_localbase/models shows. */
@@ -39,6 +39,8 @@ export interface Fit {
   freeNeededBytes: number
   /** What refuses it for good, when it can never load here. */
   refused: Room["refused"]
+  /** It needs more than the graphics card holds, and can't run partly on the CPU. */
+  exceedsGpu: boolean
   systemMemoryGb: number
   // Detail for /_localbase/models (not in the JSON).
   demandBytes: number
@@ -100,6 +102,8 @@ export const fitFor = (
       figureShape = feedPeak.launchShape
     }
   }
+  const backend = media(spec) ? machine.backendOf(spec) : undefined
+  if (backend?.cpuOnly === true) ref = onProcessor(ref)
   const f: Fit = {
     minVramGb: 0,
     gpuMemoryGb: 0,
@@ -109,6 +113,7 @@ export const fitFor = (
     fit: "wont-fit",
     freeNeededBytes: 0,
     refused: undefined,
+    exceedsGpu: false,
     systemMemoryGb: totalGb,
     demandBytes: 0,
     acceleratorBytes: 0,
@@ -120,8 +125,10 @@ export const fitFor = (
     feedPeak
   }
   let pick: ObservedPeak | undefined
+  const counts = (at: string) =>
+    media(spec) ? backend === undefined || at === "default" || at === mediaShape(backend.backendId) : at === shape
   for (const p of observed) {
-    if (p.method !== "footprint" || (!media(spec) && p.launchShape !== shape)) continue
+    if (p.method !== "footprint" || !counts(p.launchShape)) continue
     if (pick === undefined || p.peakBytes > pick.peakBytes) pick = p
   }
   const demand = media(spec)
@@ -142,6 +149,7 @@ export const fitFor = (
   f.fit = room.verdict
   f.freeNeededBytes = room.freeNeededBytes
   f.refused = room.refused
+  f.exceedsGpu = room.exceedsGpu
   return f
 }
 

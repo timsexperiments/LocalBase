@@ -109,7 +109,10 @@ export const taskPlan = (c: Ctx) =>
       c.info`${planningMinimum(pick)} Backend: ${pick.backendId ?? "known once downloaded"}. Review the license with models show before installing.`
       c.info`Not checked: ${plan.unchecked.join(", ")}.`
     } else {
-      c.info`No candidate for ${task} right now. Review the limits, available memory and catalog.`
+      const why = plan.waitsForMemory
+        ? "Too little memory is free."
+        : "None is likely to load within these limits, even with other apps closed."
+      c.info`No candidate for ${task}${plan.waitsForMemory ? " right now" : ""}. ${why} See what each model needs with local-base models catalog.`
     }
     if (best) {
       if (best !== pick) {

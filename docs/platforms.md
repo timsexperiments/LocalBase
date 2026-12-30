@@ -43,7 +43,7 @@ LocalBase uses one GPU, the first that `nvidia-smi` lists, for every model. To u
 | --- | --- | --- | --- |
 | Whisper Base | 3.4 GiB | 3.4 GiB | 3.4 GiB |
 | Whisper Large V3 Turbo, compact | 4.1 GiB | 4.1 GiB | 4.1 GiB |
-| Qwen3.5 4B | 6.5 GiB, unlikely to be free | 6.7 GiB, 16,384 tokens of context at most | 6.7 GiB, or 16.1 GiB with full context |
+| Qwen3.5 4B | 6.5 GiB, unlikely to be free | 6.7 GiB with 16,384 tokens of context, 12.3 GiB with 32,768 | The same, or 14.1 GiB with the full 131,072 |
 | Qwen3-TTS | 6.8 GiB, unlikely to be free | 6.8 GiB | 6.8 GiB |
 | DreamShaper 8 LCM | 7.9 GiB, unlikely to be free | 7.9 GiB | 7.9 GiB |
 | Clef Flash | Never | 12.1 GiB | 12.1 GiB |

@@ -5,7 +5,7 @@ import { Effect, Result } from "effect"
 import type { Catalog } from "../catalog/catalog.ts"
 import { primary, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
 import { estimateCatalog, feedDemand, measuredCatalog, selectFeedPeak } from "../memory/catalogEstimate.ts"
-import { type Demand, GIB } from "../memory/estimate.ts"
+import { type Demand, GIB, onProcessor } from "../memory/estimate.ts"
 import { errorText } from "../shared/errors.ts"
 import type { Store } from "../store/handle.ts"
 import { mediaShape, raiseToObserved } from "./plan.ts"
@@ -58,10 +58,7 @@ export const serviceDemand = Effect.fnUntraced(function* (
   t: Target
 ): Effect.fn.Return<Demand> {
   const estimate = estimatedDemand(catalog, t)
-  const d =
-    process.platform !== "darwin" && cpuOnlyBackend(t.backend)
-      ? { ...estimate, hostBytes: Math.max(estimate.hostBytes, estimate.unifiedBytes), acceleratorBytes: 0 }
-      : estimate
+  const d = process.platform !== "darwin" && cpuOnlyBackend(t.backend) ? onProcessor(estimate) : estimate
   const spec = catalog.byId(t.modelId)
   const sha = spec === undefined ? "" : (primary(spec)?.sha256 ?? "")
   if (spec === undefined || t.imported || sha === "" || store === undefined) return d

@@ -115,7 +115,8 @@ describe("Metal's working-set limit", () => {
     ["fails", "exit 1"],
     ["has no Metal device", `echo "  BLAS: Accelerate (0 MiB, 0 MiB free)"`],
     ["says more than the computer has", `echo "  MTL0: Apple (999999 MiB, 0 MiB free)"`],
-    ["hangs", "exec sleep 30"]
+    ["hangs", "exec sleep 30"],
+    ["hangs and won't be told to stop", "trap '' TERM\nwhile :; do sleep 0.1; done"]
   ])("stands when llama-server %s, and can be asked again", async (_, script) => {
     const host = await mac()
     const answer = await run(probeGpuWorkingSet(host, llamaServer(script)).pipe(Effect.timeoutOption("1 second")))

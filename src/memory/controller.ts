@@ -18,10 +18,9 @@ import {
   TIGHT_CRITICAL,
   leastFreeBytes,
   TIGHT_WARNING,
-  tightBytes
+  tightBytes,
+  WARNING_RESERVE_MULTIPLIER
 } from "./machine.ts"
-
-export const WARNING_RESERVE_MULTIPLIER = 1.25
 
 export const RECOVERY_SAMPLES = 3
 

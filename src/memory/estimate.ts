@@ -55,6 +55,13 @@ export const raisedToPeak = (d: Demand, peak: number): Demand => {
   }
 }
 
+/** The demand of a backend whose build has no GPU support: system memory holds it all. */
+export const onProcessor = (d: Demand): Demand => ({
+  ...d,
+  hostBytes: Math.max(d.hostBytes, d.unifiedBytes),
+  acceleratorBytes: 0
+})
+
 /** Geometry plus allowances for compute and slot terms. */
 export interface LLMShape {
   readonly geometry: Geometry

@@ -18,6 +18,7 @@ import { type Entry, hasFiles, inspectEntry } from "../library/library.ts"
 import { complete } from "../models/inspect.ts"
 import { hasTask, modelSource, totalBytes } from "../models/model.ts"
 import { LOAD_DEFAULTS } from "../conf/conf.ts"
+import { pickedBackend } from "../library/deviceBackends.ts"
 import { type Machine, machineFor, machineOn } from "../memory/machine.ts"
 import { describeLaunchShape } from "../meta/labels.ts"
 import { can, capabilitiesFor, type Resolved } from "../runtime/capabilities.ts"
@@ -32,6 +33,7 @@ import { type Req, type Res, notFound } from "./http.ts"
 import { compareBytes } from "../shared/order.ts"
 import { type DownloadCard, downloadCard, downloadCards } from "./downloads.ts"
 import { removalOf } from "./removal.ts"
+import { type Room, roomDoubt } from "./room.ts"
 import { withLiveState } from "./welcome.ts"
 
 export const GIB = F.GIB
@@ -70,11 +72,12 @@ export const hasChatModel = Effect.fnUntraced(function* (u: UI) {
 const UNKNOWN_HOST = { topology: () => ({ unified: true, systemCapacity: 0, gpuWorkingSetBytes: 0 }) }
 
 export const machineOf = Effect.fnUntraced(function* (u: UI) {
-  const { memory, llm } = u.d
+  const { library, memory, llm } = u.d
   if (memory === undefined) return machineOn(UNKNOWN_HOST, LOAD_DEFAULTS)
   const gpu = yield* u.d.gpu ?? Effect.succeed(undefined)
   const chat = llm?.chatSettings?.() ?? llm?.config() ?? LOAD_DEFAULTS
-  return machineFor(memory.host, memory.system, chat, gpu?.totalBytes)
+  const backendOf = library && pickedBackend(library.registry, library.host())
+  return machineFor(memory.host, memory.system, chat, gpu?.totalBytes, backendOf)
 })
 
 /** Bytes free for an unprivileged user under dir, or -1. */
@@ -285,13 +288,17 @@ export interface CatalogRow {
   DownloadBytes: number
   UsesBytes: number
   FreeFirstBytes: number
-  /** What admission says of the memory it needs: now | close-others | unlikely | never, or "" when not asked. */
-  Room: string
+  /** Its room now (room.ts), or "" when admission wasn't asked. */
+  Room: Room
   Fit: string
+  /** It needs more than the graphics card holds. */
+  ExceedsGpu: boolean
   /** The figures are measured or read from its files, not guessed from its size. */
   Forecast: boolean
   /** Why a guess says it is too big, or "". It may be got anyway. */
   MayNotFit: string
+  /** What to say, and ask, before a download that may not load, or "". */
+  Doubt: string
   Installed: boolean
   Installing: boolean
   EditsPictures: boolean
@@ -319,13 +326,17 @@ const catalogRow = Effect.fnUntraced(function* (u: UI, machine: Machine, s: Spec
     FreeFirstBytes: 0,
     Room: "",
     Fit: "",
+    ExceedsGpu: false,
     Forecast: false,
     MayNotFit: "",
+    Doubt: "",
     CanManage: false
   }
   const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), machine))
   if (Result.isFailure(f)) return { row, missing: true }
   row.Fit = f.success.fit
+  row.ExceedsGpu = f.success.exceedsGpu
+  if (row.Fit === "unlikely") row.Doubt = roomDoubt(row.ExceedsGpu ? "over-gpu" : "unlikely")
   row.UsesBytes = f.success.demandBytes
   return { row, missing: false }
 })

@@ -58,7 +58,7 @@ export interface Memory {
   observedPeaks: Array<Peak>
   observed: Peak | null
   feedPeak: unknown
-  fit: { verdict: string; systemMemoryGb: number; freeMemoryNeededGb: number }
+  fit: { verdict: string; systemMemoryGb: number; freeMemoryNeededGb: number; exceedsGpu: boolean }
 }
 
 export interface CapabilityResolution {
@@ -308,7 +308,12 @@ export const project = Effect.fnUntraced(function* (input: Input, spec: Spec) {
     observedPeaks: fit.peaks.map(peakOf),
     observed: fit.observed !== undefined ? peakOf(fit.observed) : null,
     feedPeak: null,
-    fit: { verdict: fit.fit, systemMemoryGb: fit.systemMemoryGb, freeMemoryNeededGb: freeNeededGb(fit) }
+    fit: {
+      verdict: fit.fit,
+      systemMemoryGb: fit.systemMemoryGb,
+      freeMemoryNeededGb: freeNeededGb(fit),
+      exceedsGpu: fit.exceedsGpu
+    }
   }
   // every checked-in record shares one machine
   if (fit.referenceSource === "measured") memory.reference.hardware = MEASUREMENT_HARDWARE
@@ -332,6 +337,7 @@ export const project = Effect.fnUntraced(function* (input: Input, spec: Spec) {
     memory.source = "unavailable"
     memory.fit.verdict = "unknown"
     memory.fit.freeMemoryNeededGb = 0
+    memory.fit.exceedsGpu = false
   }
   const artifacts = spec.artifacts.map((a): Artifact => ({
     role: a.role,

@@ -72,11 +72,11 @@
   {{if .Installed}}<span class="pill pill-ok">Installed</span>
   {{else if .Installing}}<a class="btn btn-quiet rounded-full" href="/app/welcome/getting?model={{.ID}}" hx-boost="false" aria-label="Installing {{.Name}}. See its progress.">Installing…</a>
   {{else if and (eq .Fit "wont-fit") (not .MayNotFit)}}<span class="pill">Too big</span>
-  {{else if and .CanManage .MayNotFit}}<button type="button" class="btn {{if .Main}}btn-primary{{else}}btn-quiet{{end}} rounded-full px-5" aria-label="Get {{.Name}}" data-open-sheet="may-{{.ID}}" aria-haspopup="dialog">Get</button>
+  {{else if and .CanManage .Doubt}}<button type="button" class="btn {{if .Main}}btn-primary{{else}}btn-quiet{{end}} rounded-full px-5" aria-label="Get {{.Name}}" data-open-sheet="may-{{.ID}}" aria-haspopup="dialog">Get</button>
   <dialog id="may-{{.ID}}" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="may-{{.ID}}-title">
     {{template "sheet-head" (dict "ID" (printf "may-%s-title" .ID) "Title" (printf "%s may be too big" .Name))}}
     <form method="post" class="grid gap-3 px-4 pb-2" hx-post="/app/models/get/install" hx-target="closest .catalog-action" hx-swap="outerHTML">
-      <p class="text-muted">{{.MayNotFit}} You can download it, but it may refuse to load when you start it.</p>
+      <p class="text-muted">{{.Doubt}} You can download it, but it may not load when you start it.</p>
       <input type="hidden" name="modelId" value="{{.ID}}">
       <button type="submit" class="btn btn-primary w-full">Download anyway</button>
     </form>
