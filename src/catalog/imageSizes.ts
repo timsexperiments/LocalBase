@@ -32,17 +32,29 @@ export const imageSizesFor = (s: Family | undefined): ReadonlyArray<string> =>
 
 export const largestImagePixels = (s: Family | undefined): number => Math.max(...imageSizesFor(s).map(pixelsOf))
 
-/** Models work in blocks of 64 pixels. */
+/** The engine rounds each side up to a whole number of these blocks. */
 const BLOCK = 64
 
+/** What is cut off when a picture is fitted into another shape, as a part of the whole. */
+export const cutOff = (from: readonly [number, number], to: readonly [number, number]): number => {
+  const ratio = (from[0] * to[1]) / (from[1] * to[0])
+  return 1 - Math.min(ratio, 1 / ratio)
+}
+
 /**
- * The size for an edit of a picture above the model's largest: the same shape, scaled down. undefined when
- * the picture can keep its own size.
+ * The size for an edit of a picture above the model's largest: scaled down, in the shape that cuts off least.
+ * undefined when the picture can keep its own size.
  */
 export const fittedEditSize = (s: Family | undefined, width: number, height: number): string | undefined => {
   const most = largestImagePixels(s)
-  if (width * height <= most) return undefined
-  const scale = Math.sqrt(most / (width * height))
-  const side = (n: number) => Math.floor((n * scale) / BLOCK) * BLOCK
-  return `${side(width)}x${side(height)}`
+  const up = (n: number) => Math.ceil(n / BLOCK) * BLOCK
+  if (up(width) * up(height) <= most) return undefined
+  const scale = Math.min(1, Math.sqrt(most / (width * height)))
+  const sides = (n: number) => [up(n * scale), up(n * scale) - BLOCK]
+  const fits = sides(width)
+    .flatMap((w) => sides(height).map((h) => [w, h] as const))
+    .filter(([w, h]) => w > 0 && h > 0 && w * h <= most)
+  const cut = (size: readonly [number, number]) => cutOff([width, height], size)
+  // Of two that cut off the same, the larger comes first.
+  return fits.reduce((best, size) => (cut(size) < cut(best) ? size : best)).join("x")
 }

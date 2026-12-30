@@ -244,6 +244,14 @@ describe("an edit", () => {
     expect(studio.api.last.path).toBe(`${RUNS}/v1/images/edits`)
   })
 
+  test("of a picture above the model's largest is scaled down", async () => {
+    const { studio } = await openEditor()
+    const source = results(studio.ui).put(owner, "image/png", png(2048, 2048))
+    await studio.post(GENERATE, { ...edit, source })
+    const read = readMultipart(studio.api.last.contentType, studio.api.last.body)
+    expect("form" in read && read.form.get("size")?.map((v) => v.value)).toEqual(["1024x1024"])
+  })
+
   test("starts from a picture of one's own, kept without what else its file says", async () => {
     const chunk = (type: string, data: Uint8Array) => {
       const head = Buffer.alloc(8)

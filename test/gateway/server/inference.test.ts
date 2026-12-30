@@ -310,6 +310,9 @@ describe("a picture's size", () => {
       expect([r.status, r.error.param]).toEqual([400, "size"])
       expect(r.error.message).toBe(`size for model '${EDIT_MODEL}' must be one of 256x256, 512x512, 512x768, 768x512.`)
     }
+    const auto = await g.post("/v1/images/generations", { ...body, size: "auto" })
+    expect(auto.error.message).toEndWith("must be one of 256x256, 512x512, 512x768, 768x512.")
+    expect((await g.post("/v1/images/generations", { ...body, size: 512 })).status).toBe(400)
     expect((await g.post("/v1/images/generations", { ...body, size: "512x768" })).status).toBe(200)
   })
 

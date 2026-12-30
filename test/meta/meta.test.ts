@@ -3,6 +3,7 @@
 /** Models as people see them: recommended, projected onto this computer, searched and described. */
 import { expect, test } from "bun:test"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
+import { IMAGE_SIZES } from "../../src/catalog/imageSizes.ts"
 import type { Spec } from "../../src/catalog/spec.ts"
 import {
   describeFit,
@@ -72,6 +73,21 @@ test("a model is projected onto this computer, and a failed read of its measurem
   expect(after.model.catalog.memory).toMatchObject({
     ...{ fit: { verdict: "unknown" }, demandBytes: 0, source: "unavailable", storageEstimateGb: spec.storageGb }
   })
+})
+
+test.each([
+  ["dreamshaper-8-lcm", ["256x256", "512x512", "512x768", "768x512"]],
+  ["juggernaut-xl-v9", IMAGE_SIZES]
+])("%s lists the sizes it makes", async (id, sizes) => {
+  const input = {
+    rootDir: tempDir(),
+    catalog,
+    memory: { totalGb: 64, unified: true },
+    cli: true,
+    config: emptyConfig()
+  }
+  const { model } = await run(project({ ...input, store: await openStore() }, catalog.byId(id)!))
+  expect(model.catalog.capabilities).toMatchObject({ kind: "image", sizes })
 })
 
 interface Listed {

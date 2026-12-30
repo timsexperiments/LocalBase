@@ -51,7 +51,7 @@
     {{if gt (len .Models) 1}}{{template "lab-model-sheet" .Models}}{{else}}<input type="hidden" name="model" value="{{(index .Models 0).ID}}"{{if (index .Models 0).Edits}} data-edits{{end}}{{if (index .Models 0).Avoids}} data-avoids{{end}}{{if (index .Models 0).Large}} data-large{{end}}>{{end}}
     <dialog id="image-change" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="image-change-title">
       {{template "sheet-head" (dict "ID" "image-change-title" "Title" "How much to change")}}
-      <p class="px-4 pb-2 text-sm text-muted">Results depend on the model. The new picture keeps this one’s shape.</p>
+      <p class="px-4 pb-2 text-sm text-muted">Results depend on the model. The new picture stays close to this one’s shape. Its edges may be trimmed a little.</p>
       <fieldset class="list-group mx-4 mb-2"><legend class="sr-only">How much to change</legend>
         {{range .Changes}}<label class="list-row cursor-pointer"><input type="radio" name="change" value="{{.ID}}" data-label="{{.Label}}" {{if eq .ID "some"}}checked{{end}} class="tick"><span class="flex-1">{{.Name}}<span class="block text-sm font-normal text-muted">{{.Note}}</span></span></label>{{end}}
       </fieldset>

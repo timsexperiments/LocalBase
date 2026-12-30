@@ -4,7 +4,6 @@
  * Request validation for the JSON inference routes. Failures are `400 validation_failed` with
  * "Validation failed: path: message".
  */
-import { IMAGE_SIZES } from "../../catalog/imageSizes.ts"
 import * as ApiError from "../httpx/errors.ts"
 import { isObject, typeName } from "../../shared/guards.ts"
 import { compareBytes } from "../../shared/order.ts"
@@ -657,7 +656,8 @@ export const validateImageGeneration = (req: Obj): Checker => {
   c.optNumber(req, "", "n", 1, 10, false)
   c.optEnum(req, "quality", "standard", "hd")
   c.optEnum(req, "response_format", "url", "b64_json")
-  c.optEnum(req, "size", ...IMAGE_SIZES)
+  // Which sizes it can be depends on the model.
+  c.optString(req, "", "size")
   c.optEnum(req, "style", "vivid", "natural")
   c.optString(req, "", "user")
   return c
