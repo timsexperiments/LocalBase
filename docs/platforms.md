@@ -5,7 +5,7 @@ This page says what has actually been run, and on what. "Not run" doesn't mean i
 | Platform | Chat | Images | Speech | Transcription | Video |
 | --- | --- | --- | --- | --- | --- |
 | **macOS, Apple Silicon** | Works | Works | Works | Works | Experimental |
-| **Linux x86-64, with a GPU** | [Ran on one NVIDIA GPU](#linux-with-an-nvidia-gpu) | Ran on one NVIDIA GPU | Crashes on one NVIDIA GPU | Ran on one NVIDIA GPU | Not supported |
+| **Linux x86-64, with a GPU** | [Ran on one NVIDIA GPU](#linux-with-an-nvidia-gpu) | Ran on one NVIDIA GPU | Ran on one NVIDIA GPU | Ran on one NVIDIA GPU | Not supported |
 | **Linux x86-64, no GPU** | Works slowly, with a lowered memory reserve | Needs a Vulkan driver, not run | Needs a Vulkan driver, not run | Works on the CPU | Not supported |
 | **Windows x64** ([preview](install.md#windows-x64-preview)) | CPU, not run | CPU, not run | Kokoro, imported, not run | CPU, not run | Needs NVIDIA, not run |
 | **Linux ARM64** | No runtime | No runtime | No runtime | Works on the CPU | Not supported |
@@ -60,7 +60,7 @@ LocalBase uses one GPU, the first that `nvidia-smi` lists, for every model. To u
 One computer, with an RTX 4070 SUPER of 12 GB, an Intel GPU beside it and NVIDIA's Vulkan driver, tried a few requests of each kind on the NVIDIA GPU:
 
 - **Qwen3.5 4B, Qwen3 Embedding 0.6B, DreamShaper 8 LCM and Whisper Base** answered. Nobody has tried models that only partly fit, or long use.
-- **Qwen3 speech** crashed at its first request.
+- **Qwen3 speech** answered 18 requests, with cloned voices, two at once and stops midway. This was a build from the same source as the one LocalBase downloads, `tts-server-v0.0.3`. That one hasn't run on an NVIDIA GPU itself.
 - **With NVIDIA's Vulkan driver hidden,** chat, a question about a picture, embeddings and transcription ran on the CPU, and no part of a model went onto the Intel GPU.
 
 ## Linux without a GPU
@@ -84,7 +84,7 @@ A container isn't a real computer: signing in, a real reboot and GPUs are still 
 ## Not run anywhere yet
 
 - A real Windows computer, and any model on Windows.
-- An AMD or Intel GPU on Linux, several NVIDIA GPUs, and NVIDIA on Windows.
+- An AMD GPU on Linux, an Intel GPU there for anything but Qwen3 speech, several NVIDIA GPUs, and NVIDIA on Windows.
 - A Mac with 8 or 16 GB of memory.
 - `local-base start` on a real Linux computer, outside a container.
 - Your own `llama-server` on Linux ARM64 or macOS Intel.
