@@ -4,6 +4,12 @@
 import type { AdmissionError } from "./admission.ts"
 import { gibText } from "./gib.ts"
 
+/** The message, and for a figure raised to a peak seen here, how to clear that peak. */
+export const withPeakAdvice = (e: AdmissionError, message: string): string =>
+  e.confidence === "observed"
+    ? `${message} The figure is the most this computer has seen the model use. If that came from an unusually large request, clear it with local-base models forget-peaks <model>.`
+    : message
+
 /**
  * Says why a runtime wasn't started, what has the memory and what to do. The figures are the
  * host's reserve, what is free and what LocalBase has reserved, never which models. Anything else

@@ -72,10 +72,20 @@ test.skipIf(process.platform !== "darwin")("reading a process's memory can be cu
 })
 
 test.skipIf(process.platform !== "darwin")("this macOS can measure what a process holds", async () => {
-  const read = (runtime: string) => run(Effect.flatMap(spawner, (sp) => footprintWith(sp)(process.pid, runtime)))
+  const sp = await run(spawner)
+  const asked: Array<unknown> = []
+  const watched = {
+    ...sp,
+    spawn: (command: ChildProcess.Command) => {
+      asked.push(ChildProcess.isStandardCommand(command) && command.args)
+      return sp.spawn(command)
+    }
+  }
+  const read = (runtime: string) => run(footprintWith(watched)(process.pid, runtime))
   const [dirty, withFile] = [await read("image"), await read("llm")]
   expect(dirty).toBeGreaterThan(2 ** 20)
   expect(withFile).toBeGreaterThan(dirty!)
+  expect(asked[0]).toEqual(["--vmObjectDirty", "-p", String(process.pid)])
 })
 
 test.skipIf(process.platform !== "darwin").each([

@@ -19,7 +19,7 @@ import {
 import type { Controller } from "../memory/controller.ts"
 import { type Demand, GIB } from "../memory/estimate.ts"
 import { isGpuPool } from "../memory/gpupool.ts"
-import { refusalText } from "../memory/refusal.ts"
+import { refusalText, withPeakAdvice } from "../memory/refusal.ts"
 import { redactUrl } from "../acquire/profiles.ts"
 import { Group } from "../obs/handler.ts"
 import { fixed1 } from "../obs/read.ts"
@@ -76,7 +76,10 @@ export const admissionApiError = (ae: AdmissionError): ApiError.ApiError => {
       status: 422,
       type: "invalid_request_error",
       code: "model_too_large",
-      message: `This model requires about ${gib(ae.requestedBytes)} of ${what}, but only ${gib(ae.availableBytes)} is available for ${where} (${gib(ae.capacityBytes)} total, after the safety reserve). It cannot be loaded here even when nothing else is running. Use a smaller quantization or a smaller model, a smaller context size, or keep less for the computer: set memory.systemReserve (percent and minimumGb) with local-base configure --config.`,
+      message: withPeakAdvice(
+        ae,
+        `This model requires about ${gib(ae.requestedBytes)} of ${what}, but only ${gib(ae.availableBytes)} is available for ${where} (${gib(ae.capacityBytes)} total, after the safety reserve). It cannot be loaded here even when nothing else is running. Use a smaller quantization or a smaller model, a smaller context size, or keep less for the computer: set memory.systemReserve (percent and minimumGb) with local-base configure --config.`
+      ),
       param: "model"
     })
   }
@@ -91,7 +94,7 @@ export const admissionApiError = (ae: AdmissionError): ApiError.ApiError => {
     status: 503,
     type: "api_error",
     code: "insufficient_memory",
-    message,
+    message: withPeakAdvice(ae, message),
     headers: { "retry-after": "5" }
   })
 }
