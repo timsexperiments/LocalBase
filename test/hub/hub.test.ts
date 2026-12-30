@@ -244,6 +244,18 @@ test.each(["nomic-ai/nomic-embed-text-v1.5-GGUF", "CompendiumLabs/bge-small-en-v
   }
 )
 
+test.each([
+  ["org/painter-sd15", [], "Stable-Diffusion"],
+  ["org/painter", ["base_model:finetune:stable-diffusion-v1-5/stable-diffusion-v1-5"], "Stable-Diffusion"],
+  ["org/painter", ["base_model:finetune:stabilityai/stable-diffusion-xl-base-1.0"], "painter"]
+])("the checkpoint %s with base %p is of the family %s", (id, tags, family) => {
+  const info = described(id, {}, { "painter.safetensors": 2e9 }, "text-to-image", tags)
+  expect(Result.getOrThrow(generateEntry(builtInCatalog(), info, { repo: id, selector: "" }, "")).spec).toMatchObject({
+    kind: "image",
+    family
+  })
+})
+
 test("a .ckpt checkpoint is refused before it is downloaded", () => {
   const choices = entryChoices(repository("CompVis/stable-diffusion-v-1-4-original"))
   expect(Result.isFailure(choices) && choices.failure.message).toContain("LocalBase refuses .ckpt files")

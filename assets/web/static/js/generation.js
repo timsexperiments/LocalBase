@@ -1,6 +1,6 @@
 // Generation controls for the chat model and
 // each tool model. Blank fields use the model's defaults.
-import { imageLora, imageSizes } from "./chat-tools.js";
+import { imageLora, imageSizesOf } from "./chat-tools.js";
 
 const el = (tag, props = {}, ...children) => {
   const node = document.createElement(tag);
@@ -66,7 +66,7 @@ export function settingsFields(mode, model, initial, report) {
   }
   if (mode === "image") {
     const size = el("select", { class: "input" }, el("option", { value: "" }, "Model default"),
-      ...imageSizes.map((s) => el("option", { value: s.value, selected: settings.image.size === s.value }, s.label)));
+      ...imageSizesOf(model).map((s) => el("option", { value: s.value, selected: settings.image.size === s.value }, s.label)));
     size.addEventListener("change", () => set("image", { size: size.value || undefined }));
     const negative = el("textarea", { class: "input min-h-20", maxLength: 16384, placeholder: "What to avoid, e.g. blurry, extra fingers", value: settings.image.negative_prompt ?? "" });
     negative.addEventListener("input", () => set("image", { negative_prompt: negative.value || undefined }));

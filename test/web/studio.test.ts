@@ -211,6 +211,17 @@ describe("an edit", () => {
     return { studio, picture, source }
   }
 
+  test("and the large resolution are offered only where the model makes them", async () => {
+    const { studio } = await openEditor()
+    const { main } = await studio.get("/app/studio/image")
+    const large = [...main.matchAll(/name="model" value="([^"]+)"[^>]*data-large/g)].map((m) => m[1])
+    expect(large).toEqual([EDITOR])
+    for (const model of [PLAIN, EDITOR]) {
+      await studio.post(GENERATE, { prompt: "a boat", model, shape: "square", resolution: "large" })
+    }
+    expect(studio.api.sent.map((s) => s.size)).toEqual(["512x512", "1024x1024"])
+  })
+
   test("sends the kept picture at its own size, and starts from it again", async () => {
     const { studio, picture, source } = await openEditor()
     await studio.post(GENERATE, { ...edit, source })

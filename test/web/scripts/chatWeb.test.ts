@@ -20,7 +20,7 @@ const FULL = {
 }
 const PAINTER = {
   id: "painter",
-  catalog: { kind: "image", features: [], capabilities: { kind: "image" } },
+  catalog: { kind: "image", features: [], capabilities: { kind: "image", sizes: ["512x512"] } },
   device: { installed: true, selected: true }
 }
 const SITE = "https://tides.example/today"

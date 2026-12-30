@@ -96,6 +96,7 @@ test.each<[string, Spec, string, boolean]>([
   ["speech with a context", first("tts"), "ctx=2048", true],
   ["speech with no number for its context", first("tts"), "ctx=x", false],
   ["an image", image, `1024x1024;diffusion-fa=${on(image.imageLaunchOptions?.diffusionFlashAttention)}`, true],
+  ["an image below the largest size", image, "512x512;diffusion-fa=on", false],
   [
     "a video",
     video,

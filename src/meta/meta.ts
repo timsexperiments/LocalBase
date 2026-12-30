@@ -20,6 +20,7 @@ import {
   type Spec,
   type Unsupported
 } from "../catalog/spec.ts"
+import { imageSizesFor } from "../catalog/imageSizes.ts"
 import { compare, fold } from "../collate/collate.ts"
 import { capabilitiesFor, type Mismatch, mismatchJson } from "../runtime/capabilities.ts"
 import type { MachineMemory } from "../memory/host.ts"
@@ -211,17 +212,15 @@ export const kindCapabilities = (s: Spec, voices: ReadonlyArray<Voice>): Record<
       width: q.maxWidth
     }
   }
-  const l = s.imageLaunchOptions?.lora
-  if (l !== undefined) {
-    return {
-      kind: "image",
-      lora: {
-        defaultStrength: l.defaultStrength,
-        maximum: IMAGE_LORA_MAX_STRENGTH,
-        minimum: 0,
-        trigger: l.trigger !== "" ? l.trigger : null
-      }
+  if (s.kind === "image") {
+    const l = s.imageLaunchOptions?.lora
+    const lora = l && {
+      defaultStrength: l.defaultStrength,
+      maximum: IMAGE_LORA_MAX_STRENGTH,
+      minimum: 0,
+      trigger: l.trigger !== "" ? l.trigger : null
     }
+    return { kind: "image", ...(lora ? { lora } : {}), sizes: imageSizesFor(s) }
   }
   return null
 }

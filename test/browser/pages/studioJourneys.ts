@@ -86,6 +86,25 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "the resolution can be chosen only for a model that makes large pictures",
+    run: async ({ tab }) => {
+      await tab.open("/app/studio/image")
+      const offered = (model: string) =>
+        tab.evaluate(`(() => {
+          document.querySelector('.lab-dock [name=model][value="${model}"]').click();
+          const sent = new FormData(document.querySelector(".lab-dock")).get("resolution");
+          return { shown: !document.querySelector("[data-resolution]").hidden, sent };
+        })()`)
+      const large = await offered("juggernaut-xl-v9")
+      await tab.evaluate(click(".lab-dock [name=resolution][value=large]"))
+      const small = await offered("dreamshaper-8-lcm")
+      const again = await offered("juggernaut-xl-v9")
+      need(large.shown && large.sent === "standard", `the large model offers ${JSON.stringify(large)}`)
+      need(!small.shown && small.sent === null, `the small model offers ${JSON.stringify(small)}`)
+      need(again.shown && again.sent === "large", `the choice became ${JSON.stringify(again)}`)
+    }
+  },
+  {
     name: "a photo of one's own can be edited: upright, and without where it was taken",
     run: async ({ tab }) => {
       await chooseOwnPicture(tab)

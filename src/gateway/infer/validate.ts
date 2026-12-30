@@ -4,6 +4,7 @@
  * Request validation for the JSON inference routes. Failures are `400 validation_failed` with
  * "Validation failed: path: message".
  */
+import { IMAGE_SIZES } from "../../catalog/imageSizes.ts"
 import * as ApiError from "../httpx/errors.ts"
 import { isObject, typeName } from "../../shared/guards.ts"
 import { compareBytes } from "../../shared/order.ts"
@@ -622,15 +623,6 @@ export const validateDecision = (req: Obj): Checker => {
 
 // --- images -------------------------------------------------------------------------------------
 
-export const IMAGE_SIZES: ReadonlyArray<string> = [
-  "256x256",
-  "512x512",
-  "1024x1024",
-  "512x768",
-  "768x512",
-  "768x1024",
-  "1024x768"
-]
 export const IMAGE_LORA_MAX_STRENGTH = 2
 export const EXTRA_ARGS_MARKER = "sd_cpp_extra_args"
 

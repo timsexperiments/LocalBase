@@ -240,7 +240,7 @@ Image to image.
 | `n` | number |  |  |
 | `prompt` | string | yes |  |
 | `response_format` | `url`, `b64_json` |  |  |
-| `size` | `256x256`, `512x512`, `1024x1024` |  |  |
+| `size` | `256x256`, `512x512`, `512x768`, `768x512`, `768x1024`, `1024x768`, `1024x1024` |  | A model may make fewer: see `sizes` in the model list. With none, the edit has the size of the first picture, scaled down to the model's largest. |
 
 **Responses:**
 
@@ -277,7 +277,7 @@ Text to image.
 | `quality` | `standard`, `hd` |  |  |
 | `response_format` | `url`, `b64_json` |  |  |
 | `seed` | integer |  | Exact. With none, the API uses 42, so the same prompt gives the same image. |
-| `size` | `256x256`, `512x512`, `1024x1024` |  | Sizes the model supports. |
+| `size` | `256x256`, `512x512`, `512x768`, `768x512`, `768x1024`, `1024x768`, `1024x1024` |  | A model may make fewer: see `sizes` in the model list. With none, 512x512. |
 | `steps` | integer |  |  |
 | `style` | `vivid`, `natural` |  |  |
 | `user` | string |  |  |
@@ -1269,7 +1269,7 @@ The `/v1/images/edits` body, at most 32 MiB, and that route's permission. It run
 | `n` | number |  |  |
 | `prompt` | string | yes |  |
 | `response_format` | `url`, `b64_json` |  |  |
-| `size` | `256x256`, `512x512`, `1024x1024` |  |  |
+| `size` | `256x256`, `512x512`, `512x768`, `768x512`, `768x1024`, `1024x768`, `1024x1024` |  | A model may make fewer: see `sizes` in the model list. With none, the edit has the size of the first picture, scaled down to the model's largest. |
 
 **Responses:**
 
@@ -1308,7 +1308,7 @@ The `/v1/images/generations` body, at most 32 MiB, and that route's permission. 
 | `quality` | `standard`, `hd` |  |  |
 | `response_format` | `url`, `b64_json` |  |  |
 | `seed` | integer |  | Exact. With none, the API uses 42, so the same prompt gives the same image. |
-| `size` | `256x256`, `512x512`, `1024x1024` |  | Sizes the model supports. |
+| `size` | `256x256`, `512x512`, `512x768`, `768x512`, `768x1024`, `1024x768`, `1024x1024` |  | A model may make fewer: see `sizes` in the model list. With none, 512x512. |
 | `steps` | integer |  |  |
 | `style` | `vivid`, `natural` |  |  |
 | `user` | string |  |  |

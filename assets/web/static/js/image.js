@@ -173,19 +173,21 @@ function chooseRadios(form, pairs) {
   }
 }
 
-// Words to avoid are asked for only where the model takes them into account.
-function syncAvoid(form = document.querySelector("form.lab-dock")) {
-  const field = form?.querySelector("[data-avoid]");
-  if (!field) return;
-  const on = !!form.querySelector("[name=model][data-avoids]:checked, input[type=hidden][name=model][data-avoids]");
-  field.hidden = !on;
-  field.querySelector("input").disabled = !on;
+// Words to avoid and the resolution are asked for only where the model takes them into account.
+function syncModel(form = document.querySelector("form.lab-dock")) {
+  const model = form?.querySelector("[name=model]:checked, input[type=hidden][name=model]");
+  if (!model || !form.querySelector("[data-avoid]")) return;
+  const avoid = form.querySelector("[data-avoid]");
+  avoid.hidden = !model.hasAttribute("data-avoids");
+  avoid.querySelector("input").disabled = avoid.hidden;
+  const resolution = form.querySelector("[data-resolution]");
+  resolution.hidden = resolution.disabled = !model.hasAttribute("data-large");
 }
 document.addEventListener("change", (event) => {
-  if (event.target.matches?.("form.lab-dock input[name=model]")) syncAvoid(event.target.form);
+  if (event.target.matches?.("form.lab-dock input[name=model]")) syncModel(event.target.form);
 });
-document.addEventListener("htmx:load", () => syncAvoid());
-syncAvoid();
+document.addEventListener("htmx:load", () => syncModel());
+syncModel();
 
 const canEdit = (form) => !!form?.querySelector('[name="model"][data-edits]');
 
@@ -223,7 +225,7 @@ function setSource(form, url = "", own = false) {
     if (note) note.hidden = !off;
   }
   syncChips(form);
-  syncAvoid(form);
+  syncModel(form);
 }
 
 // A picture of one's own: it is made ready here, and only that copy is sent to LocalBase.

@@ -89,6 +89,8 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **In Chat's sidebar, New chat and your chats come first.** My voices, Connect an app and Settings are at the bottom of every page's sidebar.
 - **A chat's temperature, length and media settings stay with that chat**, not only until the page reloads.
 - **A model loads smaller or slower before it is refused.** When memory is short, a chat model gives up its prompt cache, then some of its context. On a Mac it may then take part of the memory kept for the computer, as long as macOS reports no pressure. Chat says when that happened. See [the memory reserve](docs/memory-reserve-guide.md#when-memory-is-short).
+- **Stable Diffusion 1.5 models make pictures up to 512 × 768,** the size they are made for. This includes DreamShaper 8 LCM, and models you add from now on that say they are based on it. A 1024 × 1024 picture took more than twice the memory LocalBase had planned, up to 10 GB on an NVIDIA GPU, and could fail. Chat and Studio offer only the sizes a model makes. The API refuses others with a 400 that names them, and `GET /_localbase/models` lists them under `catalog.capabilities.sizes`.
+- **An edit without a `size` is no larger than the model's largest size.** A bigger picture is scaled down and keeps its shape. Before, the edit was as large as the picture sent, up to 2048 × 2048, which took more memory than planned.
 - **Downloads are named after what they hold:** a picture after its prompt, a transcript after its recording, in place of `image.png` and `transcript.txt`.
 
 ### Fixed

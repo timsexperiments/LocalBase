@@ -5,6 +5,7 @@
  * feed peaks.
  */
 import type { MemoryPeak } from "../catalog/annotations.ts"
+import { isStableDiffusion1, largestImagePixels } from "../catalog/imageSizes.ts"
 import { usesReferenceMeasurements } from "../catalog/spec.ts"
 import { artifactSize, isDecision, isEmbedding, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
 import type { Geometry } from "../gguf/gguf.ts"
@@ -145,7 +146,8 @@ const imageFamilyFor = (s: Spec): ImageFamily => {
   if (s.family.toLowerCase().includes("xl")) {
     return { pixels: mega, tokens: 4096, heads: 10, width: 640, vaeMaps: SDXL_VAE_LIVE_FEATURE_MAPS }
   }
-  return { pixels: 512 * 512, tokens: 4096, heads: 8, width: 320, vaeMaps: VAE_LIVE_FEATURE_MAPS }
+  const pixels = isStableDiffusion1(s) ? largestImagePixels(s) : 512 * 512
+  return { pixels, tokens: pixels / 64, heads: 8, width: 320, vaeMaps: VAE_LIVE_FEATURE_MAPS }
 }
 
 const imageFlash = (s: Spec) => s.imageLaunchOptions?.diffusionFlashAttention === true
@@ -314,7 +316,13 @@ export const measuredCatalog = (s: Spec, geometry: Geometry | undefined): Demand
       break
     case "image": {
       const m = byModel("image", s.modelId)
-      if (m !== undefined && m.shape.diffusionFlashAttention === imageFlash(s)) r = m
+      if (
+        m !== undefined &&
+        m.shape.diffusionFlashAttention === imageFlash(s) &&
+        m.shape.width * m.shape.height >= largestImagePixels(s)
+      ) {
+        r = m
+      }
       break
     }
     case "video": {
@@ -365,8 +373,13 @@ export const feedPeakMatchesLaunch = (s: Spec, shape: string, geometry: Geometry
       return shape === "default"
     case "tts":
       return /^ctx=\d+$/.test(shape)
-    case "image":
-      return shape.endsWith(";diffusion-fa=" + onOff(imageFlash(s)))
+    case "image": {
+      const [, width, height] = /^(\d+)x(\d+);/.exec(shape) ?? []
+      return (
+        Number(width) * Number(height) >= largestImagePixels(s) &&
+        shape.endsWith(";diffusion-fa=" + onOff(imageFlash(s)))
+      )
+    }
     case "video": {
       if (s.videoRuntime === undefined) return false
       const q = s.videoRuntime.qualification

@@ -1,17 +1,18 @@
 // Making the pictures, speech and video a chat model asks for. Loaded when one first does.
 import { blockOf, keyed, make, rowNode, stepLine } from "./chat-steps.js";
-import { ArgumentsError, imageLora, imageSizes, parseArguments } from "./chat-tools.js";
+import { ArgumentsError, imageLora, imageSizesOf, parseArguments } from "./chat-tools.js";
 import { api, check, defaultGenerationSettings, defined, isInt, jsonRequest } from "./tools.js";
 
 export function imageParameters(s, model) {
-  check(s.size === undefined || imageSizes.some(({ value }) => value === s.size), "image size");
   check(s.negative_prompt === undefined || (typeof s.negative_prompt === "string" && s.negative_prompt.length <= 16384), "negative prompt");
   check(s.seed === undefined || (isInt(s.seed) && s.seed >= 0 && s.seed <= 2147483647), "seed");
   check(s.steps === undefined || (isInt(s.steps) && s.steps >= 1 && s.steps <= 150), "steps");
   check(s.cfg_scale === undefined || (typeof s.cfg_scale === "number" && s.cfg_scale >= 0 && s.cfg_scale <= 30), "guidance");
   // Studio-only fields (strength, n) are not sent from chat.
-  const tuning = defined({ size: s.size, negative_prompt: s.negative_prompt, seed: s.seed, steps: s.steps, cfg_scale: s.cfg_scale });
-  const lora = model ? imageLora(model) : undefined;
+  // A saved size that the model doesn't make gives way to its default.
+  const size = imageSizesOf(model).find(({ value }) => value === s.size)?.value;
+  const tuning = defined({ size, negative_prompt: s.negative_prompt, seed: s.seed, steps: s.steps, cfg_scale: s.cfg_scale });
+  const lora = imageLora(model);
   if (!lora || s.lora_strength === undefined) return tuning;
   check(typeof s.lora_strength === "number" && s.lora_strength >= 0 && s.lora_strength <= lora.maximum, "LoRA strength");
   return { ...tuning, lora_strength: s.lora_strength };

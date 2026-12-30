@@ -3986,12 +3986,12 @@
                 "memoryPeaks": [
                   {
                     "variant": "safetensors F16 (LCM)",
-                    "launchShape": "512x512;steps=4;diffusion-fa=on",
-                    "peakBytes": 3878745539,
-                    "backendAcceleratorBytes": 3878745539,
+                    "launchShape": "512x768;steps=4;diffusion-fa=on",
+                    "peakBytes": 4682804101,
+                    "backendAcceleratorBytes": 4682804101,
                     "hostBufferBytes": 0,
-                    "peakRssBytes": 3006021632,
-                    "measuredAt": "2026-10-14",
+                    "peakRssBytes": 3007889408,
+                    "measuredAt": "2026-12-29",
                     "hardware": "Apple M-series 64 GiB, macOS 26"
                   }
                 ],
@@ -4014,12 +4014,12 @@
           "memoryPeaks": [
             {
               "variant": "safetensors F16 (LCM)",
-              "launchShape": "512x512;steps=4;diffusion-fa=on",
-              "peakBytes": 3878745539,
-              "backendAcceleratorBytes": 3878745539,
+              "launchShape": "512x768;steps=4;diffusion-fa=on",
+              "peakBytes": 4682804101,
+              "backendAcceleratorBytes": 4682804101,
               "hostBufferBytes": 0,
-              "peakRssBytes": 3006021632,
-              "measuredAt": "2026-10-14",
+              "peakRssBytes": 3007889408,
+              "measuredAt": "2026-12-29",
               "hardware": "Apple M-series 64 GiB, macOS 26"
             }
           ],

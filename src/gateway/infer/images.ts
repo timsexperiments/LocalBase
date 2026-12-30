@@ -6,6 +6,7 @@
  */
 import { Effect, Scope } from "effect"
 import { HttpServerRequest } from "effect/http"
+import { fittedEditSize, imageSizesFor } from "../../catalog/imageSizes.ts"
 import type { Spec } from "../../catalog/spec.ts"
 import { imageMimeFromMagic, type ImageDims, validateJPEG, validatePNG } from "../../mediacheck/imagecheck.ts"
 import { imageLoraPath } from "../../runtime/image.ts"
@@ -18,7 +19,7 @@ import { CurrentRequestId, type Handler, leased, type ServiceLease } from "./han
 import { sdSeed } from "./imageseed.ts"
 import { relay, runtimeError } from "./relay.ts"
 import { Inference, logAdmissionRejection } from "./telemetry.ts"
-import { Checker, EXTRA_ARGS_MARKER, IMAGE_SIZES, imageTuning, type Obj, validateImageGeneration } from "./validate.ts"
+import { Checker, EXTRA_ARGS_MARKER, imageTuning, type Obj, validateImageGeneration } from "./validate.ts"
 
 export const IMAGE_EDIT_MAX_BYTES = 20 * 1024 * 1024
 export const IMAGE_FILE_MAX_BYTES = 8 * 1024 * 1024
@@ -98,6 +99,14 @@ const loraUnusable = (spec: Spec | undefined, strength: number | undefined): Api
   )
 }
 
+/** A size the model isn't offered at. */
+const sizeUnusable = (spec: Spec | undefined, size: unknown): ApiError.ApiError | undefined => {
+  const sizes = imageSizesFor(spec)
+  if (typeof size !== "string" || sizes.includes(size)) return undefined
+  const whose = spec === undefined ? "size" : `size for model '${spec.modelId}'`
+  return ApiError.badRequest(`${whose} must be one of ${sizes.join(", ")}.`, "size")
+}
+
 /** The 413 of a route with its own limit. */
 export const payloadTooLargeLimit = (limit: number) =>
   new ApiError.ApiError({
@@ -166,7 +175,8 @@ export const imageGeneration = (h: Handler) =>
       const tuning = tuningFrom(req)
       const model = typeof req["model"] === "string" ? req["model"] : ""
       const target = model !== "" ? model : activeImageModel(h)
-      const unusable = loraUnusable(h.opts.catalog.byId(target), tuning.loraStrength)
+      const asked = h.opts.catalog.byId(target)
+      const unusable = loraUnusable(asked, tuning.loraStrength) ?? sizeUnusable(asked, req["size"])
       if (unusable !== undefined) return yield* unusable
       const lease = yield* acquireImage(h, scope, model)
       for (const k of ["negative_prompt", "seed", "steps", "cfg_scale", "lora_strength"]) delete req[k]
@@ -257,10 +267,9 @@ export const imageEdit = (h: Handler) =>
       }
       const n = present("n") ? Number(text("n") ?? "") : 1
       if (n !== Math.trunc(n) || n < 1 || n > 10) return yield* bad("n must be an integer from 1 to 10.", "n")
-      const size = text("size") ?? ""
-      if (size !== "" && !IMAGE_SIZES.includes(size)) {
-        return yield* bad(`size must be one of ${IMAGE_SIZES.join(", ")}.`, "size")
-      }
+      let size = text("size") ?? ""
+      const wrongSize = size === "" ? undefined : sizeUnusable(spec, size)
+      if (wrongSize !== undefined) return yield* wrongSize
       if (present("response_format")) {
         const v = text("response_format")
         if (v !== "url" && v !== "b64_json")
@@ -311,6 +320,8 @@ export const imageEdit = (h: Handler) =>
         ) {
           return yield* bad("Images must have valid dimensions no larger than 2048x2048 (4.2 megapixels).", param)
         }
+        // Without a size, the engine makes the edit as large as the first picture.
+        if (i === 0 && size === "") size = fittedEditSize(spec, d.width, d.height) ?? ""
       }
       const lease = yield* acquireImage(h, scope, modelId)
       const upstream = new FormData()

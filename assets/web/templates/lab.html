@@ -48,7 +48,7 @@
       </div>
       {{template "lab-field" (dict "Name" "prompt" "Label" "Prompt" "Max" 16384 "Placeholder" "Describe the picture" "Action" "Generate")}}
     </div>
-    {{if gt (len .Models) 1}}{{template "lab-model-sheet" .Models}}{{else}}<input type="hidden" name="model" value="{{(index .Models 0).ID}}"{{if (index .Models 0).Edits}} data-edits{{end}}{{if (index .Models 0).Avoids}} data-avoids{{end}}>{{end}}
+    {{if gt (len .Models) 1}}{{template "lab-model-sheet" .Models}}{{else}}<input type="hidden" name="model" value="{{(index .Models 0).ID}}"{{if (index .Models 0).Edits}} data-edits{{end}}{{if (index .Models 0).Avoids}} data-avoids{{end}}{{if (index .Models 0).Large}} data-large{{end}}>{{end}}
     <dialog id="image-change" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="image-change-title">
       {{template "sheet-head" (dict "ID" "image-change-title" "Title" "How much to change")}}
       <p class="px-4 pb-2 text-sm text-muted">Results depend on the model. The new picture keeps this one’s shape.</p>
@@ -63,7 +63,7 @@
         <label class="list-row cursor-pointer"><input type="radio" name="shape" value="portrait" data-label="Portrait" class="tick"><span aria-hidden="true" class="shape-glyph shape-portrait"></span><span class="flex-1">Portrait</span></label>
         <label class="list-row cursor-pointer"><input type="radio" name="shape" value="landscape" data-label="Landscape" class="tick"><span aria-hidden="true" class="shape-glyph shape-landscape"></span><span class="flex-1">Landscape</span></label>
       </fieldset>
-      <fieldset class="mx-4 mb-2"><legend class="list-label mt-0">Resolution</legend><div class="list-group">
+      <fieldset class="mx-4 mb-2" data-resolution{{if not (index .Models 0).Large}} hidden disabled{{end}}><legend class="list-label mt-0">Resolution</legend><div class="list-group">
         <label class="list-row cursor-pointer"><input type="radio" name="resolution" value="standard" checked class="tick"><span class="flex-1">Standard</span></label>
         <label class="list-row cursor-pointer"><input type="radio" name="resolution" value="large" class="tick"><span class="flex-1">Large <span class="font-normal text-muted">· takes longer</span></span></label>
       </div></fieldset>
@@ -425,7 +425,7 @@
 <dialog id="lab-model" class="sheet lg:mb-auto lg:rounded-3xl lg:border-b" aria-labelledby="lab-model-title">
   {{template "sheet-head" (dict "ID" "lab-model-title" "Title" "Model")}}
   <fieldset class="list-group mx-4 mb-2"><legend class="sr-only">Model</legend>
-    {{range $i, $m := .}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if $m.EnglishOnly}}data-english-only{{end}}{{if $m.Translates}} data-translates{{end}}{{if $m.Cantonese}} data-cantonese{{end}} {{if $m.Edits}}data-edits{{end}}{{if $m.Avoids}} data-avoids{{end}} {{if eq $i 0}}checked{{end}} class="tick"><span class="flex-1">{{$m.Name}}{{if $m.Active}} <span class="font-normal text-muted">· current</span>{{end}}<span class="block text-sm font-normal text-muted" data-cant-edit hidden>Can’t edit pictures</span></span></label>{{end}}
+    {{range $i, $m := .}}<label class="list-row cursor-pointer"><input type="radio" name="model" value="{{$m.ID}}" data-label="{{$m.Name}}" {{if $m.EnglishOnly}}data-english-only{{end}}{{if $m.Translates}} data-translates{{end}}{{if $m.Cantonese}} data-cantonese{{end}} {{if $m.Edits}}data-edits{{end}}{{if $m.Avoids}} data-avoids{{end}}{{if $m.Large}} data-large{{end}} {{if eq $i 0}}checked{{end}} class="tick"><span class="flex-1">{{$m.Name}}{{if $m.Active}} <span class="font-normal text-muted">· current</span>{{end}}<span class="block text-sm font-normal text-muted" data-cant-edit hidden>Can’t edit pictures</span></span></label>{{end}}
   </fieldset>
 </dialog>
 {{end}}
