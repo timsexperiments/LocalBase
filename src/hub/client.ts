@@ -214,6 +214,26 @@ export class Client {
     }).pipe(Effect.withSpan("hub.modelInfo"))
   }
 
+  /** Up to the first limit bytes of a repository's file; undefined when they can't be had. */
+  fileStart(repo: string, revision: string, path: string, limit: number): Effect.Effect<Uint8Array | undefined> {
+    const self = this
+    return Effect.gen(function* () {
+      const endpoint = yield* self.endpoint
+      const headers: Record<string, string> = { Range: `bytes=0-${limit - 1}` }
+      const token = yield* hfToken(self.options.token)
+      if (token !== "") headers["Authorization"] = "Bearer " + token
+      const file = path.split("/").map(encodeURIComponent).join("/")
+      const res = yield* Effect.tryPromise((signal) =>
+        (self.options.fetch ?? defaultClient(endpoint))(`${endpoint}/${repo}/resolve/${revision}/${file}`, {
+          headers,
+          signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+        })
+      )
+      const start = yield* readBounded(res, limit)
+      return res.ok ? start : undefined
+    }).pipe(Effect.orElseSucceed(() => undefined))
+  }
+
   private schedulerPrediction(endpoint: string, info: ModelInfo): Effect.Effect<string> {
     if (!info.siblings.some((s) => s.rfilename === SCHEDULER_CONFIG)) return Effect.succeed("")
     const likely = likelyKind(info.pipelineTag, info.tags, info.id, info.library)

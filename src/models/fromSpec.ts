@@ -92,6 +92,8 @@ const specArchitecture = (s: Spec): string => {
       break
     case "image":
       if (f.startsWith("stable-diffusion-xl")) return "sdxl"
+      if (f === "stable-diffusion-2") return "sd2"
+      if (f === "stable-diffusion-3") return "sd3"
       if (f.startsWith("stable-diffusion")) return "sd1"
       if (f.startsWith("flux.1")) return "flux1"
       if (f.startsWith("flux.2")) return "flux2"

@@ -68,6 +68,7 @@ export interface ServiceRuntime {
   config(): Config
   resolve(model: string): Effect.Effect<string, RuntimeFailure>
   acquire(modelId: string): Effect.Effect<ServiceLease, RuntimeFailure>
+  pictureFamily(modelId: string): Effect.Effect<Pick<Spec, "family"> | undefined>
   installConsent(modelId: string): Effect.Effect<void, NotInstalledError>
 }
 

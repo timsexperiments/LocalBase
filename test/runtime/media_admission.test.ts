@@ -4,16 +4,20 @@
 import { mac, pc } from "../memory/memorytest.ts"
 import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
-import { primary } from "../../src/catalog/spec.ts"
+import * as fs from "node:fs"
+import { join } from "node:path"
+import { primary, totalArtifactBytes } from "../../src/catalog/spec.ts"
 import { AdmissionError } from "../../src/memory/admission.ts"
 import { reserveBytes } from "../../src/memory/machine.ts"
 import { type Demand, GIB } from "../../src/memory/estimate.ts"
+import { artifact, model, ROLE_WEIGHTS, variant } from "../../src/models/model.ts"
 import { NotInstalledError } from "../../src/runtime/errors.ts"
 import { fitFor } from "../../src/runtime/fit.ts"
 import { mediaShape, raiseToObserved } from "../../src/runtime/plan.ts"
 import { catalogServiceDemand } from "../../src/runtime/serviceDemand.ts"
-import { taskOf } from "../../src/runtime/target.ts"
+import { type Target, taskOf } from "../../src/runtime/target.ts"
 import type { ObservedPeak } from "../../src/store/records.ts"
+import { PICTURES, safetensorsHeader } from "../models/pictures.ts"
 import { catalog, controller, StepHost, use, waitFor } from "./llmtest.ts"
 import { capture } from "./logs.ts"
 import {
@@ -134,7 +138,51 @@ test.each([
   expect(raiseToObserved(estimate, peaks, SHAPE).unifiedBytes).toBe(want)
 })
 
-test("a peak counts for its own file only, and never for an import", async () => {
+/** An imported picture model whose file has a header and is as large as asked, but holds no weights. */
+const importedImage = (f: ImageService, tensors: Uint8Array, bytes: number, sha256 = "a".repeat(64)): Target => {
+  const filename = "picture.safetensors"
+  fs.writeFileSync(join(f.target.dir, filename), tensors)
+  fs.truncateSync(join(f.target.dir, filename), bytes)
+  const weights = artifact({ filename, role: ROLE_WEIGHTS, required: true, sha256 })
+  const v = variant({ id: "v", artifacts: [weights] })
+  const mine = model({ id: "mine", tasks: ["image"], variants: [v] })
+  return { ...f.target, modelId: "mine", model: mine, variant: v, imported: true }
+}
+
+test.each([
+  ["sd1", "dreamshaper-8-lcm"],
+  ["sdxl", "juggernaut-xl-v9"]
+] as const)("an imported %s file is planned like %s", async (family, like) => {
+  const f = await newMissingImageService(60 * GIB)
+  const spec = f.s.d.catalog.byId(like)!
+  const bytes = totalArtifactBytes(spec)
+  const planned = await demandOf(f, importedImage(f, safetensorsHeader(PICTURES[family]), bytes))
+  const known = catalogServiceDemand(f.s.d.catalog, spec, bytes)
+  expect(planned.unifiedBytes / known.unifiedBytes).toBeWithin(0.94, 1.1)
+  expect(planned.acceleratorBytes / known.acceleratorBytes).toBeWithin(1, 1.1)
+})
+
+test("an import of an unknown family is planned with the most that any family needs", async () => {
+  const f = await newMissingImageService(60 * GIB)
+  const planned = async (tensors: Uint8Array) => (await demandOf(f, importedImage(f, tensors, 6 * GIB))).unifiedBytes
+  const unknown = await planned(new Uint8Array(64))
+  for (const tensors of Object.values(PICTURES)) {
+    expect(await planned(safetensorsHeader(tensors))).toBeLessThanOrEqual(unknown)
+  }
+})
+
+test("a peak counts for an import with a checksum", async () => {
+  const f = await newMissingImageService(60 * GIB)
+  await observe(f, 50 * GIB, { modelId: "mine", artifactSha256: "a".repeat(64) })
+  const seenBefore = importedImage(f, safetensorsHeader(PICTURES.sdxl), GIB)
+  expect(await demandOf(f, seenBefore)).toMatchObject({ unifiedBytes: 50 * GIB, confidence: "observed" })
+  for (const sha of ["b".repeat(64), ""]) {
+    const other = importedImage(f, safetensorsHeader(PICTURES.sdxl), GIB, sha)
+    expect((await demandOf(f, other)).confidence).toBe("estimated")
+  }
+})
+
+test("a peak counts for its own file only, and never for an import of the same name", async () => {
   const f = await newMissingImageService(60 * GIB)
   const estimate = await demandOf(f)
   await observe(f, 50 * GIB, { artifactSha256: "0".repeat(64) })

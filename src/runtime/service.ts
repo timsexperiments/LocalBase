@@ -6,7 +6,7 @@
  */
 import { Effect, Result } from "effect"
 import { installation } from "../catalog/download.ts"
-import { primary, type Spec } from "../catalog/spec.ts"
+import type { Spec } from "../catalog/spec.ts"
 import type { AdmissionPreview } from "../memory/controller.ts"
 import type { Demand } from "../memory/estimate.ts"
 import { hasTask } from "../models/model.ts"
@@ -30,7 +30,7 @@ import { configuredIds } from "./llm.ts"
 import { chooseLoad } from "./loadSize.ts"
 import { backendHost, mediaShape } from "./plan.ts"
 import { serviceCommand } from "./serviceCommand.ts"
-import { serviceDemand } from "./serviceDemand.ts"
+import { peakSha, serviceDemand } from "./serviceDemand.ts"
 import {
   ensureInstalled,
   gpus,
@@ -42,7 +42,7 @@ import {
   type Snapshot,
   switchPreflight
 } from "./supervisor.ts"
-import { platformName, runsHere, type Target, taskOf } from "./target.ts"
+import { importedPictureFamily, platformName, runsHere, type Target, taskOf } from "./target.ts"
 import { defaultVerify, type Verify } from "./video.ts"
 
 const DEFAULT_STARTUP_MS = 60_000
@@ -232,8 +232,7 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
       isActive: (modelId) => activeModel() === modelId
     },
     peakKey: ({ details: { target } }) => {
-      const spec = specFor(target)
-      const sha = spec === undefined ? "" : (primary(spec)?.sha256 ?? "")
+      const sha = peakSha(d.catalog, target)
       return sha === "" ? undefined : { artifactSha256: sha, launchShape: mediaShape(target.backend.id) }
     },
     logUnexpectedExit: Effect.logWarning(`The ${modality} backend exited; the next request starts it again.`)
@@ -244,6 +243,17 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
   // ---- questions ---------------------------------------------------------------------------
 
   const running = (): string => lifecycle.resident()?.modelId ?? ""
+
+  /** What says which sizes a picture model makes: its catalog entry, or an import's own file. */
+  const pictureFamily = Effect.fnUntraced(function* (
+    modelId: string
+  ): Effect.fn.Return<Pick<Spec, "family"> | undefined> {
+    const spec = d.catalog.byId(modelId)
+    if (spec !== undefined || d.gate === undefined) return spec
+    const answer = yield* Effect.result(d.gate(modelId))
+    const target = Result.isSuccess(answer) ? answer.success.target : undefined
+    return target?.imported === true ? { family: importedPictureFamily(target) } : undefined
+  })
 
   /** Maps a requested model ("" = the active one) to a configured or imported id of this modality. */
   const resolve = Effect.fnUntraced(function* (model: string): Effect.fn.Return<string, RuntimeFailure> {
@@ -313,6 +323,7 @@ const makeService = Effect.fnUntraced(function* (d: ServiceDeps) {
     /** What requests to the resident backend carry. */
     headers: (): Endpoint["headers"] => lifecycle.resident()?.headers ?? {},
     resolve,
+    pictureFamily,
     demand,
     previewAdmission,
     installConsent,

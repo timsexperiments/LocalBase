@@ -25,6 +25,7 @@ import type { Store } from "../../src/store/handle.ts"
 import type { ObservedPeak } from "../../src/store/records.ts"
 import { failureOf, run } from "../effects.ts"
 import { controllerOf, FakeHost, mac, pc } from "../memory/memorytest.ts"
+import { PICTURES, safetensorsHeader } from "../models/pictures.ts"
 import { tempDir } from "../tempDirs.ts"
 
 const catalog = builtInCatalog()
@@ -58,7 +59,7 @@ const realLoads = (
 ): Effect.Effect<Array<Demand>, unknown> => {
   const store = withPeaks(peaks)
   if (s.kind !== "llm") {
-    return Effect.map(serviceDemand(catalog, store, targetOf(s, backendOf(s, m))), (d) => [d])
+    return Effect.map(serviceDemand(catalog, store, target ?? targetOf(s, backendOf(s, m))), (d) => [d])
   }
   const platform = m.unified ? UNIFIED : m.ownGpuBytes > 0 ? DISCRETE : CPU_ONLY
   const deps = { catalog, store, modelsDir: tempDir(), memoryGB: m.totalGb }
@@ -152,7 +153,12 @@ test.each(machines)("on %s, every catalog model's verdict is what its load meets
   }
 })
 
-/** The same files imported from Hugging Face: the page knows their names and sizes, the load also their headers. */
+const HEADERS: Readonly<Record<string, Uint8Array>> = {
+  "Stable-Diffusion": safetensorsHeader(PICTURES.sd1),
+  "Stable-Diffusion-XL": safetensorsHeader(PICTURES.sdxl)
+}
+
+/** The same files imported from Hugging Face. Of a chat model, only the load knows the header. */
 const importOf = (s: Spec) => {
   const preview: Spec = {
     ...s,
@@ -160,17 +166,22 @@ const importOf = (s: Spec) => {
     trust: "user",
     artifacts: s.artifacts.map((a) => ({ ...a, sha256: "" }))
   }
-  const target = targetOf(s, "llama.cpp-cpu", true)
+  const target = targetOf(s, s.kind === "image" ? "stable-diffusion.cpp-metal" : "llama.cpp-cpu", true)
   for (const { filename, expectedSizeBytes } of s.artifacts) {
-    writeFileSync(join(target.dir, filename), "")
+    writeFileSync(join(target.dir, filename), (s.kind === "image" ? HEADERS[s.family] : undefined) ?? "")
     truncateSync(join(target.dir, filename), expectedSizeBytes)
   }
   return { preview, target }
 }
 
-test("a chat model that is said to fit loads once it is imported", async () => {
+test("a chat or picture model that is said to fit loads once it is imported", async () => {
   // A decision model's context depends on its header, so its figure before the download can be a little too low.
-  for (const s of catalog.all().filter((s) => s.kind === "llm" && !isDecision(s))) {
+  const like = catalog.all().filter((s) => (s.kind === "llm" && !isDecision(s)) || s.family in HEADERS)
+  expect(like.filter((s) => s.kind === "image").map((s) => s.modelId)).toEqual([
+    "dreamshaper-8-lcm",
+    "juggernaut-xl-v9"
+  ])
+  for (const s of like) {
     const { preview, target } = importOf(s)
     for (const [name, m] of machines) {
       if (!loadable(fitFor(preview, m, undefined, [], []).fit)) continue

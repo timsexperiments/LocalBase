@@ -1570,7 +1570,7 @@
                 "notes": "Added with local-base models add hf:Lykon/dreamshaper-8-lcm:DreamShaper8_LCM.safetensors at revision 4645d8bc6a8e6b106d21606d63e8460cdad4f1a6 (pipeline text-to-image).",
                 "displayName": "dreamshaper-8-lcm",
                 "kind": "image",
-                "family": "dreamshaper-8-lcm",
+                "family": "Stable-Diffusion",
                 "size": "2.1GB",
                 "quant": "unknown",
                 "storageGb": 2.13,
@@ -4051,8 +4051,8 @@
               "fit": {
                 "verdict": "fits",
                 "minVramGb": 5,
-                "freeMemoryNeededGb": 7.4,
-                "message": "Fits, needs 7.4 of 64 GiB free (estimate)"
+                "freeMemoryNeededGb": 8.2,
+                "message": "Fits, needs 8.2 of 64 GiB free (estimate)"
               },
               "start": null,
               "annotation": {
