@@ -12,6 +12,7 @@ import { artifact, model, ROLE_WEIGHTS, variant } from "../../../src/models/mode
 import { makeTracer, type RunSpan } from "../../../src/otlp/trace.ts"
 import type { RuntimeFailure } from "../../../src/runtime/errors.ts"
 import { cleanupStack, tempDir } from "../../fixture.ts"
+import { noticeExitsLate } from "../../effects.ts"
 import { writeShape } from "../../gguf/builder.ts"
 import { addEachKind, newTestLibrary } from "../../library/helpers.ts"
 import { PICTURES, safetensorsHeader } from "../../models/pictures.ts"
@@ -288,10 +289,28 @@ describe("each kind of runtime", () => {
     ["speech", "fake:die-body"],
     ["transcription", "fake:die"],
     ["transcription", "fake:die-body"]
-  ])("%s: a crash (%s) is a 503, and the backend comes back", async (name, how) => {
+  ])("%s: a crash (%s) is a 503, and the next request starts the backend again", async (name, how) => {
+    noticeExitsLate(300)
     const { say } = await openModality(name)
-    expect(retryable(await say(how))).toEqual([503, "service_unavailable", true])
-    expect(await waitFor(5000, async () => (await say("hi")).status === 200)).toBe(true)
+    // The others wait in the queue meanwhile. A request that crashes the backend isn't sent to it again.
+    const [first, second, third] = await Promise.all([say(how), say(how), say("hi")])
+    for (const crashed of [first, second]) {
+      expect(retryable(crashed)).toEqual([503, "service_unavailable", true])
+    }
+    expect([third.status, third.error]).toEqual([200, {}])
+  })
+
+  test("chat: a crash in the middle of a stream ends it, and the next request starts the backend again", async () => {
+    noticeExitsLate(300)
+    const own = await newGateway({ fake: true, noAuth: true })
+    const streamed = own.chat("fake:slow 200", { stream: true })
+    await waitFor(5000, () => own.llm.activity().inFlight === 1)
+    const next = own.chat("hi")
+    await waitFor(5000, () => own.llm.activity().queued === 1)
+    await Bun.sleep(100)
+    process.kill(own.llm.runningPid(), "SIGKILL")
+    expect((await streamed).body).toContain("The upstream stream failed.")
+    expect((await next).status).toBe(200)
   })
 })
 

@@ -110,6 +110,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **Subtitle times start where the speech does,** not in the silence before it, and long words are no longer split in two.
 - **Recordings are clearer to the transcription model.** Turning them into 16 kHz audio in the browser folded high sounds back in as noise.
 - **On Linux, a model starts again right after it stops or LocalBase restarts.** For about a minute it could say its port was in use.
+- **A request right after an engine crashed starts the engine again.** It could be sent to the engine that was just ending and fail too, above all when it was already waiting in the queue.
 - Search in Studio says why a model can't run here, instead of always saying that it isn't installed.
 - **Models shows which speech, transcription, image and video models are loaded.** They said "Ready" while Running listed them.
 - **Decisions shows why a decision failed** and offers "Try again" when trying again can help. Before, the page went on saying "Deciding…".

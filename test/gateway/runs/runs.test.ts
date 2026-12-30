@@ -18,6 +18,7 @@ import { chatBody, type Options, raw, runOutOfMemory, waitFor } from "../gateway
 import { mediaGateway, IMAGE_MODEL } from "../server/media.ts"
 import { dial } from "../socket.ts"
 import { cleanupStack } from "../../fixture.ts"
+import { noticeExitsLate } from "../../effects.ts"
 import { StepHost } from "../../runtime/llmtest.ts"
 import { CHAT_RUN, content, RUNS, runGateway, runsOf, textOf, words, wordsOf } from "./harness.ts"
 
@@ -327,6 +328,7 @@ describe("an image run", () => {
     await runs.ended(slow.id, "in_progress")
     expect((await runs.send("POST", `/${slow.id}/cancel`)).json.status).toBe("cancelled")
     expect(await backendStopped()).toBe(true)
+    noticeExitsLate(300)
     const failed = await runs.ended((await create("fake:die")).id, "failed")
     expect([failed.error.code, mgr.retained.held]).toEqual(["service_unavailable", 0])
     mgr.policy.maxHeldTotal = 200
