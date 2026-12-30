@@ -1,19 +1,31 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A chat model loads smaller, then into the reserve, before it is refused for memory.
-import { expect, setSystemTime, test } from "bun:test"
-import { Effect } from "effect"
+import { expect, test } from "bun:test"
+import { Effect, Fiber } from "effect"
 import { join } from "node:path"
 import { primary } from "../../src/catalog/spec.ts"
 import { AdmissionError } from "../../src/memory/admission.ts"
 import { Controller } from "../../src/memory/controller.ts"
 import { GIB, launchShape } from "../../src/memory/estimate.ts"
 import { CPU_ONLY } from "../../src/placement/placement.ts"
+import type { LLMDeps } from "../../src/runtime/llm.ts"
 import { hostPlacement } from "../../src/runtime/hostPlacement.ts"
 import { IdleRecovery } from "../../src/runtime/recovery.ts"
 import type { Config } from "../../src/store/config.ts"
 import { writeMoEGGUF } from "../placement/placementtest.ts"
-import { controller, MODEL_A, MODEL_B, newTestLLM, NO_ENGINE, run, StepHost, use } from "./llmtest.ts"
+import {
+  acquireLater,
+  controller,
+  MODEL_A,
+  MODEL_B,
+  newTestLLM,
+  NO_ENGINE,
+  run,
+  StepHost,
+  use,
+  waitFor
+} from "./llmtest.ts"
 import { capture } from "./logs.ts"
 import { addPeer } from "./servicetest.ts"
 import { afterTest } from "../tempDirs.ts"
@@ -87,17 +99,41 @@ const followLoads = (mem: Controller, host: StepHost, taken: number, returned: n
   }
 }
 
-/** Lets the time between two restarts at the usual size pass. */
-const passInterval = () => {
-  setSystemTime(Date.now() + 6 * 60_000)
-  afterTest(() => void setSystemTime())
+/** Moves the clock on; it goes on running, which waits for memory rely on. */
+const passMinutes = (minutes: number) => {
+  const { now } = Date
+  Date.now = () => now() + minutes * 60_000
+  afterTest(() => void (Date.now = now))
 }
+
+/** Another program takes memory as soon as the chat model stops, this once. */
+const loseAtNextStop = (mem: Controller, host: StepHost, lost: number) => {
+  const { release } = mem
+  mem.release = (...args) => {
+    release.apply(mem, args)
+    if (args[0] !== "llm") return
+    host.avail -= lost
+    mem.release = release
+  }
+}
+
+test("a model loaded into the reserve gets its usual load back once there is room", async () => {
+  const host = new Mac(14)
+  const { m } = await newTestLLM(controller(host))
+  await use(m, MODEL_A)
+  host.avail = 6 * GIB
+  await use(m, MODEL_A)
+  expect(m.running().plan?.reduced).toBe(true)
+  host.avail = 48 * GIB
+  await use(m, MODEL_A)
+  expect(m.running().plan?.reduced).toBe(false)
+})
 
 /**
  * MODEL_B on a 16 GiB Mac with a 3 GiB reserve, loaded without its prompt cache with 10.1 GiB free. As measured on
  * one: the usual load needs 8.3 GiB, the smaller one 6.3. That takes 3.4 GiB of free memory, and its stop returns 4.
  */
-const smallMac = async () => {
+const smallMac = async (deps: Partial<LLMDeps> = {}) => {
   const host = new Mac(10.12)
   host.topology = () => ({ unified: true, systemCapacity: 16 * GIB, gpuWorkingSetBytes: 11_452_547_072 })
   const system = { percent: 10, minimumGB: 3 }
@@ -106,7 +142,7 @@ const smallMac = async () => {
   followLoads(mem, host, 3.43 * GIB, 4.05 * GIB)
   const logs = capture()
   const hooks = { settleMs: 60, settleStepMs: 20 }
-  const { m, store } = await newTestLLM(mem, { recovery: new IdleRecovery(mem), hooks }, logs.layer)
+  const { m, store } = await newTestLLM(mem, { recovery: new IdleRecovery(mem), hooks, ...deps }, logs.layer)
   m.setConfig({ ...m.config(), ctxSize: 16_384, ctxMode: "explicit", active: { llm: MODEL_B } })
   const artifactSha256 = primary(m.d.catalog.byId(MODEL_B)!)!.sha256
   const { launch } = await run(m.plan(MODEL_B))
@@ -135,7 +171,7 @@ test("a chat model loaded small gets its usual load once there is room", async (
   expect([await ask(), await ask(), loads()]).toEqual([true, true, 2])
 })
 
-test("a load beside another one doesn't say what its own stop returns", async () => {
+test("a chat model loaded small beside another load goes back too", async () => {
   const { mem, host, m, ask, loads } = await smallMac()
   await run(m.unload(MODEL_B, 0))
   host.avail = 10.12 * GIB
@@ -143,37 +179,57 @@ test("a load beside another one doesn't say what its own stop returns", async ()
   expect(await ask()).toBe(false)
   other.release()
   host.avail += 2.5 * GIB
-  expect([await ask(), loads()]).toEqual([false, 2])
+  expect([await ask(), loads()]).toEqual([true, 3])
 })
 
-test("memory that goes before the stop leaves the model loaded", async () => {
-  const { mem, host, ask, loads } = await smallMac()
+test("after a failed try, memory is compared without what the model's own stop is credited with", async () => {
+  const { mem, host, m, ask, loads } = await smallMac()
+  await run(m.unload(MODEL_B, 0))
+  host.avail = 10.12 * GIB
+  const other = await run(mem.reserve("image", { unifiedBytes: 1, hostBytes: 1, acceleratorBytes: 1, confidence: "" }))
+  await ask()
+  other.release()
   host.avail += 2.5 * GIB
-  const { checkRegrowth } = mem
-  mem.checkRegrowth = (...args) =>
-    Effect.tap(checkRegrowth.apply(mem, args), () => Effect.sync(() => void (host.avail -= 2.5 * GIB)))
-  expect([await ask(), await ask(), loads()]).toEqual([false, false, 1])
-  mem.checkRegrowth = checkRegrowth
+  const before = host.avail
+  loseAtNextStop(mem, host, 2.5 * GIB)
+  expect([await ask(), loads()]).toEqual([false, 3])
+  passMinutes(6)
+  // The load after the failed try was measured, so it is credited less than the one before.
+  host.avail = before + 1.1 * GIB
+  expect([await ask(), loads()]).toEqual([true, 4])
+})
+
+test("a chat model that a failed switch brought back small goes back too", async () => {
+  const { mem, host, m, ask } = await smallMac()
+  host.avail = 12 * GIB
+  loseAtNextStop(mem, host, 12 * GIB + 4.05 * GIB - 10.12 * GIB)
+  expect(await use(m, MODEL_A)).toBeInstanceOf(AdmissionError)
+  expect(m.running()).toMatchObject({ modelId: MODEL_B, plan: { reduced: true } })
   host.avail += 2.5 * GIB
+  expect(await ask()).toBe(true)
+})
+
+test.each([[2], [3]])("memory gone at look %s, before the stop, leaves the model loaded", async (look) => {
+  const { host, ask, loads } = await smallMac()
+  const low = host.avail
+  host.avail += 2.5 * GIB
+  let looks = 0
+  host.gate = Effect.sync(() => {
+    if (++looks === look) host.avail = low
+  })
+  expect([await ask(), looks >= look, loads()]).toEqual([false, true, 1])
+  host.avail = low + 2.5 * GIB
   expect([await ask(), loads()]).toEqual([true, 2])
 })
 
-test("a try that failed is repeated only with more memory than it expected", async () => {
+test("a try that failed isn't repeated each time that memory swings back", async () => {
   const { mem, host, ask, loads } = await smallMac()
-  const { release } = mem
-  /** Another program takes memory as soon as the model stops. */
-  let lost = 2.5 * GIB
-  mem.release = (...args) => {
-    release.apply(mem, args)
-    host.avail -= lost
-    lost = 0
-  }
   host.avail += 2.5 * GIB
+  loseAtNextStop(mem, host, 2.5 * GIB)
   expect([await ask(), loads()]).toEqual([false, 2])
-  // The same swing again, and again.
   const low = host.avail
   for (let i = 0; i < 3; i++) {
-    passInterval()
+    passMinutes(6)
     host.avail = low + 2.5 * GIB
     expect([await ask(), loads()]).toEqual([false, 2])
     host.avail = low
@@ -181,6 +237,42 @@ test("a try that failed is repeated only with more memory than it expected", asy
   }
   host.avail = low + 4 * GIB
   expect([await ask(), loads()]).toEqual([true, 3])
+})
+
+test("a failed try is made again with the same memory after an hour, then after two", async () => {
+  const { mem, host, ask, loads } = await smallMac()
+  const room = host.avail + 2.5 * GIB
+  const fail = async () => {
+    host.avail = room
+    loseAtNextStop(mem, host, 2.5 * GIB)
+    const usual = await ask()
+    host.avail = room
+    return usual
+  }
+  expect([await fail(), loads()]).toEqual([false, 2])
+  passMinutes(55)
+  expect([await ask(), loads()]).toEqual([false, 2])
+  passMinutes(10)
+  expect([await fail(), loads()]).toEqual([false, 3])
+  passMinutes(115)
+  expect([await ask(), loads()]).toEqual([false, 3])
+  passMinutes(10)
+  expect([await ask(), loads()]).toEqual([true, 4])
+})
+
+test("a backend chosen after a cancelled request to grow replaces the one that runs", async () => {
+  let backend = "first"
+  const { host, m, ask, loads } = await smallMac({ selectionKey: () => Effect.sync(() => backend) })
+  const low = host.avail
+  host.avail += 2.5 * GIB
+  expect(m.claimIdle()).toBe(true)
+  const { fiber } = acquireLater(m, MODEL_B)
+  await waitFor("the request to queue", () => m.snapshot().waiting === 1)
+  await Effect.runPromise(Fiber.interrupt(fiber))
+  m.unclaim()
+  backend = "second"
+  host.avail = low
+  expect([await ask(), loads()]).toEqual([false, 2])
 })
 
 test.each([

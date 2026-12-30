@@ -9,7 +9,7 @@ This is the reasoning behind [the memory reserve](../memory-reserve-guide.md), a
 - **On an 8 GiB computer, nothing can load beside the whole reserve.** The 8 GiB minimum equals all its memory.
 - **On 16 GiB, a model can be 8 GiB on paper,** but any model needs at least 10 GiB free, and an 8 GiB one needs all 16.
 - **On 64 GiB, the reserve is 9.6 GiB,** so a 24 GiB model needs 33.6 GiB free.
-- **10%, at least 3 GiB, didn't prove better on small Macs.** Chat still didn't load on 8 GiB. On 16 GiB it already loads with today's reserve, and the lower one leaves about as little free as when macOS starts to warn.
+- **10%, at least 3 GiB, has more against it than for it on small Macs.** On 8 GiB, Whisper Base loaded 3 of 3 times and not 1, but chat still didn't load. On 16 GiB, chat already loads with today's reserve. The lower one gave it a longer context, but less was left free than when macOS starts to warn.
 
 ## How it works
 

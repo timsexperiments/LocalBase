@@ -13,7 +13,7 @@ LocalBase tries these in turn, and refuses only when none fits:
 
 **On a Mac, LocalBase also leaves room for loaded models to grow.** An idle image model can hold a few GB, and need over 10 GB more for its next picture. If every loaded model grew to its planned size, the memory left must still be what step 4 keeps free. Otherwise idle models stop, or the new model gets a smaller load. LocalBase can't measure this on Linux and Windows.
 
-Chat and Running say when a model was loaded this way. A chat model goes back to its usual load when a request finds it idle and enough memory free, at most every five minutes. That means stopping it, so LocalBase counts only the memory that the stop should make available, and wants at least 1 GiB to spare. If the usual load then doesn't fit after all, it tries again only with at least 1 GiB more than that time.
+Chat and Running say when a model was loaded this way. A chat model goes back to its usual load when a request finds it idle and enough memory free, at most every five minutes. That means stopping it, so LocalBase counts on getting back no more than the model took when it loaded, where it could measure that, and wants at least 1 GiB to spare. If the usual load then doesn't fit after all, it tries again once at least 1 GiB more is free than that time, or after an hour. Each further failure doubles that hour, up to a day.
 
 ## When a model is refused or stopped
 
@@ -74,7 +74,7 @@ A smaller reserve lets more models load, and lets free memory fall further befor
 The default was tried on a virtual Mac, with everyday apps open:
 
 - **8 GiB:** Qwen3.5 4B was refused every time, also with 10% and 3 GiB. Whisper Base loaded 1 of 3 times, and 3 of 3 with the lower reserve.
-- **16 GiB:** both loaded every time. A long chat had 16,384 tokens of context, and 131,072 with the lower reserve. That left about as little free as when macOS starts to warn.
+- **16 GiB:** both loaded every time. A long chat had 16,384 tokens of context, and 131,072 with the lower reserve. In another test, with other programs taking memory beside a chat, the lower reserve left as little as 2.3 GiB free. macOS starts to warn before that, at about 2.7 to 3.0.
 
 So the default stays as it is for 0.0.1. A virtual Mac has a virtual GPU, and pictures couldn't be tested on it. See [all results](internals/memory-reserve.md#what-a-virtual-mac-showed).
 

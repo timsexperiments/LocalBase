@@ -197,7 +197,8 @@ export interface RuntimeKind<D extends LoadDetails> {
   readonly prepare: (
     life: Life,
     modelId: string,
-    current: () => Resident<D> | undefined
+    current: () => Resident<D> | undefined,
+    key: string
   ) => Effect.Effect<PreparedLoad<D>, RuntimeFailure>
   readonly command: (life: Life, load: Load<D>) => Effect.Effect<LaunchCommand, RuntimeFailure, Spawner>
   readonly restore: Restore
@@ -515,7 +516,7 @@ const supervise = <D extends LoadDetails>(deps: RuntimeDeps, kind: RuntimeKind<D
     sized: (demand: Demand) => void,
     rolledBack: () => void
   ): Effect.fn.Return<void, RuntimeFailure, Spawner> {
-    const next = yield* kind.prepare(switchLife, modelId, () => state.current)
+    const next = yield* kind.prepare(switchLife, modelId, () => state.current, key)
     const load: Load<D> = { modelId, demand: next.demand, details: next.details }
     sized(load.demand)
     const previous = state.current

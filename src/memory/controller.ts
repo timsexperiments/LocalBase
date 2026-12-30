@@ -45,8 +45,8 @@ interface Entry {
   /** What was available just before it was admitted, and which change to the reservations that was. */
   readonly before: number
   readonly change: number
-  /** What available memory fell by while it loaded; 0 when other runtimes changed meanwhile or it isn't known. */
-  took: number
+  /** What available memory fell by while it loaded; undefined when that isn't known. */
+  took: number | undefined
 }
 
 /** The pressure state after a sample. */
@@ -248,7 +248,7 @@ export class Controller {
         held: undefined,
         before: snap.available,
         change: ++self.changes,
-        took: 0
+        took: undefined
       }
       self.reservations.set(id, entry)
       return new Reservation(self, id, entry)
@@ -298,14 +298,14 @@ export class Controller {
       if (entry === undefined || entry.before < 0 || snap.available < 0) return
       // Its own step to resident is the one change expected. Another runtime still loading takes memory too.
       const alone = this.changes === entry.change + 1 && [...this.reservations.values()].every((r) => r.resident)
-      entry.took = alone ? Math.max(0, entry.before - snap.available) : 0
+      entry.took = alone ? Math.max(0, entry.before - snap.available) : undefined
     })
   }
 
   /**
-   * Whether d fits once the runtime id has stopped, with the bytes that should then be available. It is credited at
-   * most what noteLoaded saw it take: a footprint also counts what a stop doesn't make available, such as a mapped
-   * model file and pages the system already counts as inactive.
+   * Whether d fits once the runtime id has stopped, with the bytes available before that. Like checkAdmission, but the
+   * runtime is credited at most what noteLoaded saw it take, if it did: a footprint also counts what a stop doesn't
+   * make available, such as a mapped model file and pages the system already counts as inactive.
    */
   checkRegrowth(d: Demand, id: string): Effect.Effect<number, AdmissionError> {
     if (this.bypass) return Effect.succeed(Infinity)
@@ -315,11 +315,10 @@ export class Controller {
       const seen = self.epoch
       const snap = yield* self.host.snapshot
       const entry = self.reservations.get(id)
-      const returned = entry === undefined ? 0 : Math.min(entry.projected, entry.took, measured.get(id) ?? Infinity)
-      measured.set(id, returned)
+      if (entry?.took !== undefined) measured.set(id, Math.min(entry.took, measured.get(id) ?? Infinity))
       const err = self.evaluate(d, snap, new Set([id]), measured, seen)
       if (err !== undefined) return yield* err
-      return snap.available + returned
+      return snap.available
     })
   }
 
