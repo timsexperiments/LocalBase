@@ -9,8 +9,9 @@ import { type AnnotationSummary, summarizeAnnotation, type Annotation } from "..
 import type { Catalog } from "../catalog/catalog.ts"
 import { decodeSpec, type Spec, type Unsupported } from "../catalog/spec.ts"
 import { writeUserEntry } from "../catalog/user.ts"
-import type { MachineMemory } from "../memory/host.ts"
-import { fitFor } from "../runtime/fit.ts"
+import { describeFit } from "../meta/labels.ts"
+import type { Machine } from "../memory/machine.ts"
+import { fitFor, freeNeededGb } from "../runtime/fit.ts"
 import { quoted } from "../termsafe/termsafe.ts"
 import { describedModel, entryChoices } from "./choices.ts"
 import { type Client, repoUrl, type SearchSort } from "./client.ts"
@@ -32,6 +33,9 @@ export interface Fit {
   readonly minVramGb: number
   /** What it needs of a GPU with memory of its own; left out on a computer without one. */
   readonly gpuMemoryGb?: number
+  /** The free memory its smallest load needs. */
+  readonly freeMemoryNeededGb: number
+  readonly exceedsGpu?: true
   readonly message: string
 }
 
@@ -134,7 +138,7 @@ export const withFeedMarks = (spec: JsonObject, marks: ReadonlyArray<Unsupported
 }
 
 /** A generated entry's fit. */
-export const fitOf = (cat: Catalog, spec: JsonObject, memory: MachineMemory): Fit | null => {
+export const fitOf = (cat: Catalog, spec: JsonObject, memory: Machine): Fit | null => {
   const decoded = decodeSpec(JSON.stringify(spec))
   if (Result.isFailure(decoded)) return null
   let s: Spec = decoded.success
@@ -146,10 +150,9 @@ export const fitOf = (cat: Catalog, spec: JsonObject, memory: MachineMemory): Fi
     verdict: f.fit,
     minVramGb: f.minVramGb,
     ...(f.gpuMemoryGb > 0 ? { gpuMemoryGb: f.gpuMemoryGb } : {}),
-    message:
-      f.fit === "wont-fit"
-        ? `Requires ${f.minVramGb} GiB (${f.source}), you have ${memory.totalGb} GiB`
-        : `Leaves ${(memory.totalGb - f.minVramGb).toFixed(1)} GiB to spare (${f.source})`
+    freeMemoryNeededGb: freeNeededGb(f),
+    ...(f.exceedsGpu ? { exceedsGpu: true as const } : {}),
+    message: `${describeFit(f.fit, freeNeededGb(f), memory.totalGb, f.exceedsGpu)} (${f.source})`
   }
 }
 
@@ -173,7 +176,7 @@ const downloadBytes = (e: Entry): number => {
 export const previewFor = (
   cat: Catalog,
   info: ModelInfo,
-  memory: MachineMemory,
+  memory: Machine,
   device?: Device
 ): Result.Result<Preview, HubError> => {
   const availableR = entryChoices(info)
@@ -221,7 +224,7 @@ export const discover = (
   cat: Catalog,
   kind: string,
   query: string,
-  memory: MachineMemory,
+  memory: Machine,
   limitIn: number,
   previewLimitIn: number,
   device?: Device,
@@ -276,7 +279,7 @@ export const previewRepository = (
   c: Client,
   cat: Catalog,
   repo: string,
-  memory: MachineMemory,
+  memory: Machine,
   device?: Device
 ): Effect.Effect<Preview, HubError | InvalidRepoError> =>
   c.modelInfo(repo).pipe(Effect.flatMap((info) => Effect.fromResult(previewFor(cat, info, memory, device))))

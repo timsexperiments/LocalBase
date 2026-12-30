@@ -4,7 +4,7 @@ import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { openEnv, TestHost } from "../../src/cmd/env.ts"
 import { openLibrary } from "../../src/cmd/imports.ts"
-import { fitLine, placementLLM } from "../../src/cmd/placement.ts"
+import { placementLLM } from "../../src/cmd/placement.ts"
 import { GIB } from "../../src/memory/estimate.ts"
 import { hostOf, roomyHost, run, sandbox } from "./harness.ts"
 import { installWeights } from "./models.ts"
@@ -47,9 +47,4 @@ test("a placement is planned against the configured reserve", async () => {
     ).pipe(Effect.provideService(TestHost, hostOf(100)))
   )
   expect(reserve).toBe(30 * GIB)
-})
-
-test("the fit line judges what is left after the reserve", () => {
-  expect(fitLine(8_266_688_480, 16_759_390_208, 8 * GIB)).toMatch(/Does not fit.*needs 7.7 GiB.*keeping 8.0 GiB/)
-  expect(fitLine(GIB, 64 * GIB, 8 * GIB)).toContain("Fits, 55.0 GiB to spare of 64.0 GiB after keeping 8.0 GiB")
 })

@@ -14,6 +14,7 @@ import type { Catalog } from "../catalog/catalog.ts"
 import { CAPABILITY_LABELS } from "../catalog/annotations.ts"
 import type { Library } from "../library/library.ts"
 import type { Controller } from "../memory/controller.ts"
+import type { ChatSettings } from "../memory/machine.ts"
 import type { GPUMemory } from "../memory/specs.ts"
 import type { DefaultChoice } from "../runtime/llm.ts"
 import type { Snapshot } from "../runtime/supervisor.ts"
@@ -34,6 +35,8 @@ import { Templates, TrustedScript, type TemplateFunc } from "./template/template
 /** What the UI reads of the LLM runtime. */
 export interface LLMView {
   config(): Config
+  /** How chat models launch, where that differs from the configuration. */
+  chatSettings?(): ChatSettings
   defaultModel(decision: boolean): Effect.Effect<DefaultChoice>
   running(): { readonly modelId: string; readonly plan: LLMPlan | undefined; readonly active: number }
   snapshot(): Snapshot

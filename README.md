@@ -65,7 +65,15 @@ bun run build
 
 [What runs where](docs/platforms.md) says what has actually been run, and what nobody has tried yet, such as most graphics cards.
 
-**Memory** decides what you can run. LocalBase keeps at least 8 GiB free for the system, so the smallest chat model needs about 13 GiB free, and the larger ones much more. `local-base models catalog --fits` lists what fits your computer. See [the memory reserve](docs/memory-reserve-guide.md).
+**Memory** decides what you can run. LocalBase keeps memory free for the system: at least 8 GiB, or about 2.7 GiB for a smaller load on a Mac with up to 48 GB.
+
+| Apple Silicon Mac | What it can run today |
+| --- | --- |
+| **8 GB** | The small transcription models. A chat model needs 6.5 GiB free, which such a Mac rarely has |
+| **16 GB** | A small chat model with less context, embeddings, transcription, speech or fast pictures. Not all at once |
+| **24 GB** | All of that, the small chat model at full size, and larger picture models. Video needs nearly 19 GiB free |
+
+The 8 and 16 GB figures are calculated, not measured on such a Mac. `local-base models catalog --fits` lists what can load on yours, and [What runs where](docs/platforms.md#macs-with-8-16-or-24-gb) has the details. See [the memory reserve](docs/memory-reserve-guide.md).
 
 ## Features
 

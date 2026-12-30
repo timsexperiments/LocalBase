@@ -14,6 +14,7 @@ import {
   type Demand,
   estimateLLM,
   GIB,
+  hostExtraBytes,
   type LLMLaunch,
   measuredLLMDemand,
   MIB,
@@ -417,6 +418,20 @@ export const planLLM = (input: PlanInput): LLMPlan | RuntimeError => {
     placedAt: 0,
     logPlacement: false,
     placementRequest: undefined
+  }
+}
+
+/**
+ * What placement counts beside the model's file: the KV cache, and what a load on the CPU also holds. undefined
+ * for a load that isn't placed: an embedding model's, or one without readable geometry.
+ */
+export const placedBeside = (plan: LLMPlan, spec: Spec | undefined) => {
+  const { geometry, launch, artifactBytes } = plan
+  if (plan.embedding || geometry === undefined || geometry.blockCount === 0) return undefined
+  return {
+    layers: geometry.blockCount,
+    kv: kvCacheBytes(geometry, launch.ctxTokens, Math.max(1, launch.slots), launch.cacheTypeK, launch.cacheTypeV),
+    hostExtraBytes: hostExtraBytes(resolveShape(spec?.size ?? "", spec?.quant ?? "", artifactBytes, geometry), launch)
   }
 }
 

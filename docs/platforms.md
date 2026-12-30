@@ -35,6 +35,26 @@ On Linux ARM64 it can download only whisper.cpp, for the CPU.
 
 LocalBase uses one GPU, the first that `nvidia-smi` lists, for every model. To use another, set `CUDA_VISIBLE_DEVICES` to its number in `nvidia-smi` or its UUID where the gateway starts. `local-base doctor` says which one it uses. Choosing between several has been tested only with stand-in programs, not on real hardware.
 
+## Macs with 8, 16 or 24 GB
+
+**The figures for 8 and 16 GB are calculated, not measured on such a Mac.** All of them follow from the default memory reserve and the GPU limit that LocalBase assumes, two thirds of memory. A figure is the free memory that the smallest load needs, with nothing else loaded.
+
+| Model | 8 GB | 16 GB | 24 GB |
+| --- | --- | --- | --- |
+| Whisper Base | 3.4 GiB | 3.4 GiB | 3.4 GiB |
+| Whisper Large V3 Turbo, compact | 4.1 GiB | 4.1 GiB | 4.1 GiB |
+| Qwen3.5 4B | 6.5 GiB, unlikely to be free | 6.7 GiB with 16,384 tokens of context, 12.3 GiB with 32,768 | The same, or 14.1 GiB with the full 131,072 |
+| Qwen3-TTS | 6.8 GiB, unlikely to be free | 6.8 GiB | 6.8 GiB |
+| DreamShaper 8 LCM | 7.9 GiB, unlikely to be free | 7.9 GiB | 7.9 GiB |
+| Clef Flash | Never | 12.1 GiB | 12.1 GiB |
+| FLUX.2 klein 4B | Never | Never | 14.7 GiB |
+| Z-Image Turbo | Never | Never | 15.8 GiB |
+| Juggernaut XL v9 | Never | Never | 17.6 GiB |
+| FastWan2.2 video | Never | Never | 18.7 GiB |
+| Qwen3.6 35B, Qwen3.8 27B, Clef | Never | Never | Never |
+
+"Never" means that LocalBase always refuses it: it is past the GPU limit, or past the memory that is left for models. Once the llama.cpp runtime is installed, LocalBase uses the GPU limit that the Mac itself reports. If that is higher, FLUX.2 klein may load on 16 GB with nearly all memory free.
+
 ## Linux with an NVIDIA GPU
 
 One computer, with an RTX 4070 SUPER of 12 GB, an Intel GPU beside it and NVIDIA's Vulkan driver, tried a few requests of each kind on the NVIDIA GPU:

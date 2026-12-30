@@ -69,8 +69,8 @@ const SEES = "qwen3.5-4b-vision-q4_k_m"
 const BEST = "qwen3.6-35b-a3b-iq4_nl_xl"
 test.each([
   [64, 48, SEES, BEST, 0],
-  [64, 20, SEES, BEST, 11],
-  [64, 10, null, BEST, 21],
+  [64, 20, SEES, BEST, 10],
+  [64, 10, null, BEST, 20],
   [16, 16, SEES, SEES, 0],
   [8, 8, null, null, null]
 ])("with %d GiB, %d free, chat starts with %p and is best with %p", async (gib, free, quick, best, more) => {
@@ -108,10 +108,10 @@ test("without unified memory, the best model also says when other apps must clos
   const cli = box.noRoot(hostOf(64, 2, false))
   const plan = await cli.json("models recommend --task chat")
   expect(plan).toMatchObject({ bestModelId: BEST, gpuMemoryBytes: null })
-  expect(Math.ceil(plan.bestFreeFirstBytes / 2 ** 30)).toBe(29)
+  expect(Math.ceil(plan.bestFreeFirstBytes / 2 ** 30)).toBe(28)
   const said = await cli.ok("models recommend --task chat")
   expect(said).toMatch(/Best for this computer[^\n]* GiB on the GPU[^\n]*Review the license/)
-  expect(said).toContain("about 29 GiB more must be free")
+  expect(said).toContain("about 28 GiB more must be free")
   // The same model is both, and still needs the room.
   expect(await box.noRoot(hostOf(16, 2, false)).ok("models recommend --task chat")).toMatch(
     /Quick start and best for this computer[^]*Close other apps/
@@ -141,6 +141,34 @@ test("a model planned to need more than the NVIDIA GPU has isn't the best, unles
   const chat = (await planFor("chat", 4)).models.find((m) => m.modelId.startsWith("qwen3.5-4b"))
   expect([chat?.gpuMemoryGiB, chat?.exceedsGpu]).toEqual([4, true])
 })
+
+test("a model that system memory can't hold isn't offered, whatever the GPU holds", async () => {
+  const gpu = nvidiaGpu(0, { freeBytes: 24 * 2 ** 30, totalBytes: 24 * 2 ** 30 })
+  const cli = box.noRoot({ ...hostOf(16, 14, false), gpus: Effect.succeed([gpu]) })
+  const plan = await cli.json("models recommend --task chat")
+  expect(plan.bestModelId).toStartWith("qwen3.5-4b")
+  const large = plan.models.find((m: { modelId: string }) => m.modelId === "qwen3.8-27b-q4_k_m")
+  expect(large.reasons).toEqual(["system_capacity"])
+})
+
+test("closing other apps is suggested only where it can help", async () => {
+  const say = (gib: number, free: number) =>
+    box.noRoot({ ...hostOf(gib, free), reportsPressure: true }).ok("models recommend --task chat")
+  const small = await say(8, 4)
+  expect(small).toContain("No candidate for chat. None is likely to load")
+  expect(small).toContain("qwen3.5-4b-q4_k_m: unlikely_to_load")
+  expect(small).not.toMatch(/free_memory|Close other apps/)
+  expect(await say(16, 4)).toMatch(/No candidate for chat right now. Too little memory is free.[^]*Close other apps/)
+})
+
+test.each([[12, "chat"], [12, "transcription"], ...(hasGpu ? [[16, "image-edit"]] : [])] as Array<[number, string]>)(
+  "with %d GiB and no unified memory, a model that is unlikely to load isn't offered for %s",
+  async (gib, task) => {
+    const plan = await box.noRoot(hostOf(gib, gib, false)).json(`models recommend --task ${task}`)
+    expect(plan).toMatchObject({ status: "no_match", recommendedModelId: null, bestModelId: null })
+    expect(plan.models.map((m: { reasons: Array<string> }) => m.reasons)).toContainEqual(["unlikely_to_load"])
+  }
+)
 
 test("recommend names the best model once, and says when other apps must close", async () => {
   const say = (free: number, gib = 64) => box.noRoot(hostOf(gib, free)).ok("models recommend --task chat")

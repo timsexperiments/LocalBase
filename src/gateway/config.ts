@@ -8,6 +8,7 @@ import type { AuthRequest } from "../auth/web.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import type { Library } from "../library/library.ts"
 import type { Controller } from "../memory/controller.ts"
+import type { GPUMemory } from "../memory/specs.ts"
 import type { LogOutage } from "../obs/sink.ts"
 import type { Root } from "../root/root.ts"
 import type { LLM } from "../runtime/llm.ts"
@@ -37,6 +38,8 @@ export interface Config {
   readonly noAuth: boolean
   readonly root?: Root | undefined
   readonly memory: Controller
+  /** The GPU models are placed on, when it has memory of its own that can be read. */
+  readonly gpu?: Effect.Effect<Pick<GPUMemory, "totalBytes"> | undefined> | undefined
   readonly browser?: Browser | undefined
   /** Joins the catalog, imports and backend selections (undefined in tests that need neither). */
   readonly library?: Library | undefined

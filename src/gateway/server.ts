@@ -10,7 +10,8 @@ import { HttpServerRequest } from "effect/http"
 import type { ChildProcessSpawner } from "effect/process"
 import type { Principal } from "../auth/auth.ts"
 import type { AuthRequest } from "../auth/web.ts"
-import { machineMemory } from "../memory/host.ts"
+import { pickedBackend } from "../library/deviceBackends.ts"
+import { type Machine, machineFor } from "../memory/machine.ts"
 import type { Sampler } from "../obs/sampler.ts"
 import { Root } from "../root/root.ts"
 import * as Keys from "./admin/keys/keys.ts"
@@ -60,6 +61,7 @@ export class Server implements AuditHost {
   // Set by make, once the handlers that need the gateway exist.
   runs!: Runs.Manager
   private models!: Models.Handler
+  private machine!: Effect.Effect<Machine>
 
   private constructor(private readonly cfg: Config) {
     this.limits = withDefaults(cfg.limits ?? {})
@@ -102,6 +104,13 @@ export class Server implements AuditHost {
     const self = this
     const cfg = this.cfg
     return Effect.gen(function* () {
+      // A listing asks once for every model, and reading the GPU starts a program.
+      const gpu = yield* Effect.cachedWithTTL(cfg.gpu ?? Effect.succeed(undefined), "1 minute")
+      self.machine = Effect.map(gpu, (g) => {
+        const { library, llm, memory } = cfg
+        const backendOf = library && pickedBackend(library.registry, library.host())
+        return machineFor(memory.host, memory.system, llm.chatSettings(), g?.totalBytes, backendOf)
+      })
       const infer = self.inferHandler(context)
       const records = self.recordsHandler()
       const keys = new Keys.Handler({
@@ -117,7 +126,7 @@ export class Server implements AuditHost {
         catalog: cfg.catalog,
         placement: cfg.placement,
         memory: cfg.memory,
-        machine: machineMemory(cfg.memory.topology()),
+        machine: self.machine,
         runtimes: { llm: cfg.llm, stt: cfg.stt, tts: cfg.tts, image: cfg.image, video: cfg.video },
         library: cfg.library,
         overrides: cfg.overrides,
@@ -178,7 +187,7 @@ export class Server implements AuditHost {
       store: cfg.store,
       modelsDir: (kind) => (cfg.root === undefined ? "" : cfg.root.modelsDir(kind)),
       catalog: cfg.catalog,
-      machine: machineMemory(cfg.memory.topology()),
+      machine: this.machine,
       runtimes: { llm: runtime, stt: cfg.stt, tts: cfg.tts, image: cfg.image, video: cfg.video },
       otel: cfg.otel ?? false,
       noAuth: cfg.noAuth,

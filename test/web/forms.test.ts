@@ -4,6 +4,7 @@
 import { describe, expect, test } from "bun:test"
 import { DEFAULT_KEY_SCOPES } from "../../src/auth/auth.ts"
 import { CONNECT_PRESETS } from "../../src/web/connect.ts"
+import { controller, StepHost } from "../runtime/llmtest.ts"
 import { type AppOptions, CHAT_MODEL, chatComputer, computer, expectText, installedRoot, openApp } from "./harness.ts"
 
 interface Case {
@@ -636,10 +637,19 @@ describe("first run", () => {
     }
   })
 
-  test("going ahead past a warning applies only to the model the warning named", async () => {
-    const app = openApp({ catalog: idle.catalog })
+  class SmallMac extends StepHost {
+    readonly reportsPressure = true
+    override topology = () => ({ unified: true, systemCapacity: 8 * 2 ** 30, gpuWorkingSetBytes: 0 })
+  }
+  const four = new StepHost(2)
+  four.topology = () => ({ unified: true, systemCapacity: 4 * 2 ** 30, gpuWorkingSetBytes: 0 })
+  test.each([
+    ["is too big by a guess", four, "By a guess from its size"],
+    ["is unlikely to load", new SmallMac(4), "It needs nearly all of this computer’s memory."]
+  ])("a model that %s is got only past a warning that names it", async (_, host, says) => {
+    const app = openApp({ catalog: idle.catalog, memory: controller(host) })
     const warning = await app.post(get, { modelId: CHAT_MODEL, anyway: "another-model" })
-    expectText(warning.body, [`name="anyway" value="${CHAT_MODEL}"`])
+    expectText(warning.body, [`name="anyway" value="${CHAT_MODEL}"`, says])
     expect(app.api.changes).toEqual([])
     const accepted = await app.post(get, { modelId: CHAT_MODEL, anyway: CHAT_MODEL })
     expect(app.api.changes).toHaveLength(1)
@@ -655,6 +665,19 @@ describe("first run", () => {
     const answer = await app.post("/app/models/get/install", { modelId: CHAT_MODEL })
     expect(app.api.changes.map(({ json }) => json)).toEqual([{ modelId: CHAT_MODEL, action: "install" }])
     expectText(answer.body, [says])
+  })
+
+  test("getting a model from the catalog asks first when it is unlikely to load", async () => {
+    const app = openApp({ catalog: idle.catalog, memory: controller(new SmallMac(4)) })
+    const install = (form = {}) => app.post("/app/models/get/install", { modelId: CHAT_MODEL, ...form })
+    expectText((await install()).body, [
+      `data-open-sheet="may-${CHAT_MODEL}"`,
+      `name="anyway" value="${CHAT_MODEL}"`,
+      "It needs nearly all of this computer’s memory."
+    ])
+    expect(app.api.changes).toEqual([])
+    await install({ anyway: CHAT_MODEL })
+    expect(app.api.changes).toHaveLength(1)
   })
 
   const manage = "/_localbase/model-management"

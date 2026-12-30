@@ -222,7 +222,7 @@ export interface DownloadChoice {
   readonly path: string
   readonly sizeBytes: number
   readonly quant: string | undefined
-  /** fits | tight | wont-fit | "" (unknown) */
+  /** fits | tight | unlikely | wont-fit | "" (unknown) */
   readonly verdict: string
 }
 
@@ -238,7 +238,7 @@ export const recommendedChoice = (choices: ReadonlyArray<DownloadChoice>): numbe
   const rank = (c: DownloadChoice): number => {
     const quant = c.quant === undefined ? "" : c.quant.toUpperCase().replace(/^UD-/, "")
     const quality = quant === "Q4_K_M" ? 0 : quant === "Q4_K_XL" ? 1 : BALANCED_RE.test(quant) ? 2 : 3
-    const fit = c.verdict === "fits" ? 0 : c.verdict === "tight" ? 1 : 2
+    const fit = c.verdict === "fits" ? 0 : c.verdict === "tight" ? 1 : c.verdict === "wont-fit" ? 3 : 2
     return fit * 10 + quality
   }
   let best = -1

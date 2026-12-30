@@ -14,7 +14,8 @@ import { detailLines, PLANNING_MINIMUM_NOTE } from "../meta/labels.ts"
 import { features, MEASUREMENT_HARDWARE, modelJson, project, queryWithText, recommend, tier } from "../meta/meta.ts"
 import { fixed1 } from "../obs/read.ts"
 import type { Fit } from "../runtime/fit.ts"
-import { observedFit } from "../runtime/fit.ts"
+import { freeNeededGb, observedFit } from "../runtime/fit.ts"
+import { type Machine, VERDICTS } from "../memory/machine.ts"
 import { cloneConfig } from "../store/config.ts"
 import type { Voice } from "../store/store.ts"
 import { quoted } from "../termsafe/termsafe.ts"
@@ -32,7 +33,7 @@ import {
   modelsImportCommand,
   modelsInspectCommand
 } from "./imports.ts"
-import { machineFitLine, modelsPlacementCommand, showPlacementLines } from "./placement.ts"
+import { modelsPlacementCommand, showPlacementLines } from "./placement.ts"
 import { installModel, modelsProvisionCommand, taskOptions, taskPlan } from "./provision.ts"
 import { readEnv, withReadEnv } from "./readenv.ts"
 import { modelsRemoveWeightsCommand } from "./weights.ts"
@@ -55,6 +56,7 @@ const memoryJSON = (f: Fit): Record<string, unknown> => ({
   memoryLaunchShape: f.launchShape,
   observedPeakBytes: f.observedPeakBytes,
   fitVerdict: f.fit,
+  freeMemoryNeededGb: freeNeededGb(f),
   systemMemoryGb: f.systemMemoryGb
 })
 
@@ -66,8 +68,8 @@ const specJSON = (s: Spec, extra: Record<string, unknown> = {}): Record<string, 
 })
 
 /** The fit with the peaks this machine has seen; a peak read that fails names its step. */
-export const cliFit = (e: Env, s: Spec): Effect.Effect<Fit, unknown> =>
-  Effect.flatMap(observedFit(e.store, e.catalog, s, machineOf(e)), ({ fit, err }) =>
+export const cliFit = (e: Env, machine: Machine, s: Spec): Effect.Effect<Fit, unknown> =>
+  Effect.flatMap(observedFit(e.store, e.catalog, s, machine), ({ fit, err }) =>
     err !== undefined
       ? Effect.fail(failedRead(`reading the memory peaks seen for ${s.modelId}`, err))
       : Effect.succeed(fit)
@@ -182,14 +184,14 @@ const catalogQuery = (c: Ctx) =>
   })
 
 /** The models a query picks, and how many there were to pick from. */
-const queryCatalog = (e: Env, q: URLSearchParams) =>
+const queryCatalog = (e: Env, machine: Machine, q: URLSearchParams) =>
   Effect.gen(function* () {
     const kind = q.get("kind") ?? ""
     const input = {
       store: e.store,
       rootDir: e.root.dir,
       config: e.config,
-      memory: machineOf(e),
+      memory: machine,
       cli: true,
       catalog: e.catalog
     }
@@ -248,10 +250,10 @@ const modelsCatalog = (): Cmd => ({
       repeatable: true,
       help: "Only models with this effective capability (repeatable or comma-separated)"
     },
-    { name: "fits", bool: true, help: "Only models that fit this machine, including tight fits" },
+    { name: "fits", bool: true, help: "Only models that can load on this machine, including tight fits" },
     {
       name: "fit",
-      value: "<fits|tight|wont-fit>",
+      value: `<${VERDICTS.join("|")}>`,
       repeatable: true,
       help: "Only models with this fit verdict (repeatable)"
     },
@@ -276,12 +278,13 @@ const modelsCatalog = (): Cmd => ({
 const listCatalog = (query: URLSearchParams) =>
   withReadEnv(false, (c, e) =>
     Effect.gen(function* () {
-      const { picked, listed } = yield* queryCatalog(e, query)
+      const machine = yield* machineOf(e)
+      const { picked, listed } = yield* queryCatalog(e, machine, query)
       const out: Array<Record<string, unknown>> = []
       for (const m of picked) {
         const s = e.catalog.byId(m.id)
         if (s === undefined) continue
-        const f = yield* cliFit(e, s)
+        const f = yield* cliFit(e, machine, s)
         printCatalogModel(c, s, f)
         out.push(specJSON(s, { ...memoryJSON(f), trust: s.trust, catalogTier: tier(s) }))
       }
@@ -305,17 +308,18 @@ const modelsRecommend = (): Cmd => ({
         const e = yield* readEnv(c.global.root, false)
         const vram = yield* c.int("vram")
         if (vram !== undefined && vram <= 0) return yield* inputf("vram: must be a positive integer")
-        const memory = machineOf(e)
+        const machine = yield* machineOf(e)
         const backendFor = yield* deviceBackends(e.root, e.store)
         const runnable = yield* Effect.filter(e.catalog.all(), (s) =>
           Effect.map(backendFor(s), ({ runs }) => runs !== "no")
         )
-        const picks = recommend(e.catalog, runnable, kind, memory, vram)
-        const limit = vram ?? memory.totalGb
+        const picks = recommend(e.catalog, runnable, kind, machine, vram)
+        const limit = vram ?? machine.totalGb
         c.info`Recommended ${kind.toUpperCase()} models for ${limit} GiB of ${vram === undefined ? "memory" : "GPU memory"}:`
+        if (picks.length === 0) c.info`None. Run "local-base models catalog" to see what each model needs.`
         const out: Array<Record<string, unknown>> = []
         for (const s of picks) {
-          const f = yield* cliFit(e, s)
+          const f = yield* cliFit(e, machine, s)
           c.info`- ${s.modelId} (${fixed2(s.storageGb)} GB, planning min ${f.minVramGb} GiB ${f.source}${onGpu(f)}, features=${features(s).join("/")})`
           out.push(specJSON(s, memoryJSON(f)))
         }
@@ -438,7 +442,7 @@ const modelsShow = (): Cmd => ({
           rootDir: e.root.dir,
           config: e.config,
           catalog: e.catalog,
-          memory: machineOf(e),
+          memory: yield* machineOf(e),
           voices,
           cli: true
         },
@@ -448,11 +452,7 @@ const modelsShow = (): Cmd => ({
       const isDefault = KINDS.some((k) => e.config.active[k] === s.modelId)
       // The contributing file or feed position.
       const path = s.layerPath
-      const fit = s.kind === "llm" && !c.global.json ? yield* machineFitLine(e, s.modelId) : undefined
-      for (let l of detailLines(m, m.device.installed, m.device.selected, isDefault, path)) {
-        if (fit !== undefined && l.startsWith("  This machine:")) l = fit
-        c.info`${l}`
-      }
+      for (const l of detailLines(m, m.device.installed, m.device.selected, isDefault, path)) c.info`${l}`
       // The CPU/GPU placement is text only: `models placement` gives it as JSON.
       if (s.kind === "llm" && !c.global.json) {
         for (const l of yield* showPlacementLines(e, s.modelId)) c.info`${l}`

@@ -8,13 +8,14 @@ import type { Catalog } from "../catalog/catalog.ts"
 import { installation } from "../catalog/download.ts"
 import { doesMoreThan, hasCapability, isDecision, isEmbedding, totalArtifactBytes, type Spec } from "../catalog/spec.ts"
 import { ineligible } from "../conf/conf.ts"
-import { reserveBytes } from "../memory/controller.ts"
-import { hostGpus, type HostProvider, machineMemory } from "../memory/host.ts"
+import { hostGpus, type HostProvider } from "../memory/host.ts"
+import { loadable } from "../memory/machine.ts"
 import { spawner } from "../memory/process.ts"
 import { plannedGpu } from "../memory/specs.ts"
 import { RESERVE_BYTES } from "../placement/placement.ts"
 import type { Root } from "../root/root.ts"
 import { observedFit } from "../runtime/fit.ts"
+import { machineWith, readGpuLimit } from "./thisMachine.ts"
 import type { Config } from "../store/config.ts"
 import { ReadError } from "../store/errors.ts"
 import type { Store } from "../store/handle.ts"
@@ -74,6 +75,8 @@ const freeBytes = (path: string): number | null => {
 /** What closing other apps clears. A model stopped only by these still suits the computer. */
 const PASSING: ReadonlyArray<string> = ["free_memory", "critical_memory_pressure"]
 
+const passes = (reason: string): boolean => PASSING.includes(reason)
+
 /** File size says little about these models, so none is called the best. */
 const NO_BEST: ReadonlyArray<string> = ["image"]
 
@@ -86,11 +89,11 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         message:
           "Unknown catalog model ID. Check models catalog. For a library import, use its exact ID in your client."
       })
+    yield* readGpuLimit(e.host, e.root.runtimesDir)
     const topology = e.host.topology()
     const gpu = topology.unified ? undefined : plannedGpu(yield* hostGpus(e.host, yield* spawner))
     const { available, pressure } = yield* e.host.snapshot
-    const policy = e.config.systemReserve
-    const reserve = reserveBytes({ percent: policy.percent, minimumGB: policy.minimumGb }, topology.systemCapacity)
+    const machine = yield* machineWith(e.host, e.root, e.config, gpu)
     const disk = freeBytes(join(e.root.dir, "models"))
     const unchecked = ["runtime_download", "inference"]
     if (api === "responses") unchecked.push("client_compatibility")
@@ -111,7 +114,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
         if (id) return yield* new UnsuitableModelError({ message: "This model does not support the requested task." })
         continue
       }
-      const { fit, err } = yield* observedFit(e.store, e.catalog, s, machineMemory(topology))
+      const { fit, err } = yield* observedFit(e.store, e.catalog, s, machine)
       if (err !== undefined) return yield* new ReadError({ step: "reading memory peaks", cause: err, kind: "" })
       const files = yield* installation(s, join(e.root.dir, "models", s.kind))
       const present = files.complete && s.artifacts.length > 0
@@ -131,31 +134,25 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
       if (bytes === null && max !== undefined) reasons.push("size_unknown")
       if (bytes !== null && max !== undefined && bytes > max * 1_000_000) reasons.push("over_weight_budget")
       if (bytes !== null && disk !== null && bytes > disk) reasons.push("disk_space")
-      // Discrete accelerators have separate pools. A system RAM snapshot cannot predict their placement.
       if (pressure === "critical") reasons.push("critical_memory_pressure")
       // Placement keeps some of the GPU free.
       const exceedsGpu = gpu !== undefined && !cpuOnly && fit.acceleratorBytes + RESERVE_BYTES > gpu.totalBytes
-      if (topology.unified) {
-        const needed = fit.demandBytes
-        if (topology.systemCapacity > 0 && needed + reserve > topology.systemCapacity) reasons.push("system_capacity")
-        else if (available >= 0 && needed + reserve > available) reasons.push("free_memory")
-        if (topology.gpuWorkingSetBytes > 0 && fit.acceleratorBytes > topology.gpuWorkingSetBytes)
-          reasons.push("gpu_working_set")
-      }
+      if (fit.refused === "gpu") reasons.push("gpu_working_set")
+      else if (fit.refused === "memory") reasons.push("system_capacity")
+      else if (fit.fit === "unlikely" && !fit.exceedsGpu) reasons.push("unlikely_to_load")
+      else if (topology.unified && available >= 0 && fit.freeNeededBytes > available) reasons.push("free_memory")
       const fileBytes = totalArtifactBytes(s)
       if (
         !id &&
         !NO_BEST.includes(task) &&
         s.trust === "qualified" &&
-        // A language model can run partly on the CPU. Others need the GPU to hold them.
-        (s.kind === "llm" || !exceedsGpu) &&
-        reasons.every((reason) => PASSING.includes(reason)) &&
+        reasons.every(passes) &&
         topology.systemCapacity > 0 &&
-        fit.demandBytes + reserve <= topology.systemCapacity &&
+        loadable(fit.fit) &&
         fileBytes > (best?.fileBytes ?? 0) &&
         !sameWeights(s, best && e.catalog.byId(best.modelId))
       ) {
-        const freeFirst = available >= 0 ? Math.max(fit.demandBytes + reserve - available, 0) : null
+        const freeFirst = available >= 0 ? Math.max(fit.freeNeededBytes - available, 0) : null
         best = { modelId: s.modelId, fileBytes, freeFirst }
       }
       models.push({
@@ -195,6 +192,8 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
       task,
       api: api || null,
       status: pick ? "candidate" : "no_match",
+      /** Nothing suits now, but something would with more memory free. */
+      waitsForMemory: pick === undefined && models.some((m) => m.reasons.length > 0 && m.reasons.every(passes)),
       recommendedModelId: pick?.modelId ?? null,
       bestModelId: best?.modelId ?? null,
       bestFreeFirstBytes: best?.freeFirst ?? null,
@@ -202,7 +201,7 @@ export const planTask = (e: TaskRoot, request: TaskRequest) =>
       activeModels: e.config.active,
       initialized: e.store !== undefined,
       availableSystemBytes: available < 0 ? null : available,
-      systemReserveBytes: reserve,
+      systemReserveBytes: machine.reserveBytes,
       pressure,
       unifiedMemory: topology.unified,
       gpuMemoryBytes: gpu?.totalBytes ?? null,

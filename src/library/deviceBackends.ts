@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Which backend would run a catalog model on this computer, for a root that may not exist yet. */
 import { Effect } from "effect"
-import { load as loadBackends } from "../backends/definition.ts"
+import { load as loadBackends, type Registry } from "../backends/definition.ts"
 import { UNKNOWN } from "../backends/detect.ts"
-import { deviceId, MISSING, newHost, probeAccelerators } from "../backends/host.ts"
+import { deviceId, type Host, MISSING, newHost, probeAccelerators } from "../backends/host.ts"
+import { recommend } from "../backends/routing.ts"
 import type { Spec } from "../catalog/spec.ts"
+import type { RunsOn } from "../memory/machine.ts"
+import { fromSpec } from "../models/fromSpec.ts"
 import { complete } from "../models/inspect.ts"
 import type { Root } from "../root/root.ts"
 import { ownPrograms } from "../runtime/binaries.ts"
@@ -34,6 +37,14 @@ export const thisDevice = Effect.fnUntraced(function* (root: Root) {
   const accelerators = yield* probeAccelerators({})
   return { registry, host: newHost(accelerators, registry, installState(root.runtimesDir, programs), packaged) }
 })
+
+/** The backend LocalBase picks for a model on this device, whatever a person chose for it. */
+export const pickedBackend =
+  (registry: Registry, host: Host) =>
+  (s: Spec): RunsOn | undefined => {
+    const backend = registry.get(recommend(registry, fromSpec(s), host).backendId)
+    return backend === undefined ? undefined : { backendId: backend.id, cpuOnly: cpuOnlyBackend(backend) }
+  }
 
 export const deviceBackends = Effect.fnUntraced(function* (root: Root, store: Store | undefined) {
   const device = { ...(yield* thisDevice(root)), store, deviceId: yield* deviceId({}) }

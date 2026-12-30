@@ -374,15 +374,6 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     return planned
   })
 
-  /** What the model's next load would count against this computer's memory; undefined when unknown. */
-  const nextLoadBytes = Effect.fnUntraced(function* (modelId: string) {
-    const { target } = yield* targetInQuestion(modelId)
-    const planned = yield* Effect.result(planner.plan(modelId, target))
-    if (Result.isFailure(planned)) return undefined
-    yield* Effect.ignore(place(modelId, planned.success, target)) // a refusal still leaves a figure
-    return d.memory.projected(yield* planner.demandFor(modelId, planned.success, target))
-  })
-
   // ---- admission questions -----------------------------------------------------------------
 
   const isRunning = (id: string) => lifecycle.resident()?.modelId === id
@@ -484,7 +475,7 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     plan,
     admissionDemand: planner.admissionDemand,
     previewPlacement,
-    nextLoadBytes,
+    chatSettings: () => planner.chatSettings(),
     fitsNow,
     previewAdmission,
     defaultModel,

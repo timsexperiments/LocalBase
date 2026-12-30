@@ -110,7 +110,7 @@ export const modelDiscoveryAPI = (
     switch (req.action) {
       case "search": {
         const found = yield* Effect.result(
-          discover(client, cat, req.kind, req.query, h.opts.machine, 20, 12, device, req.sort)
+          discover(client, cat, req.kind, req.query, yield* h.opts.machine, 20, 12, device, req.sort)
         )
         if (Result.isFailure(found)) return yield* fail(found.failure)
         return reply.json(200, {
@@ -121,7 +121,7 @@ export const modelDiscoveryAPI = (
         })
       }
       case "preview": {
-        const preview = yield* Effect.result(previewRepository(client, cat, req.repo, h.opts.machine, device))
+        const preview = yield* Effect.result(previewRepository(client, cat, req.repo, yield* h.opts.machine, device))
         if (Result.isFailure(preview)) return yield* fail(preview.failure)
         return reply.json(200, { preview: preview.success, repo: req.repo, url: repoUrl(req.repo) })
       }

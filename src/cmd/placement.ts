@@ -4,11 +4,10 @@
  * `models placement`: the CPU/GPU placement of one model on
  * this device. It shows the stored choice, the split a running gateway loaded, and what the next load
  * would do; with options it changes the stored choice, which applies on the next load. Also the
- * placement lines of `models show` (showPlacementLines, machineFitLine).
+ * placement lines of `models show` (showPlacementLines).
  */
 import { Effect, References, Result } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
-import { installation } from "../catalog/download.ts"
 import { type Ctx, inputf } from "../cli/cli.ts"
 import { environment, valueOf } from "../conf/environment.ts"
 import type { Library } from "../library/library.ts"
@@ -293,36 +292,3 @@ export const showPlacementLines = (
       return ["", ...placementTextLines(st)]
     })
   ).pipe(Effect.catchCause(() => Effect.succeed([])))
-
-/** Whether need fits a computer of capacity with reserve kept for itself. */
-export const fitLine = (need: number, capacity: number, reserve: number): string => {
-  const left = capacity - reserve - need
-  if (left < 0) {
-    return `  This machine:   Does not fit: needs ${formatGiB(need)}, ${formatGiB(Math.max(0, capacity - reserve))} of ${formatGiB(capacity)} after keeping ${formatGiB(reserve)} for your computer`
-  }
-  return `  This machine:   Fits, ${formatGiB(left)} to spare of ${formatGiB(capacity)} after keeping ${formatGiB(reserve)} for your computer`
-}
-
-/**
- * The "This machine" line in admission's terms, for a model on disk: the figure its next load is
- * admitted with, against this computer's memory less what is kept for the computer. Beside a
- * next-load refusal, a catalog figure read as a contradiction. undefined when it can't be told.
- */
-export const machineFitLine = (
-  e: Env,
-  id: string
-): Effect.Effect<string | undefined, never, ChildProcessSpawner.ChildProcessSpawner> =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      if (e.store === undefined) return undefined
-      const lib = yield* openLibrary(e)
-      const spec = e.catalog.byId(id)
-      if (spec === undefined) return undefined
-      const { complete } = yield* installation(spec, e.root.modelsDir("llm"))
-      if (!complete) return undefined
-      const { llm, mem } = yield* placementLLM(e, lib)
-      const need = yield* llm.nextLoadBytes(id).pipe(Effect.provideService(References.MinimumLogLevel, "None"))
-      if (need === undefined) return undefined
-      return fitLine(need, mem.topology().systemCapacity, mem.reserveBytes())
-    })
-  ).pipe(Effect.catchCause(() => Effect.succeed(undefined)))

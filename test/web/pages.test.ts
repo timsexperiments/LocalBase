@@ -136,14 +136,14 @@ const pictures = await computer({
 })
 const placement = { "/_localbase/models/": PLACEMENT }
 
-const choice = (file: string, quant: string, verdict: string, existing: string | null = null) => ({
+const choice = (file: string, quant: string, verdict: string, existing: string | null = null, free = 11) => ({
   path: `m-${file}.gguf`,
   sizeBytes: 2e9,
   partCount: 1,
   quant,
   modelId: `good-${quant.toLowerCase()}`,
   existing,
-  fit: { verdict, minVramGb: 3, message: "Leaves room" },
+  fit: { verdict, minVramGb: 3, freeMemoryNeededGb: free, message: "Leaves room" },
   start: { backendId: "llama.cpp-metal", tryBackendId: null, warn: false, message: "LocalBase would choose llama.cpp." }
 })
 const wontStart = {
@@ -557,6 +557,22 @@ describe("models", () => {
         `href="/app/models/m/${CHAT_MODEL}" aria-label="View the tested version`
       ],
       ["LocalBase would choose", ">llm", "Tight fit"]
+    ],
+    [
+      "asks before it downloads a found file that is unlikely to load",
+      {
+        ...bare,
+        api: discovery({ preview: { ...GOOD, choices: [choice("Q4_K_M", "Q4_K_M", "unlikely", null, 60)] } })
+      },
+      `/app/models/get?hub=1&q=${encodeURIComponent("https://huggingface.co/org/Good-Model-GGUF")}`,
+      [
+        "data-row-get hidden>",
+        `data-open-sheet="may-hit-0" aria-haspopup="dialog" data-row-ask >Get`,
+        `data-open-sheet="may-hit-0-f0" aria-haspopup="dialog">Add and install`,
+        "<span data-doubt>It needs nearly all of this computer’s memory.</span> You can download it",
+        `data-doubt="It needs nearly all`
+      ],
+      ["data-row-ask hidden"]
     ],
     [
       "opens a pasted link, with the file it names chosen",

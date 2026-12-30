@@ -17,7 +17,9 @@ import { installedBytes as libraryInstalledBytes } from "../library/chatCandidat
 import { type Entry, hasFiles, inspectEntry } from "../library/library.ts"
 import { complete } from "../models/inspect.ts"
 import { hasTask, modelSource, totalBytes } from "../models/model.ts"
-import { type MachineMemory, machineMemory } from "../memory/host.ts"
+import { LOAD_DEFAULTS } from "../conf/conf.ts"
+import { pickedBackend } from "../library/deviceBackends.ts"
+import { type Machine, machineFor, machineOn } from "../memory/machine.ts"
 import { describeLaunchShape } from "../meta/labels.ts"
 import { can, capabilitiesFor, type Resolved } from "../runtime/capabilities.ts"
 import { fitFor, modelFit } from "../runtime/fit.ts"
@@ -31,6 +33,7 @@ import { type Req, type Res, notFound } from "./http.ts"
 import { compareBytes } from "../shared/order.ts"
 import { type DownloadCard, downloadCard, downloadCards } from "./downloads.ts"
 import { removalOf } from "./removal.ts"
+import { type Room, roomDoubt } from "./room.ts"
 import { withLiveState } from "./welcome.ts"
 
 export const GIB = F.GIB
@@ -66,8 +69,16 @@ export const hasChatModel = Effect.fnUntraced(function* (u: UI) {
   return imports.some((e) => hasTask(e.model, "chat") && hasFiles(e))
 })
 
-export const machineOf = (u: UI): MachineMemory =>
-  u.d.memory === undefined ? { totalGb: 0, unified: true } : machineMemory(u.d.memory.topology())
+const UNKNOWN_HOST = { topology: () => ({ unified: true, systemCapacity: 0, gpuWorkingSetBytes: 0 }) }
+
+export const machineOf = Effect.fnUntraced(function* (u: UI) {
+  const { library, memory, llm } = u.d
+  if (memory === undefined) return machineOn(UNKNOWN_HOST, LOAD_DEFAULTS)
+  const gpu = yield* u.d.gpu ?? Effect.succeed(undefined)
+  const chat = llm?.chatSettings?.() ?? llm?.config() ?? LOAD_DEFAULTS
+  const backendOf = library && pickedBackend(library.registry, library.host())
+  return machineFor(memory.host, memory.system, chat, gpu?.totalBytes, backendOf)
+})
 
 /** Bytes free for an unprivileged user under dir, or -1. */
 export const freeDisk = (dir: string): number => {
@@ -147,6 +158,7 @@ const rows = Effect.fnUntraced(function* (u: UI, r: Req) {
   let missing = false
   const cfg = u.d.llm?.config() ?? emptyConfig
   const live = yield* loadedNow(u, r)
+  const machine = yield* machineOf(u)
   const out: Array<Row> = []
   for (const s of u.d.catalog?.all() ?? []) {
     const disk = installedBytes(u, s)
@@ -171,7 +183,7 @@ const rows = Effect.fnUntraced(function* (u: UI, r: Req) {
       FilesMissing: false,
       ReadsPictures: CatalogSpec.readsPictures(s)
     }
-    const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), machineOf(u)))
+    const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), machine))
     if (Result.isFailure(f)) missing = true
     else {
       row.MemoryGB = f.success.minVramGb
@@ -276,13 +288,17 @@ export interface CatalogRow {
   DownloadBytes: number
   UsesBytes: number
   FreeFirstBytes: number
-  /** What admission says of the memory it needs: now | close-others | never, or "" when not asked. */
-  Room: string
+  /** Its room now (room.ts), or "" when admission wasn't asked. */
+  Room: Room
   Fit: string
+  /** It needs more than the graphics card holds. */
+  ExceedsGpu: boolean
   /** The figures are measured or read from its files, not guessed from its size. */
   Forecast: boolean
   /** Why a guess says it is too big, or "". It may be got anyway. */
   MayNotFit: string
+  /** What to say, and ask, before a download that may not load, or "". */
+  Doubt: string
   Installed: boolean
   Installing: boolean
   EditsPictures: boolean
@@ -293,7 +309,7 @@ export interface CatalogRow {
 }
 
 /** One model as a catalog row, and whether its memory figure was read. */
-const catalogRow = Effect.fnUntraced(function* (u: UI, s: Spec) {
+export const catalogRow = Effect.fnUntraced(function* (u: UI, machine: Machine, s: Spec) {
   const row: CatalogRow = {
     ID: s.modelId,
     Name: CatalogSpec.name(s),
@@ -310,13 +326,17 @@ const catalogRow = Effect.fnUntraced(function* (u: UI, s: Spec) {
     FreeFirstBytes: 0,
     Room: "",
     Fit: "",
+    ExceedsGpu: false,
     Forecast: false,
     MayNotFit: "",
+    Doubt: "",
     CanManage: false
   }
-  const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), machineOf(u)))
+  const f = yield* Effect.result(modelFit(u.d.store, u.d.catalog, s, join(u.rootDir, "models", s.kind), machine))
   if (Result.isFailure(f)) return { row, missing: true }
   row.Fit = f.success.fit
+  row.ExceedsGpu = f.success.exceedsGpu
+  if (row.Fit === "unlikely") row.Doubt = roomDoubt(row.ExceedsGpu ? "over-gpu" : "unlikely")
   row.UsesBytes = f.success.demandBytes
   return { row, missing: false }
 })
@@ -325,6 +345,7 @@ const catalogRow = Effect.fnUntraced(function* (u: UI, s: Spec) {
 export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string, query = "") {
   const out: Array<CatalogRow> = []
   const tasks: Array<string> = []
+  const machine = yield* machineOf(u)
   let missing = false
   for (const s of u.d.catalog?.all() ?? []) {
     if (!CatalogSpec.qualified(s) || s.experimentalRuntime) continue
@@ -332,11 +353,11 @@ export const catalogRows = Effect.fnUntraced(function* (u: UI, filter: string, q
     tasks.push(t)
     if (!matchesTask(filter, t)) continue
     if (!matchesWords(query, `${CatalogSpec.name(s)} ${t} ${s.provider} ${s.family} ${s.modelId} ${s.source}`)) continue
-    const read = yield* catalogRow(u, s)
+    const read = yield* catalogRow(u, machine, s)
     missing ||= read.missing
     out.push(read.row)
   }
-  const fitRank: Record<string, number> = { fits: 0, tight: 1, "": 2, "wont-fit": 3 }
+  const fitRank: Record<string, number> = { fits: 0, tight: 1, "": 2, unlikely: 3, "wont-fit": 4 }
   out.sort((a, b) => {
     const d = TASK_ORDER.indexOf(a.Task) - TASK_ORDER.indexOf(b.Task)
     if (d !== 0) return d
@@ -604,8 +625,9 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     } else peaks = res.success
   }
   const place = s.kind === "llm" && parts !== undefined ? yield* parts.placement(u, r, s.modelId) : undefined
-  const fit = fitFor(s, machineOf(u), geo, peaks, u.d.catalog?.plannableFeedPeaks(s) ?? [])
-  const { row } = yield* catalogRow(u, s)
+  const machine = yield* machineOf(u)
+  const fit = fitFor(s, machine, geo, peaks, u.d.catalog?.plannableFeedPeaks(s) ?? [])
+  const { row } = yield* catalogRow(u, machine, s)
   let card: DownloadCard | undefined
   yield* withLiveState(u, r, [row])
   if (!row.Installed) card = yield* downloadCard(u, r, id)

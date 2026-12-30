@@ -3,6 +3,7 @@
 /**
  * sd-server's images, tts-server's speech and whisper-server's transcription.
  * - An image prompt containing "fake:slow-image" takes 1.5 s; leaving first is logged.
+ *   "fake:stalled-image" is never done: it waits for the client to leave, and logs that.
  * - A transcription prompt containing "fake:slow" takes 3 s.
  * - Speech: "fake:busy" is a 503, "fake:slow" takes 400 ms, "fake:cut" runs into the frame cap.
  * - A recording's file name says what is in it: "silence", which is a marker or the prompt repeated unless
@@ -53,6 +54,12 @@ const png = (prompt: string, seed: bigint, size: string) => {
 const paint = async (request: Request, prompt: string, n: number, size: string) => {
   const failure = crash(prompt)
   if (failure !== undefined) return failure
+  if (prompt.includes("fake:stalled-image")) {
+    const { signal } = request
+    if (!signal.aborted) await new Promise((left) => signal.addEventListener("abort", left, { once: true }))
+    noteCancelled()
+    return text("")
+  }
   if (prompt.includes("fake:slow-image")) {
     await Bun.sleep(1500)
     if (request.signal.aborted) {

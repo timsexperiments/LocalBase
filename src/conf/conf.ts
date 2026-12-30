@@ -12,6 +12,8 @@ import { struct } from "../shared/json.ts"
 import type { OtelConfig } from "../obs/otelresolve.ts"
 import { parseHeaders, sanitizedEndpoint, validateEndpoint } from "../obs/otlpconfig.ts"
 import { usable } from "../secrets/envelope.ts"
+import { GIB } from "../memory/estimate.ts"
+import { loadable, machineOn } from "../memory/machine.ts"
 import { fitFor } from "../runtime/fit.ts"
 import { type Config, KINDS } from "../store/config.ts"
 import { isHostName } from "../shared/address.ts"
@@ -21,6 +23,13 @@ export const DEFAULT_GATEWAY_PORT = 2273
 export const DEFAULT_LLM_PORT = 18000
 export const DEFAULT_STT_PORT = 18080
 export const DEFAULT_CTX_SIZE = 131072
+/** What decides how models are loaded, before anyone changes it. */
+export const LOAD_DEFAULTS = {
+  ctxSize: DEFAULT_CTX_SIZE,
+  ctxMode: "auto",
+  parallel: "auto",
+  systemReserve: { percent: 15, minimumGb: 8 }
+}
 /** The compact chat model on every machine. */
 const DEFAULT_LLM = "qwen3.5-4b-q4_k_m"
 const DEFAULT_IMAGE = "dreamshaper-8-lcm"
@@ -60,13 +69,12 @@ export const enableInstalled = (c: Config, s: Spec, cat: Catalog, installed: (s:
  * fits memoryGB.
  */
 export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Config => {
-  const memory = { totalGb: memoryGB, unified: true }
+  const topology = { unified: true, systemCapacity: memoryGB * GIB, gpuWorkingSetBytes: 0 }
+  const machine = machineOn({ topology: () => topology, reportsPressure: true }, LOAD_DEFAULTS)
   let stt = "whisper-base-q8_0"
   const fitting = cat
     .all()
-    .filter(
-      (s) => s.kind === "stt" && fitFor(s, memory, undefined, [], cat.plannableFeedPeaks(s)).minVramGb <= memoryGB
-    )
+    .filter((s) => s.kind === "stt" && loadable(fitFor(s, machine, undefined, [], cat.plannableFeedPeaks(s)).fit))
   // Array.prototype.sort is stable.
   fitting.sort((a, b) => a.storageGb - b.storageGb)
   const pick = fitting[0]
@@ -77,8 +85,7 @@ export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Con
     gatewayPort: DEFAULT_GATEWAY_PORT,
     llmHost: "127.0.0.1",
     llmPort: DEFAULT_LLM_PORT,
-    ctxSize: DEFAULT_CTX_SIZE,
-    ctxMode: "auto",
+    ...LOAD_DEFAULTS,
     sttHost: "127.0.0.1",
     sttPort: DEFAULT_STT_PORT,
     selected: { llm: [DEFAULT_LLM], stt: [stt], tts: [], image: [DEFAULT_IMAGE], video: [] },
@@ -86,11 +93,10 @@ export const defaultConfig = (root: string, memoryGB: number, cat: Catalog): Con
     allowExperimental: false,
     hfToken: "",
     installMissingModels: false,
-    parallel: "auto",
     otelEndpoint: "",
     otelHeaders: "",
     otelSampleRatio: 100,
-    systemReserve: { percent: 15, minimumGb: 8 },
+    systemReserve: { ...LOAD_DEFAULTS.systemReserve },
     acceleratorReserve: { percent: 10, minimumGb: 2 }
   }
 }

@@ -17,7 +17,7 @@ import { TRUST_NOTICE } from "../hub/starts.ts"
 import { isObject } from "../shared/guards.ts"
 import { pastedRepository } from "../hub/reference.ts"
 import { repoUrl } from "../hub/client.ts"
-import { type Room, roomFor, roomWords } from "./room.ts"
+import { type Room, roomDoubt, roomFor, roomWords } from "./room.ts"
 import { type CatalogRow, MISSING_FIGURES_NOTICE, catalogRows, hasChatModel, taskFilter } from "./models.ts"
 import { welcomeChoices, withLiveState } from "./welcome.ts"
 
@@ -124,6 +124,9 @@ interface FitView {
   readonly MinVramGB: number
   /** What it needs of a GPU with memory of its own; 0 when the computer has none. */
   readonly GPUMemoryGB: number
+  /** The free memory its smallest load needs. */
+  readonly FreeNeededGB: number
+  readonly ExceedsGpu: boolean
 }
 
 interface ChoiceData {
@@ -159,7 +162,13 @@ const choiceData = (v: unknown): ChoiceData => {
     Fit:
       fit === undefined
         ? undefined
-        : { Verdict: s(fit, "verdict"), MinVramGB: n(fit, "minVramGb"), GPUMemoryGB: n(fit, "gpuMemoryGb") },
+        : {
+            Verdict: s(fit, "verdict"),
+            MinVramGB: n(fit, "minVramGb"),
+            GPUMemoryGB: n(fit, "gpuMemoryGb"),
+            FreeNeededGB: n(fit, "freeMemoryNeededGb"),
+            ExceedsGpu: b(fit, "exceedsGpu")
+          },
     Problem: problemOf(start),
     Annotation: annotationView(obj(v, "annotation"))
   }
@@ -249,6 +258,8 @@ interface ChoiceView extends ChoiceData {
   readonly Size: string
   FitLabel: string
   readonly Room: Room
+  /** Why to ask before downloading it, or "". */
+  readonly Doubt: string
   /** The person can get it from the row, without opening it. */
   readonly Ready: boolean
   Memory: string
@@ -343,7 +354,8 @@ const roomsFor = Effect.fnUntraced(function* (u: UI, previews: ReadonlyArray<Pre
   return rooms
 })
 
-const roomKey = (p: PreviewData | undefined, c: ChoiceData): string => `${p?.Kind} ${c.Fit?.MinVramGB}`
+const roomKey = (p: PreviewData | undefined, c: ChoiceData): string =>
+  `${p?.Kind} ${c.Fit?.Verdict} ${c.Fit?.MinVramGB} ${c.Fit?.GPUMemoryGB} ${c.Fit?.FreeNeededGB}`
 
 /** The download part of a card, from a preview; `wanted` is the file or quantization a person asked for by name. */
 const files = (
@@ -386,6 +398,7 @@ const files = (
       Selected: i === selected,
       Addable: addable,
       Room: room,
+      Doubt: roomDoubt(room),
       Ready: canManage && addable && room !== "never" && c.Problem === "",
       Low: F.lowQualityQuant(c.Quant),
       Size: formatFileSize(c.SizeBytes),
@@ -599,6 +612,7 @@ const getFromRow = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, Card: str
     Card,
     Repo,
     Path: selector,
+    Doubt: "",
     ModelID: "value" in res ? res.value.modelId : "",
     Installing: "value" in res && !failed,
     Failure:

@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { mac } from "../memory/memorytest.ts"
 import { expect, test } from "bun:test"
 import { Effect, Result } from "effect"
 import * as fs from "node:fs"
@@ -105,7 +106,7 @@ test("repositories, their choices and the entries made from them come out as rec
   expect(missing).toEqual([])
 })
 
-const MACHINE = { totalGb: 64, unified: true }
+const MACHINE = mac(64)
 
 test("searches, previews and catalog notes come out as recorded", async () => {
   const { client, missing } = recordedHub()
