@@ -39,13 +39,13 @@ const compactCount = (v: number): string => {
 }
 
 /**
- * The root's saved token, or "" when it has none. The database is opened read-only, because a search
+ * The root's saved configuration, or undefined when it has none. The database is opened read-only, because a search
  * writes nothing, and a failure only warns: searching needs no token.
  */
-const savedToken = (c: Ctx, rootDir: string) =>
+const savedConfig = (c: Ctx, rootDir: string) =>
   Effect.gen(function* () {
     const db = join(rootDir, "local-base.db")
-    if (!existsSync(db)) return ""
+    if (!existsSync(db)) return undefined
     const read = yield* Effect.result(
       Effect.scoped(
         Effect.gen(function* () {
@@ -54,11 +54,11 @@ const savedToken = (c: Ctx, rootDir: string) =>
         })
       )
     )
-    if (Result.isSuccess(read)) return read.success.hfToken
+    if (Result.isSuccess(read)) return read.success
     if (!(read.failure instanceof Store.NotConfiguredError)) {
-      c.error`Could not read this root's saved Hugging Face token, so searching without it: ${read.failure}`
+      c.error`Could not read this root's configuration, so searching without its Hugging Face token and memory settings: ${read.failure}`
     }
-    return ""
+    return undefined
   })
 
 const NOTHING_FOUND: Readonly<Record<string, string>> = {
@@ -70,14 +70,15 @@ const NOTHING_FOUND: Readonly<Record<string, string>> = {
 const searchHub = (c: Ctx, kind: string, query: string, limit: number) =>
   Effect.gen(function* () {
     const dir = yield* root.canonical(yield* root.resolve(c.global.root))
-    const client = new Client({ root: dir, token: yield* hfToken(yield* savedToken(c, dir)) })
+    const saved = yield* savedConfig(c, dir)
+    const client = new Client({ root: dir, token: yield* hfToken(saved?.hfToken ?? "") })
     const details = c.bool("preview")
       ? yield* discover(
           client,
           yield* loadRoot(dir),
           kind,
           query,
-          yield* thisMachine(yield* hostFor, new root.Root(dir), LOAD_DEFAULTS),
+          yield* thisMachine(yield* hostFor, new root.Root(dir), saved ?? LOAD_DEFAULTS),
           limit,
           12,
           yield* thisDevice(new root.Root(dir))
@@ -334,7 +335,7 @@ const modelsAdd = (): Cmd => ({
         const id = c.string("id")
         if (c.has("id") && !validId(id)) return yield* inputf("id: use lowercase letters, digits, '.', '_' and '-'")
         const ref = yield* Effect.fromResult(parseReference(c.args[0] ?? ""))
-        const e = preview ? yield* readEnv(c.global.root, false) : yield* openEnv(c.global.root, c.stderr)
+        const e = preview ? yield* readEnv(c.global.root, true) : yield* openEnv(c.global.root, c.stderr)
         const resolved = yield* resolveEntry(e, ref, id, expected)
         return preview ? yield* previewEntry(c, e, resolved) : yield* addEntry(c, e, resolved)
       })

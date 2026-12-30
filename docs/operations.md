@@ -6,7 +6,7 @@
 
 Each type of model (chat, transcription, speech, images and video) has its own queue. Requests run in the order they arrive, even when they name different models, so a request for another model waits for the ones ahead of it before LocalBase switches.
 
-- **At once:** chat runs as many requests as the model has slots (`configure --parallel`). Every other type runs one.
+- **At once:** chat runs as many requests as the model has slots (`configure --parallel`), or fewer when the context leaves each under 2,048 tokens. Every other type runs one.
 - **Waiting:** up to 16 requests for each type, for up to 60 seconds. Past that, a request answers 429 with `inference_queue_full` or `inference_queue_timeout`, and `Retry-After`.
 
 Change the limits when you start the gateway yourself:

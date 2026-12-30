@@ -144,9 +144,10 @@ export const fitFor = (
   f.acceleratorBytes = demand.acceleratorBytes
   f.minVramGb = wholeGb(f.demandBytes)
   if (!unified && demand.acceleratorBytes > 0) f.gpuMemoryGb = wholeGb(demand.acceleratorBytes)
-  const [first = demand, ...smaller] = media(spec) ? [demand] : chatLoads(spec, machine, g, observed, feed)
-  const room = roomFor(machine, [first, ...smaller], !media(spec))
-  f.fit = room.verdict
+  const [first, ...smaller] = media(spec) ? [demand] : chatLoads(spec, machine, g, observed, feed)
+  const room = roomFor(machine, [first ?? demand, ...smaller], !media(spec))
+  // Without a plan, no request can load it, whatever is free.
+  f.fit = first === undefined ? "wont-fit" : room.verdict
   f.freeNeededBytes = room.freeNeededBytes
   f.refused = room.refused
   f.exceedsGpu = room.exceedsGpu

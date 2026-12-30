@@ -10,7 +10,7 @@ import * as fs from "node:fs"
 import { dirname, join } from "node:path"
 import type { Catalog } from "../catalog/catalog.ts"
 import { loadRoot } from "../catalog/feed.ts"
-import { type Spec, totalArtifactBytes } from "../catalog/spec.ts"
+import { isImageCheckpoint, type Spec, totalArtifactBytes } from "../catalog/spec.ts"
 import { updateConfig, updateConfigLeased } from "../conf/active.ts"
 import { enableInstalled, canBeDefaultLlm, ineligible } from "../conf/conf.ts"
 import * as Install from "../install/install.ts"
@@ -732,9 +732,16 @@ export class ModelManagement {
 
   /** Before the operation reads complete, which means ready to use. A failure here doesn't fail the install. */
   private makeUsable(spec: Spec) {
-    return this.enableInstalled(spec).pipe(
+    // An added picture model's family comes from its file, which is only here now.
+    const reread =
+      spec.origin === "user" && isImageCheckpoint(spec)
+        ? Effect.map(loadRoot(this.opts.root.dir), (next) => this.opts.catalog.replace(next)).pipe(
+            Effect.mapError(asFailure)
+          )
+        : Effect.void
+    return Effect.andThen(this.enableInstalled(spec), reread).pipe(
       Effect.catch((e) =>
-        Effect.logError("Could not enable the installed model.").pipe(
+        Effect.logError("Could not make the installed model ready to use.").pipe(
           Effect.annotateLogs({ event: "models.enable-failed", model_id: spec.modelId, error: e.message })
         )
       )

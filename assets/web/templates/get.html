@@ -236,6 +236,15 @@
 {{end}}
 {{end}}
 
+{{/* Takes the place of a recipe's result until the person decides. */}}
+{{define "recipe-doubt"}}
+<form method="post" class="grid gap-2" role="status" hx-post="/app/models/get/recipe" hx-target="closest .recipe-result" hx-swap="innerHTML" hx-disabled-elt="find button">
+  {{if .Never}}<p class="text-muted">{{.Doubt}} You can download it, but it won’t load on this computer.</p>{{else}}{{template "doubt" .Doubt}}{{end}}
+  <input type="hidden" name="modelId" value="{{.ModelID}}"><input type="hidden" name="anyway" value="{{.ModelID}}">
+  <button type="submit" class="btn btn-quiet justify-self-start">Download anyway</button>
+</form>
+{{end}}
+
 {{define "discover-result"}}
 {{with .Notice}}<p class="mt-1 text-sm font-semibold" role="status">{{.}}{{with $.ModelID}} <a class="text-link" href="/app/models/m/{{.}}">Open in Library →</a>{{end}}</p>{{end}}
 {{with .Failure}}{{template "discover-failure" .}}{{end}}

@@ -5,7 +5,14 @@ import { Effect } from "effect"
 import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import { catalogGeometry } from "../../src/catalog/geometry.ts"
 import { AUTO, CPU, type Plan as Placement, UNIFIED } from "../../src/placement/placement.ts"
-import { backendHost, type LLMPlan, planArgs, planLLM } from "../../src/runtime/plan.ts"
+import {
+  allocateParallel,
+  backendHost,
+  type LLMPlan,
+  MIN_CONTEXT_PER_SLOT,
+  planArgs,
+  planLLM
+} from "../../src/runtime/plan.ts"
 import { portInBlock } from "../../src/runtime/ports.ts"
 import { emptyConfig } from "../../src/store/config.ts"
 import { loadWithFormer } from "../catalog/former.ts"
@@ -34,6 +41,8 @@ test.each([
   [QWEN, "8192 auto auto 16", "4096 1 q8_0", "21137196640 20775601760 18970502752 derived", "4096 4096 1"],
   [QWEN, "65536 explicit 1 64", "65536 1 q8_0", "23276291680 22914696800 21109597792 derived", "131072 65536 0"],
   [QWEN, "65536 explicit 1 16", "65536 1 q8_0", "23276291680 22914696800 21109597792 derived", "4096 65536 1"],
+  [QWEN, "4096 explicit 4 64", "4096 2 q8_0", "21313300064 20951705184 19127395936 derived", "131072 2048 2"],
+  [QWEN, "6144 auto 4 64", "6144 3 q8_0", "21560706656 21199111776 19355592288 derived", "131072 2048 2"],
   [CLEF, "65536 auto 1 64", "8192 1 q8_0", "10527703040 8551874560 9256828928 measured", "131072 8192 1"],
   [CLEF, "131072 auto auto 16", "32768 4 q8_0", "10023392768 7724389888 9946551808 derived", "32768 8192 2"],
   [EMBEDDING, "8192 auto auto 64", "8192 4 f16", "2519296512 2192386560 2442455552 derived", "32768 2048 1"],
@@ -45,6 +54,24 @@ test.each([
   expect([unifiedBytes, hostBytes, acceleratorBytes, confidence].join(" ")).toBe(demand)
   const { recommended_max, effective_context, reasons } = p.budget
   expect([recommended_max, effective_context, reasons.length].join(" ")).toBe(context)
+})
+
+test("a context divides over the requests asked for, or as many as it has room for", () => {
+  const shares = (ctx: number, asked: number) => {
+    const p = allocateParallel(String(asked), 64, 4, ctx)
+    if (p instanceof Error) throw p
+    return [p.slots, p.asked, p.contextPerSlot]
+  }
+  for (const asked of [1, 2, 3, 4]) {
+    const enough = asked * MIN_CONTEXT_PER_SLOT
+    for (const ctx of [enough, enough + 1, 131072]) {
+      expect(shares(ctx, asked)).toEqual([asked, undefined, Math.trunc(ctx / asked)])
+    }
+    if (asked > 1) expect(shares(enough - 1, asked)).toEqual([asked - 1, asked, Math.trunc((enough - 1) / (asked - 1))])
+  }
+  expect(shares(512, 1)).toEqual([1, undefined, 512])
+  expect(shares(512, 4)).toEqual([1, 4, 512])
+  expect(allocateParallel("auto", 64, 4, 512)).toEqual({ slots: 1, isAuto: true, contextPerSlot: 512 })
 })
 
 const COMMON = "--host 127.0.0.1 --port 18000 -c 8192 --parallel 4 --no-kv-unified"

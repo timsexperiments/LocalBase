@@ -18,7 +18,15 @@ import { isObject } from "../shared/guards.ts"
 import { pastedRepository } from "../hub/reference.ts"
 import { repoUrl } from "../hub/client.ts"
 import { type Room, roomDoubt, roomFor, roomWords } from "./room.ts"
-import { type CatalogRow, MISSING_FIGURES_NOTICE, catalogRows, hasChatModel, taskFilter } from "./models.ts"
+import {
+  type CatalogRow,
+  MISSING_FIGURES_NOTICE,
+  catalogRow,
+  catalogRows,
+  hasChatModel,
+  machineOf,
+  taskFilter
+} from "./models.ts"
 import { welcomeChoices, withLiveState } from "./welcome.ts"
 
 /** What Hugging Face is searched for under each filter; a kind LocalBase can't add from there is left out. */
@@ -312,7 +320,7 @@ export const compactCount = (v: number): string => {
 const catalogIdentities = (u: UI): Array<F.CatalogIdentity> =>
   (u.d.catalog?.all() ?? []).map((spec) => ({
     ID: spec.modelId,
-    Name: spec.family,
+    Name: CatalogSpec.familyName(spec),
     DisplayName: CatalogSpec.name(spec),
     Source: spec.source,
     QualificationState: spec.qualificationState,
@@ -655,10 +663,25 @@ export const discoverAdd = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   yield* u.fragment(w, "get", "discover-result", data)
 })
 
-/** Installs a catalog-feed recipe. */
+/** Why to ask before installing a catalog model, or "", and whether it is known never to load here. */
+const recipeDoubt = Effect.fnUntraced(function* (u: UI, r: Req, spec: CatalogSpec.Spec) {
+  const { row } = yield* catalogRow(u, yield* machineOf(u), spec)
+  yield* withLiveState(u, r, [row])
+  if (row.Installed) return { Doubt: "", Never: false }
+  const Never = row.Fit === "wont-fit" && row.MayNotFit === ""
+  return { Doubt: Never ? "It is too big for this computer." : row.Doubt, Never }
+})
+
+/** Installs a catalog-feed recipe, and asks first when the model may not load. */
 export const discoverRecipe = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const data: Data = {}
-  const res = yield* discovery(u, r, { action: "install-recipe", modelId: r.postFormValue("modelId") }, (v) => ({
+  const modelId = r.postFormValue("modelId")
+  const spec = u.d.catalog?.byId(modelId)
+  if (spec !== undefined && r.postFormValue("anyway") !== modelId) {
+    const doubt = yield* recipeDoubt(u, r, spec)
+    if (doubt.Doubt !== "") return yield* u.fragment(w, "get", "recipe-doubt", { ModelID: modelId, ...doubt })
+  }
+  const res = yield* discovery(u, r, { action: "install-recipe", modelId }, (v) => ({
     modelId: s(v, "modelId"),
     displayName: s(v, "displayName"),
     operation: operationOf(v)

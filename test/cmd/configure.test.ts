@@ -55,6 +55,13 @@ test("every setting flag reaches the saved configuration, over the --config file
   expect(await saved(cli)).toMatchObject({ active: { llm: b } })
 })
 
+test("configure says when the context has no room for the requests asked for", async () => {
+  const cli = await box.root()
+  const small = "configure --no-create-key --ctx-mode explicit --ctx-size 4096"
+  expect((await cli.run(`${small} --parallel 4`)).out).toContain("At most 2 of 4 parallel requests will run at once.")
+  expect((await cli.run(`${small} --parallel 2`)).out).not.toContain("will run at once")
+})
+
 test.each([
   ["--llm-models no-such-model", "Invalid llm model ids: no-such-model"],
   ["--parallel 9", "Invalid parallel value: 9"],

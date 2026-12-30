@@ -8,6 +8,7 @@ import type { Catalog } from "../catalog/catalog.ts"
 import { isDecision, isEmbedding } from "../catalog/spec.ts"
 import { trimWhitespace, parseHeaders, validateEndpoint } from "../obs/otlpconfig.ts"
 import { usable } from "../secrets/envelope.ts"
+import { MIN_CONTEXT_PER_SLOT, slotsWithin } from "../runtime/plan.ts"
 import { cloneConfig, type Config, KINDS } from "../store/config.ts"
 import { DocumentError, issueString, kindField, summary, validateModels } from "./conf.ts"
 import { emptyOverrides, type Overrides } from "./overrides.ts"
@@ -264,6 +265,11 @@ export const mergeInput = (
   if (p !== undefined && p > 1 && memoryGB < 16) {
     warnings.push(
       `Warning: Setting parallel slots to ${p} on a system with only ${memoryGB} GiB VRAM may cause Out-Of-Memory (OOM) crashes.`
+    )
+  }
+  if (p !== undefined && slotsWithin(cfg.ctxSize) < p) {
+    warnings.push(
+      `Warning: At most ${slotsWithin(cfg.ctxSize)} of ${p} parallel requests will run at once. Each needs at least ${MIN_CONTEXT_PER_SLOT} tokens of context, and the context size is ${cfg.ctxSize}.`
     )
   }
   return { warnings }

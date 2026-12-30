@@ -680,6 +680,35 @@ describe("first run", () => {
     expect(app.api.changes).toHaveLength(1)
   })
 
+  test("installing a recipe asks first when the model is unlikely to load", async () => {
+    const reply = { modelId: CHAT_MODEL, displayName: "Recipe Model", operation: { state: "running" } }
+    const opened = (host: StepHost) =>
+      openApp({ catalog: idle.catalog, memory: controller(host), api: { "POST /_localbase/model-discovery": reply } })
+    const app = opened(new SmallMac(4))
+    const install = (form = {}) => app.post("/app/models/get/recipe", { modelId: CHAT_MODEL, ...form })
+    expectText((await install({ anyway: "another-model" })).body, [
+      `name="anyway" value="${CHAT_MODEL}"`,
+      "It needs nearly all of this computer’s memory.",
+      "Download anyway"
+    ])
+    expect(app.api.changes).toEqual([])
+    expectText((await install({ anyway: CHAT_MODEL })).body, ["Installing Recipe Model"])
+    expect(app.api.changes).toHaveLength(1)
+    const tooSmall = new StepHost(2)
+    tooSmall.topology = () => ({ unified: true, systemCapacity: 4 * 2 ** 30, gpuWorkingSetBytes: 0 })
+    const never = async (demandSource: string) => {
+      const app = opened(tooSmall)
+      const refusal = { code: "insufficient_memory", permanent: true }
+      app.api.replies[`GET /_localbase/models/${CHAT_MODEL}/admission`] = { admitted: false, refusal, demandSource }
+      return (await app.post("/app/models/get/recipe", { modelId: CHAT_MODEL })).body
+    }
+    const won = ["It is too big for this computer.", "it won’t load on this computer"]
+    expectText(await never("derived"), won, ["may not load"])
+    expectText(await never("estimated"), ["By a guess from its size", "may not load"], won)
+    const roomy = opened(new StepHost(50))
+    expectText((await roomy.post("/app/models/get/recipe", { modelId: CHAT_MODEL })).body, ["Installing Recipe Model"])
+  })
+
   const manage = "/_localbase/model-management"
 
   test("removing a model opens the Library, or says why it couldn't", async () => {

@@ -51,6 +51,15 @@ test("a picture model added before has the family of its own file, once that is 
   fs.mkdirSync(dirname(file), { recursive: true })
   fs.writeFileSync(file, safetensorsHeader(PICTURES.sd1))
   expect(await family()).toBe("Stable-Diffusion")
+  // A guess from the size doesn't outlast a file that says otherwise, but a name that nothing goes by does.
+  await run(writeUserEntry(root, JSON.parse(JSON.stringify({ ...mine, family: "Stable-Diffusion" }))))
+  fs.writeFileSync(file, safetensorsHeader(PICTURES.refiner))
+  expect(await family()).toBe("Unknown")
+  fs.writeFileSync(file, "not a header")
+  expect(await family()).toBe("Stable-Diffusion")
+  await run(writeUserEntry(root, JSON.parse(JSON.stringify(mine))))
+  fs.writeFileSync(file, safetensorsHeader(PICTURES.refiner))
+  expect(await family()).toBe("DreamShaper")
 })
 
 test("annotations are read, applied to the models they are for, and skipped when invalid", () => {

@@ -79,11 +79,14 @@ export const pictureArchitectureIn = (start: Uint8Array): PictureArchitecture | 
   return "other"
 }
 
-/** What a file on this computer says it is; undefined for another or an unknown family. */
-export const pictureArchitectureOf = perFile(
-  (path) => {
-    const says = withFile(path, undefined, (fd) => pictureArchitectureIn(readAt(fd, PICTURE_HEADER_BYTES, 0)))
-    return says === "other" ? undefined : says
-  },
+/** {@link pictureArchitectureIn} for a file on this computer; undefined without one too. */
+export const pictureFileSays = perFile(
+  (path) => withFile(path, undefined, (fd) => pictureArchitectureIn(readAt(fd, PICTURE_HEADER_BYTES, 0))),
   () => true
 )
+
+/** What a file on this computer says it is; undefined for another or an unknown family. */
+export const pictureArchitectureOf = (path: string): PictureArchitecture | undefined => {
+  const says = pictureFileSays(path)
+  return says === "other" ? undefined : says
+}

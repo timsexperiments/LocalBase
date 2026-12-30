@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Managing the models: installing, enabling, removing, placing and listing them. */
+import { builtInEntries } from "../../../src/catalog/builtin.ts"
+import { writeUserEntry } from "../../../src/catalog/user.ts"
+import { PICTURES, safetensorsHeader } from "../../models/pictures.ts"
 import { describe, expect, test } from "bun:test"
 import { Deferred, Effect } from "effect"
 import * as fs from "node:fs"
@@ -306,6 +309,41 @@ describe("an install", () => {
     fs.unlinkSync(join(dir, projector!.filename))
     await manage(g, [act("disable", VISION), "200"], [act("install", VISION), "409 conflict", refused])
   }, 30_000)
+
+  test.each([
+    ["a known family", PICTURES.sdxl, "Stable-Diffusion-XL", "Stable-Diffusion-XL"],
+    ["no known family", PICTURES.refiner, "Unknown", "My pictures"]
+  ])("of an added picture model reads its family from its file, with %s", async (_, picture, family, name) => {
+    const added = { origin: "user", kind: "image", family: "Stable-Diffusion", modelId: "mine" }
+    const download: Download = (spec, dir) =>
+      Effect.sync(() => {
+        fs.mkdirSync(dir, { recursive: true })
+        fs.writeFileSync(join(dir, spec.artifacts[0]!.filename), safetensorsHeader(picture))
+      })
+    const { g, idle } = await downloading(download)
+    const entry = builtInEntries().find((e) => e["modelId"] === "dreamshaper-8-lcm")
+    const size = safetensorsHeader(picture).length
+    const artifacts = [
+      { filename: "mine.safetensors", expectedSizeBytes: size, sha256: "a".repeat(64), role: "primary" }
+    ]
+    const mine = {
+      ...entry,
+      modelId: "mine",
+      displayName: "My pictures",
+      source: "https://huggingface.co/someone/mine",
+      imageRuntime: undefined,
+      artifacts
+    }
+    await Effect.runPromise(writeUserEntry(g.root.dir, JSON.parse(JSON.stringify(mine))))
+    await g.send("POST", MANAGEMENT, { headers: await g.instanceToken(), body: { action: "refresh" } })
+    expect(g.cat.byId("mine")).toMatchObject(added)
+    await manage(g, [act("install", "mine"), "202"])
+    await idle()
+    expect(g.cat.byId("mine")).toMatchObject({ ...added, family })
+    const listed = (await g.send("GET", "/v1/models", { token: await g.key("models:read", "inference:image") })).json
+      .data
+    expect(listed.find((m: { id: string }) => m.id === "mine")).toMatchObject({ name })
+  })
 
   test("reports progress, runs alone, and becomes the default when nothing else can be", async () => {
     const { download, release } = held()

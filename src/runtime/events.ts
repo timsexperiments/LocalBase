@@ -143,6 +143,20 @@ export const logSmallerLoad = (
     })
   )
 
+/** A chat model runs fewer requests at once than asked for, because its context has no room for more. */
+export const logFewerSlots = (modelId: string, asked: number, slots: number, ctxSize: number) =>
+  Effect.logWarning("The context is too small for the parallel requests asked for, so fewer run at once.").pipe(
+    Effect.annotateLogs({
+      event: "runtime.slots-reduced",
+      category: "runtime",
+      runtime: "llm",
+      model_id: modelId,
+      asked_slots: asked,
+      slots,
+      ctx_size: ctxSize
+    })
+  )
+
 /** A switch undone because memory did not settle. */
 export const logRolledBack = (modality: string, from: string, to: string, err: AdmissionError) =>
   logAdmissionRejected(modality, err, [

@@ -26,9 +26,10 @@ import { feedUrlProblem, MAX_FEED_ANNOTATIONS, parseAnnotations, parseUrl } from
 import { reservedIds } from "./builtin.ts"
 import { Catalog, loadLayers, type RemoteLayer } from "./catalog.ts"
 import { environment, valueOf } from "../conf/environment.ts"
-import { pictureArchitectureOf, pictureFamily } from "../models/pictureFamily.ts"
+import { pictureFamily, pictureFileSays } from "../models/pictureFamily.ts"
 import { isObject } from "../shared/guards.ts"
-import { isImageCheckpoint, primary, type Spec } from "./spec.ts"
+import { isStableDiffusion1 } from "./imageSizes.ts"
+import { isImageCheckpoint, primary, type Spec, UNKNOWN_FAMILY } from "./spec.ts"
 
 export const FEED_FORMAT = "localbase-catalog-feed"
 export const FEED_SCHEMA_VERSION = 2
@@ -251,14 +252,19 @@ export const readRemoteLayer = Effect.fnUntraced(function* (rootDir: string) {
   return remoteLayerFor(rootDir, yield* readFeedSettings(rootDir))
 })
 
-/** A picture model the person added, with the family that its own file names once it is here. */
+/**
+ * A picture model the person added, with the family that its own file names once it is here. A file that names no known
+ * family rules out Stable Diffusion 1.x, which an entry may have been given for its size alone.
+ */
 const withOwnFamily =
   (rootDir: string) =>
   (s: Spec): Spec => {
     if (s.origin !== "user" || !isImageCheckpoint(s)) return s
     const file = primary(s)?.filename ?? ""
-    const family = pictureFamily(pictureArchitectureOf(join(rootDir, "models", s.kind, file)))
-    return family === "" ? s : { ...s, family }
+    const says = pictureFileSays(join(rootDir, "models", s.kind, file))
+    if (says === undefined) return s
+    if (says !== "other") return { ...s, family: pictureFamily(says) }
+    return isStableDiffusion1(s) ? { ...s, family: UNKNOWN_FAMILY } : s
   }
 
 /** The effective catalog of a root: built-in, the cached remote feed and catalog.d. */

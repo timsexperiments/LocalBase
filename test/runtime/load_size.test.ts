@@ -12,6 +12,7 @@ import { IdleRecovery } from "../../src/runtime/recovery.ts"
 import type { Config } from "../../src/store/config.ts"
 import { writeMoEGGUF } from "../placement/placementtest.ts"
 import { controller, MODEL_A, MODEL_B, newTestLLM, NO_ENGINE, run, StepHost, use } from "./llmtest.ts"
+import { capture } from "./logs.ts"
 import { addPeer } from "./servicetest.ts"
 
 class Mac extends StepHost {
@@ -40,6 +41,17 @@ test.each([
 
 test("a context someone fixed is kept, in the reserve if need be", async () => {
   expect(await loadWith(new Mac(16), { ctxMode: "explicit" })).toEqual([32768, true, 0, true])
+})
+
+test("four requests asked for in the context of two load as two", async () => {
+  const logs = capture()
+  const { m } = await newTestLLM(controller(new Mac(48)), {}, logs.layer)
+  m.setConfig({ ...m.config(), ctxSize: 4096, ctxMode: "explicit", parallel: "4" })
+  expect(await use(m, MODEL_A)).toBeUndefined()
+  expect(logs.events("runtime.slots-reduced").map((r) => r.ann)).toMatchObject([
+    { asked_slots: 4, slots: 2, ctx_size: 4096 }
+  ])
+  expect(m.running().plan).toMatchObject({ ctxSize: 4096, parallel: { slots: 2, asked: 4 }, reduced: false })
 })
 
 test("a refusal gives the figures of the smallest load", async () => {
