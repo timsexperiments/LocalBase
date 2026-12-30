@@ -67,7 +67,7 @@ percent = 10
 minimumGb = 3
 ```
 
-A smaller reserve lets more models load, and lets free memory fall further before running ones are stopped. If it falls too far, the whole computer can slow down. The default may change once it has been checked on small Macs. The options are in [the reserve analysis](internals/memory-reserve.md).
+A smaller reserve lets more models load, and lets free memory fall further before running ones are stopped. On a Mac, LocalBase may then stop and reload models more often, so that they never run out of memory together. If it falls too far, the whole computer can slow down. The default may change once it has been checked on small Macs. The options are in [the reserve analysis](internals/memory-reserve.md).
 
 ## Help by checking a real Mac
 

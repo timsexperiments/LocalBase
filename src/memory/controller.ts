@@ -263,11 +263,14 @@ export class Controller {
       const measured = new Map<string, number>()
       if (!this.host.topology().unified) return Effect.succeed(measured)
       const loaded = [...this.reservations].filter(([id, r]) => which(id) && r.resident && r.pid > 0)
-      return Effect.forEach(loaded, ([id, r]) =>
-        Effect.map(this.sampler(r.pid, id), (b) => {
-          r.held = b ?? r.held
-          if (r.held !== undefined) measured.set(id, r.held)
-        })
+      return Effect.forEach(
+        loaded,
+        ([id, r]) =>
+          Effect.map(this.sampler(r.pid, id), (b) => {
+            r.held = b ?? r.held
+            if (r.held !== undefined) measured.set(id, r.held)
+          }),
+        { concurrency: "unbounded" }
       ).pipe(Effect.as(measured))
     })
   }

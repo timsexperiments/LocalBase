@@ -154,6 +154,24 @@ describe("where the system reports its own pressure", () => {
     expect((await run(c.poll())).state).toBe("healthy")
   })
 
+  test("the loaded models are measured at the same time", async () => {
+    const { h } = unified(60)
+    let running = 0
+    let most = 0
+    const footprint = () =>
+      Effect.gen(function* () {
+        most = Math.max(most, ++running)
+        yield* Effect.sleep(1)
+        running--
+        return GIB
+      })
+    const c = controllerOf({ ...measured(h, { fn: undefined }), footprint, reportsPressure: true })
+    for (const id of ["llm", "image", "tts"]) await load(c, id, 1)
+    most = 0
+    expect(await reason(c.checkAdmission(demand(1)))).toBe("")
+    expect(most).toBe(3)
+  })
+
   test.each([
     [2, "normal", "healthy"],
     [1.2, "normal", "constrained"],
