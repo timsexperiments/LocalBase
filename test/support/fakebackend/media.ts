@@ -23,9 +23,10 @@ const chunk = (type: string, data: Uint8Array) => {
 
 /**
  * A real 64x64 picture a browser can decode, warm and quiet so it does not out-shout the page, its
- * colors following the seed, with sd-server's "parameters" text that the seed is read from.
+ * colors following the seed, with sd-server's "parameters" text: the seed is read from it, and it has the size
+ * that was asked for.
  */
-const png = (prompt: string, seed: bigint) => {
+const png = (prompt: string, seed: bigint, size: string) => {
   const header = Buffer.alloc(13)
   header.writeUInt32BE(64, 0)
   header.writeUInt32BE(64, 4)
@@ -38,7 +39,7 @@ const png = (prompt: string, seed: bigint) => {
       rows.set(color, y * 193 + 1 + x * 3)
     }
   }
-  const parameters = `parameters\0${prompt}\nSteps: 4, Seed: ${seed}, Size: 256x256, SDCPP: {"seed":${seed}}`
+  const parameters = `parameters\0${prompt}\nSteps: 4, Seed: ${seed}, Size: ${size}, SDCPP: {"seed":${seed}}`
   return Buffer.concat([
     Buffer.from("\x89PNG\r\n\x1a\n", "latin1"),
     chunk("IHDR", header),
@@ -49,7 +50,7 @@ const png = (prompt: string, seed: bigint) => {
 }
 
 /** n images with seeds base + i, where the base is the prompt's seed or 42. */
-const paint = async (request: Request, prompt: string, n: number) => {
+const paint = async (request: Request, prompt: string, n: number, size: string) => {
   const failure = crash(prompt)
   if (failure !== undefined) return failure
   if (prompt.includes("fake:slow-image")) {
@@ -60,18 +61,18 @@ const paint = async (request: Request, prompt: string, n: number) => {
     }
   }
   const base = BigInt(/<sd_cpp_extra_args>.*"seed":(\d+).*<\/sd_cpp_extra_args>/.exec(prompt)?.[1] ?? 42)
-  const data = Array.from({ length: Math.max(n, 1) }, (_, i) => ({ b64_json: png(prompt, base + BigInt(i)) }))
+  const data = Array.from({ length: Math.max(n, 1) }, (_, i) => ({ b64_json: png(prompt, base + BigInt(i), size) }))
   return json({ created: Math.floor(Date.now() / 1000), data })
 }
 
 export const images = {
   generate: (async (request) => {
     const req = await body(request)
-    return paint(request, str(req["prompt"]), Number.isInteger(req["n"]) ? (req["n"] as number) : 0)
+    return paint(request, str(req["prompt"]), Number.isInteger(req["n"]) ? (req["n"] as number) : 0, str(req["size"]))
   }) satisfies Handler,
   edit: (async (request) => {
     const field = await form(request)
-    return paint(request, field("prompt"), Math.trunc(Number(field("n"))) || 0)
+    return paint(request, field("prompt"), Math.trunc(Number(field("n"))) || 0, field("size"))
   }) satisfies Handler
 }
 

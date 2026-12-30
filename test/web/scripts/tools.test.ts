@@ -13,7 +13,7 @@ const answering = (response: () => Response) => globals({ fetch: async () => res
 
 const model = (id: string, kind: string, features: ReadonlyArray<string> = []) => ({
   id,
-  catalog: { kind, features, capabilities: kind === "image" ? { kind } : undefined },
+  catalog: { kind, features, capabilities: kind === "image" ? { kind, sizes: ["512x512"] } : undefined },
   device: { installed: true, selected: true }
 })
 const chatModel = model("chat", "llm", ["tool-calling"])
@@ -81,12 +81,16 @@ describe("generation tools", () => {
     expect(JSON.parse(kept[1].content)).toMatchObject({ status: "completed", model: "painter" })
   })
 
+  test("a saved size that the model doesn't make gives way to its default", () => {
+    const sent = (size: string) => media.imageParameters({ size }, models[1]).size
+    expect(["512x512", "1024x1024"].map(sent)).toEqual(["512x512", undefined])
+  })
+
   test.each([
     ["temperature", () => turn.chatParameters({ temperature: 3 })],
     ["maximum output tokens", () => turn.chatParameters({ max_tokens: 0 })],
-    ["image size", () => media.imageParameters({ size: "9x9" })],
-    ["seed", () => media.imageParameters({ seed: -1 })],
-    ["steps", () => media.imageParameters({ steps: 151 })]
+    ["seed", () => media.imageParameters({ seed: -1 }, models[1])],
+    ["steps", () => media.imageParameters({ steps: 151 }, models[1])]
   ])("an out-of-range %s is refused", (field, parameters) => {
     expect(parameters).toThrow(`Invalid ${field}.`)
   })

@@ -220,6 +220,10 @@ const imageLoraBaseFor = (repo: string, tags: ReadonlyArray<string>): Match | un
   return firstRule(LORA_BASE_RULES, text)
 }
 
+/** Whether a repository's name or base models say it is Stable Diffusion 1.5. */
+export const isStableDiffusion15 = (repo: string, tags: ReadonlyArray<string>): boolean =>
+  firstRule(LORA_BASE_RULES, lineage(repo, tags))?.id === "sd1.5"
+
 const isLoraRepository = (library: string, tags: ReadonlyArray<string>): boolean =>
   library === "peft" || tags.includes("lora") || tags.some((t) => t.startsWith("base_model:adapter:"))
 

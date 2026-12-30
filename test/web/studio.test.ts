@@ -211,6 +211,17 @@ describe("an edit", () => {
     return { studio, picture, source }
   }
 
+  test("and the large resolution are offered only where the model makes them", async () => {
+    const { studio } = await openEditor()
+    const { main } = await studio.get("/app/studio/image")
+    const large = [...main.matchAll(/name="model" value="([^"]+)"[^>]*data-large/g)].map((m) => m[1])
+    expect(large).toEqual([EDITOR])
+    for (const model of [PLAIN, EDITOR]) {
+      await studio.post(GENERATE, { prompt: "a boat", model, shape: "square", resolution: "large" })
+    }
+    expect(studio.api.sent.map((s) => s.size)).toEqual(["512x512", "1024x1024"])
+  })
+
   test("sends the kept picture at its own size, and starts from it again", async () => {
     const { studio, picture, source } = await openEditor()
     await studio.post(GENERATE, { ...edit, source })
@@ -231,6 +242,14 @@ describe("an edit", () => {
     expectText((await studio.get("/app/lab/runs/run_1")).body, [`data-from="/app/lab/results/${source}"`])
     await studio.post("/app/lab/runs/run_1/again", { mode: "new" })
     expect(studio.api.last.path).toBe(`${RUNS}/v1/images/edits`)
+  })
+
+  test("of a picture above the model's largest is scaled down", async () => {
+    const { studio } = await openEditor()
+    const source = results(studio.ui).put(owner, "image/png", png(2048, 2048))
+    await studio.post(GENERATE, { ...edit, source })
+    const read = readMultipart(studio.api.last.contentType, studio.api.last.body)
+    expect("form" in read && read.form.get("size")?.map((v) => v.value)).toEqual(["1024x1024"])
   })
 
   test("starts from a picture of one's own, kept without what else its file says", async () => {

@@ -37,6 +37,6 @@ Each record holds:
 ## Adding a measurement
 
 1. Run the model in a scratch LocalBase, with the launch settings above. Use the managed runtime, not one you built.
-2. Send it real work, and record its buffer reports from its log and its peak memory. For video, sample the system's free memory as well.
+2. Send it real work, an image model at the largest size it is offered at (`src/catalog/imageSizes.ts`), and record its buffer reports from its log and its peak memory. For video, sample the system's free memory as well.
 3. Add a record to `assets/memory-measurements.json` with the model, its variant, the launch, the bytes, the date, the hardware and the method.
 4. Run `bun scripts/catalog-feed.ts`, because the feed publishes these peaks, then `make check`.

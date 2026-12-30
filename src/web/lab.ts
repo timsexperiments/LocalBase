@@ -17,7 +17,16 @@ import type { Data, UI } from "./core.ts"
 import { words } from "./funcs.ts"
 import { type Req, type Res, formFile, multipartValue, notFound, serveContent } from "./http.ts"
 import { field, parseJSON, str } from "./json.ts"
-import { IMAGE_CHANGES, IMAGE_LOOKS, avoids, imageForm, imageBody, randomSeed, startImages } from "./labimage.ts"
+import {
+  IMAGE_CHANGES,
+  IMAGE_LOOKS,
+  avoids,
+  imageForm,
+  imageBody,
+  makesLarge,
+  randomSeed,
+  startImages
+} from "./labimage.ts"
 import { type LabItemView, labRuns, labStart, notesOf, splitLost } from "./labruns.ts"
 import { voiceChoices, voiceClones } from "./labspeech.ts"
 import {
@@ -145,6 +154,8 @@ export interface LabModel {
   Edits: boolean
   /** A picture model that words to avoid change anything for. */
   Avoids?: boolean
+  /** A picture model that makes the large resolution. */
+  Large?: boolean
 }
 
 export const labModels = (u: UI, kind: string): Array<LabModel> => {
@@ -175,8 +186,6 @@ export const modelCan = Effect.fnUntraced(function* (u: UI, id: string, capabili
 
 // ---- the page
 
-const SIZES = ["512x512", "768x512", "512x768", "256x256", "1024x1024"]
-
 export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: string) {
   const p = u.caller(r)
   const { allowed, hasModel } = yield* toolAvailable(u, r, tab)
@@ -184,7 +193,6 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
     Tab: tab,
     ToolName: STUDIO_NAMES[tab] ?? "",
     Ready: allowed && hasModel,
-    Sizes: SIZES,
     CanImage: Auth.can(p, "inference:image"),
     CanSpeech: Auth.can(p, "inference:speech"),
     CanTranscribe: Auth.can(p, "inference:transcription"),
@@ -208,6 +216,7 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
       for (const m of models) {
         m.Edits = yield* modelCan(u, m.ID, "image-to-image")
         canEdit = canEdit || m.Edits
+        m.Large = makesLarge(u.d.catalog?.byId(m.ID))
         m.Avoids = avoids(u.d.catalog?.byId(m.ID)?.imageRuntime?.generation.cfgScale)
       }
       data.Models = models
@@ -294,7 +303,7 @@ export const decodeBase64 = (s: string): Uint8Array | undefined => {
 }
 
 export const labImage = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
-  const { q, msg } = imageForm(r)
+  const { q, msg } = imageForm(u, r)
   if (msg !== "") return yield* labOutcome(u, r, w, { Error: msg })
   if (yield* startImages(u, r, w, q)) return
   if (q.Source !== "") return yield* labOutcome(u, r, w, { Error: "This LocalBase cannot edit a picture yet." })

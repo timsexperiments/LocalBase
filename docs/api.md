@@ -152,8 +152,9 @@ Then send the voice's id, such as `voice-0123456789ab`, as `voice`.
 ## Images
 
 - **Without a `seed`, the same prompt gives the same image.** Send your own seed for variety. With `n` above 1, the images use `seed`, `seed + 1` and so on.
+- **Sizes depend on the model.** Its entry in `GET /_localbase/models` lists them under `catalog.capabilities.sizes`, and any other gets a 400 that names them. Stable Diffusion 1.5 models, such as DreamShaper 8 LCM, go up to `512x768` and `768x512`. The rest also make `768x1024`, `1024x768` and `1024x1024`.
 - Each item in `data` carries the `seed` it was made with, when it can be known.
-- `POST /v1/images/edits` takes a form with `prompt`, one to four `image` or `image[]` files, an optional `mask`, and `n`, `size`, `strength`, `response_format` and `output_format`. Sizes are `256x256`, `512x512` and `1024x1024`.
+- `POST /v1/images/edits` takes a form with `prompt`, one to four `image` or `image[]` files, an optional `mask`, and `n`, `size`, `strength`, `response_format` and `output_format`. Without a `size`, the edit has the size of the first picture, scaled down to the model's largest.
 - Inputs must be PNG or JPEG, at most 2048 pixels on a side, 4.2 megapixels and 8 MiB each, and 20 MiB in all. WebP isn't accepted.
 
 ## Video

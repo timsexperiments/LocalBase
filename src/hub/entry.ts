@@ -5,6 +5,7 @@ import { Result } from "effect"
 import { base } from "../acquire/resolveText.ts"
 import type { Catalog } from "../catalog/catalog.ts"
 import { pipelineTemplate } from "../catalog/templates.ts"
+import { SD1_FAMILY } from "../catalog/imageSizes.ts"
 import { type Artifact, type Spec, specJson } from "../catalog/spec.ts"
 import { validId } from "../models/model.ts"
 import { analyzeChatTemplate } from "../runtime/capabilities.ts"
@@ -16,6 +17,7 @@ import {
   IMAGE_PIPELINES,
   isDecisionRepository,
   isEmbeddingRepository,
+  isStableDiffusion15,
   license,
   likelyKind,
   PUBLIC_ENDPOINT
@@ -246,7 +248,7 @@ export const generateEntry = (
     set({
       displayName: display,
       kind: "image",
-      family: repoName,
+      family: isStableDiffusion15(repo, info.tags) ? SD1_FAMILY : repoName,
       size: (first.size / 1e9).toFixed(1) + "GB",
       quant: imageQuant(first.path, stem),
       storageGb: storageGB(first.size),
