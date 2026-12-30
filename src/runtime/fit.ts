@@ -15,7 +15,7 @@ import {
   measuredCatalog,
   selectFeedPeak
 } from "../memory/catalogEstimate.ts"
-import { type Demand, launchShape, observedDemand, raisedToPeak, systemBytes, wholeGb } from "../memory/estimate.ts"
+import { type Demand, launchShape, raisedToPeak, systemBytes, wholeGb } from "../memory/estimate.ts"
 import type { MachineMemory } from "../memory/host.ts"
 import { READ_PEAKS, ReadError } from "../store/errors.ts"
 import type { ObservedPeak } from "../store/records.ts"
@@ -61,7 +61,7 @@ export const referenceShape = (spec: Spec, g: Geometry | undefined): string =>
 const media = (spec: Spec): boolean => taskOf(spec.kind) !== ""
 
 /**
- * Observed (reference shape first, else newest) > measured > feed > estimate. `g` is the installed
+ * Measured > feed > estimate, raised to the highest peak seen: at the reference shape for a chat model. `g` is the installed
  * GGUF geometry; `feed` are the plannable feed peaks.
  */
 export const fitFor = (
@@ -105,26 +105,13 @@ export const fitFor = (
     peaks: observed,
     feedPeak
   }
-  let demand = ref
   let pick: ObservedPeak | undefined
   for (const p of observed) {
-    // newest first
-    if (p.method !== "footprint" || p.peakBytes <= 0) continue
-    if (pick === undefined) pick = p
-    if (p.launchShape === shape) {
-      pick = p
-      break
-    }
+    if (p.method !== "footprint" || (!media(spec) && p.launchShape !== shape)) continue
+    if (pick === undefined || p.peakBytes > pick.peakBytes) pick = p
   }
-  if (media(spec)) {
-    // As admission (raiseToObserved): the highest seen, and it only ever raises the figure.
-    pick = undefined
-    for (const p of observed) {
-      if (p.method === "footprint" && p.peakBytes > 0 && (pick === undefined || p.peakBytes > pick.peakBytes)) pick = p
-    }
-  }
-  if (pick !== undefined) {
-    demand = media(spec) ? raisedToPeak(ref, pick.peakBytes) : observedDemand(pick.peakBytes)
+  const demand = raisedToPeak(ref, pick?.peakBytes ?? 0)
+  if (pick !== undefined && demand !== ref) {
     f.source = "observed"
     f.launchShape = pick.launchShape
     f.observedPeakBytes = pick.peakBytes

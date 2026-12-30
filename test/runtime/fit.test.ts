@@ -61,17 +61,22 @@ test("a model's fit says when the peaks seen for it cannot be read", async () =>
   expect(failed).toMatchObject({ step: `reading the memory peaks seen for ${hashed.modelId}` })
 })
 
-test("an observed peak replaces the figure, until it cannot be read", async () => {
+test("an observed peak only raises the figure, until it cannot be read", async () => {
   const store = await openStore()
   const plain = fitFor(hashed, UNIFIED, undefined, [], catalog.plannableFeedPeaks(hashed))
   const observed = () => run(observedFit(store, catalog, hashed, UNIFIED))
   expect(await run(observedFit(undefined, catalog, hashed, UNIFIED))).toEqual({ fit: plain, err: undefined })
   expect(await observed()).toEqual({ fit: plain, err: undefined })
-  const peakBytes = 3 * 2 ** 30
   const { modelId } = hashed
   const { launchShape } = plain
   const artifactSha256 = primary(hashed)!.sha256
-  await run(store.recordObservedPeak({ modelId, artifactSha256, launchShape, peakBytes, method: "footprint" }))
+  const seen = (peakBytes: number, at = launchShape) =>
+    run(store.recordObservedPeak({ modelId, artifactSha256, launchShape: at, peakBytes, method: "footprint" }))
+  await seen(plain.demandBytes - 1)
+  await seen(plain.demandBytes * 3, "ctx=131072;slots=4;kv=q8_0/q8_0")
+  expect((await observed()).fit).toMatchObject({ source: plain.source, demandBytes: plain.demandBytes })
+  const peakBytes = plain.demandBytes + 2 ** 30
+  await seen(peakBytes)
   expect(await observed()).toMatchObject({ fit: { source: "observed", observedPeakBytes: peakBytes }, err: undefined })
   await run(store.close)
   const unread = await observed()

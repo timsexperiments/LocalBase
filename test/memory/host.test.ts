@@ -44,10 +44,11 @@ test.each<[string, unknown, unknown]>([
     darwinSnapshot(`(page size of 16384 bytes)\n${PAGES}`, 0),
     { available: 175 * 16384, pressure: "unknown" }
   ],
-  ["footprint", parseFootprint("Dirty Clean\n2160 KB  544 KB  0 B  409  TOTAL\n"), (2160 + 544) * 1024],
-  ["footprint in larger units", parseFootprint("1.5 GB 0.5 MB TOTAL"), 1.5 * GIB + 0.5 * MIB],
-  ["footprint with one figure", parseFootprint("12 KB TOTAL"), undefined],
-  ["footprint with none", parseFootprint("nothing here"), undefined],
+  ["footprint", parseFootprint("Dirty Clean\n2160 KB  544 KB  0 B  409  TOTAL\n", true), (2160 + 544) * 1024],
+  ["footprint, dirty alone", parseFootprint("Dirty Clean\n2160 KB  544 KB  0 B  409  TOTAL\n", false), 2160 * 1024],
+  ["footprint in larger units", parseFootprint("1.5 GB 0.5 MB TOTAL", true), 1.5 * GIB + 0.5 * MIB],
+  ["footprint with one figure", parseFootprint("12 KB TOTAL", true), undefined],
+  ["footprint with none", parseFootprint("nothing here", true), undefined],
   ["/proc/meminfo", meminfo("MemAvailable", PROC), 32768000 * 1024],
   ["/proc/meminfo without the row", meminfo("Missing", PROC), -1],
   [

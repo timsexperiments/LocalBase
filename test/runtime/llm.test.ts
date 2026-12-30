@@ -68,8 +68,26 @@ test("beside an NVIDIA GPU a refusal says which memory was short", async () => {
 test.skipIf(process.platform !== "darwin")("reading a process's memory can be cut short", async () => {
   const sp = await run(spawner)
   const endless = { ...sp, spawn: () => sp.spawn(ChildProcess.make("sleep", ["600"])) }
-  expect((await run(footprintWith(endless)(process.pid).pipe(Effect.timeoutOption(1))))._tag).toBe("None")
+  expect((await run(footprintWith(endless)(process.pid, "llm").pipe(Effect.timeoutOption(1))))._tag).toBe("None")
 })
+
+test.skipIf(process.platform !== "darwin")("this macOS can measure what a process holds", async () => {
+  const read = (runtime: string) => run(Effect.flatMap(spawner, (sp) => footprintWith(sp)(process.pid, runtime)))
+  const [dirty, withFile] = [await read("image"), await read("llm")]
+  expect(dirty).toBeGreaterThan(2 ** 20)
+  expect(withFile).toBeGreaterThan(dirty!)
+})
+
+test.skipIf(process.platform !== "darwin")(
+  "memory that can't be measured is no figure at all, and is said",
+  async () => {
+    const logs = capture()
+    const sp = await run(spawner)
+    const refusing = { ...sp, spawn: () => sp.spawn(ChildProcess.make("sh", ["-c", "echo 1 MB 1 MB TOTAL; exit 64"])) }
+    expect(await run(footprintWith(refusing)(process.pid, "llm").pipe(Effect.provide(logs.layer)))).toBeUndefined()
+    expect(logs.events("memory.footprint-unavailable")).toHaveLength(1)
+  }
+)
 
 test("capabilities that cannot be stored are not silent", async () => {
   const store = await openStore()

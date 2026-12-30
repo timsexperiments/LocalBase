@@ -17,7 +17,6 @@ import {
   type LLMLaunch,
   measuredLLMDemand,
   MIB,
-  observedDemand,
   raisedToPeak,
   resolveShape
 } from "../memory/estimate.ts"
@@ -478,28 +477,17 @@ export const backendHost = (host: string): string => {
 }
 
 /**
- * An observed macOS footprint peak at the exact sha and shape wins outright (observed > measured > feed >
- * estimate).
+ * What a chat model was seen to need at this launch shape. Peaks are kept only for launches with a prompt cache,
+ * so a reduced plan, which has none, leaves it out.
  */
-export const applyObserved = (d: Demand, peaks: ReadonlyArray<ObservedPeak>, shape: string): Demand => {
-  for (const pk of peaks) {
-    if (pk.method === "footprint" && pk.peakBytes > 0 && pk.launchShape === shape) {
-      return observedDemand(pk.peakBytes)
-    }
-  }
-  return d
-}
-
-/** An observed demand for the same launch without its prompt cache, which its peak may or may not have included. */
-export const withoutPromptCache = (observed: Demand, estimate: Demand): Demand => {
-  const less = (seen: number, estimated: number) =>
-    Math.min(seen, Math.max(estimated, seen - PROMPT_CACHE_RAM_MIB * 2 ** 20))
-  return {
-    ...observed,
-    unifiedBytes: less(observed.unifiedBytes, estimate.unifiedBytes),
-    hostBytes: less(observed.hostBytes, estimate.hostBytes),
-    acceleratorBytes: less(observed.acceleratorBytes, estimate.acceleratorBytes)
-  }
+export const raiseToChatPeak = (
+  d: Demand,
+  peaks: ReadonlyArray<ObservedPeak>,
+  shape: string,
+  reduced: boolean
+): Demand => {
+  const seen = peaks.find((p) => p.method === "footprint" && p.launchShape === shape)?.peakBytes ?? 0
+  return raisedToPeak(d, reduced ? seen - PROMPT_CACHE_RAM_MIB * 2 ** 20 : seen)
 }
 
 /**
@@ -509,8 +497,7 @@ export const withoutPromptCache = (observed: Demand, estimate: Demand): Demand =
 export const mediaShape = (backendId: string): string => `backend=${backendId}`
 
 /**
- * What a media backend has been seen to need. It only ever raises the estimate: the highest footprint seen,
- * plus the observed margin.
+ * What a media backend has been seen to need. It only ever raises the estimate, to the highest peak seen.
  */
 export const raiseToObserved = (d: Demand, peaks: ReadonlyArray<ObservedPeak>, shape: string): Demand => {
   let high = 0

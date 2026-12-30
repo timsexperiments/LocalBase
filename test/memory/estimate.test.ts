@@ -22,7 +22,6 @@ import {
   llmLaunch,
   llmTerms,
   MIB,
-  observedMargin,
   resolveShape,
   wholeGb
 } from "../../src/memory/estimate.ts"
@@ -48,9 +47,8 @@ test.each<[string, Array<number>, Array<number> | null]>([
   expect(measured ? bytes(measured) : null).toEqual(measurement)
 })
 
-test("margins and contexts", () => {
+test("whole GiB and contexts", () => {
   expect([0, 4, 4.01].map((gib) => wholeGb(gib * GIB))).toEqual([1, 4, 5])
-  expect([1, 10].map((gib) => observedMargin(gib * GIB))).toEqual([512 * MIB, GIB])
   expect([contextPerSequence(8192, 1), contextPerSequence(8000, 3)]).toEqual([8192, 2816])
 })
 

@@ -295,7 +295,7 @@ export const watchBackend = (o: Watch): Effect.Effect<void, never, ChildProcessS
   const read = () =>
     o.hooks.sample !== undefined
       ? o.hooks.sample(b.proc.pid, b.sampling)
-      : b.sampling.bound(footprint(b.proc.pid)).pipe(Effect.orElseSucceed(() => undefined))
+      : b.sampling.bound(footprint(b.proc.pid, o.runtime)).pipe(Effect.orElseSucceed(() => undefined))
   const sample = Effect.gen(function* () {
     if (record === undefined) return
     const bytes = yield* read().pipe(

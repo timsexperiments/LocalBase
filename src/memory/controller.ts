@@ -131,7 +131,7 @@ export interface ControllerOptions {
   readonly system: Reserve
   readonly bypass: boolean
   /** Measures a resident runtime's footprint: the host's own, else footprint. */
-  readonly sampler: (pid: number) => Effect.Effect<number | undefined>
+  readonly sampler: (pid: number, runtime: string) => Effect.Effect<number | undefined>
   /** Whether the host has an NVIDIA GPU. */
   readonly nvidia: () => boolean
 }
@@ -141,7 +141,7 @@ export class Controller {
   readonly host: HostProvider
   readonly system: Reserve
   readonly bypass: boolean
-  private readonly sampler: (pid: number) => Effect.Effect<number | undefined>
+  private readonly sampler: (pid: number, runtime: string) => Effect.Effect<number | undefined>
   private readonly nvidia: () => boolean
   private readonly reservations = new Map<string, Entry>()
   /** advanced when a runtime becomes resident */
@@ -262,7 +262,7 @@ export class Controller {
       const pids: Array<readonly [string, number]> = []
       for (const [id, r] of this.reservations) if (which(id) && r.resident && r.pid > 0) pids.push([id, r.pid])
       return Effect.forEach(pids, ([id, pid]) =>
-        Effect.map(this.sampler(pid), (b) => {
+        Effect.map(this.sampler(pid, id), (b) => {
           if (b !== undefined) measured.set(id, b)
         })
       ).pipe(Effect.as(measured))
