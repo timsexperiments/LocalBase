@@ -221,7 +221,7 @@ export class Controller {
   reserve(id: string, d: Demand): Effect.Effect<Reservation, AdmissionError | ReservationExistsError> {
     const self = this
     return Effect.gen(function* () {
-      const measured = yield* self.sampleResident(() => self.mayTakeReserve(d))
+      const measured = yield* self.sampleResident(() => self.host.reportsPressure === true)
       const seen = self.epoch
       const snap = yield* self.host.snapshot
       if (self.reservations.has(id)) return yield* new ReservationExistsError({ runtime: id })
@@ -249,11 +249,14 @@ export class Controller {
       const measured = new Map<string, number>()
       if (!this.host.topology().unified) return Effect.succeed(measured)
       const loaded = [...this.reservations].filter(([id, r]) => which(id) && r.resident && r.pid > 0)
-      return Effect.forEach(loaded, ([id, r]) =>
-        Effect.map(this.sampler(r.pid, id), (b) => {
-          r.held = b ?? r.held
-          if (r.held !== undefined) measured.set(id, r.held)
-        })
+      return Effect.forEach(
+        loaded,
+        ([id, r]) =>
+          Effect.map(this.sampler(r.pid, id), (b) => {
+            r.held = b ?? r.held
+            if (r.held !== undefined) measured.set(id, r.held)
+          }),
+        { concurrency: "unbounded" }
       ).pipe(Effect.as(measured))
     })
   }
@@ -268,7 +271,7 @@ export class Controller {
     const rel = new Set(releasing)
     const self = this
     return Effect.gen(function* () {
-      const measured = yield* self.sampleResident((id) => rel.has(id) || self.mayTakeReserve(d))
+      const measured = yield* self.sampleResident((id) => rel.has(id) || self.host.reportsPressure === true)
       const seen = self.epoch
       const snap = yield* self.host.snapshot
       const err = self.evaluate(d, snap, rel, measured, seen)
@@ -315,7 +318,12 @@ export class Controller {
   ): AdmissionError | undefined {
     const topo = this.host.topology()
     const req = this.projected(d)
-    const kept = this.keptBytes(d)
+    const { freed, resident, growth, ...counted } = this.ledger(releasing, measured, seen)
+    // The loaded models may still grow to their plans, and must then leave at least what a tight load leaves.
+    const least = tightBytes(this.reserveBytes(), TIGHT_KEPT)
+    const grown = this.host.reportsPressure === true && least + growth > this.keptBytes(d)
+    const kept = grown ? least : this.keptBytes(d)
+    const pending = counted.pending + (grown ? growth : 0)
     let base: Partial<AdmissionFields> = {
       poolId: "system",
       requestedBytes: req,
@@ -323,9 +331,6 @@ export class Controller {
       confidence: d.confidence,
       nvidiaPresent: this.nvidia()
     }
-    const { freed, resident, growth, ...counted } = this.ledger(releasing, measured, seen)
-    // The whole reserve absorbs that growth; a tight load leaves too little for it.
-    const pending = counted.pending + (this.mayTakeReserve(d) ? growth : 0)
     // reject attaches the figures behind the refusal.
     const reject = (f: Partial<AdmissionFields>): AdmissionError => {
       let reservedBytes = 0
