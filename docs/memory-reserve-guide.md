@@ -11,6 +11,8 @@ LocalBase tries these in turn, and refuses only when none fits:
 3. A chat model with 32,768, 16,384 and then 8,192 tokens of context, answering one request at a time. A context you fixed, with `--ctx-size` or explicit context mode, stays as it is.
 4. **On a Mac with a GPU backend,** the smallest of those in memory kept for the computer. Idle models of other types stop first. It must leave a third of the reserve, and at least 2 GiB, and macOS must report no memory pressure. Replies may be slower.
 
+**On a Mac, LocalBase also leaves room for loaded models to grow.** An idle image model can hold a few GB, and need over 10 GB more for its next picture. If every loaded model grew to its planned size, the memory left must still be what step 4 keeps free. Otherwise idle models stop, or the new model gets a smaller load. LocalBase can't measure this on Linux and Windows.
+
 Chat and Running say when a model was loaded this way. A chat model goes back to its usual load when a request finds it idle and enough memory free, at most every five minutes.
 
 ## When a model is refused or stopped

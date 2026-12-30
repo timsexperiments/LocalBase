@@ -139,6 +139,22 @@ describe("where the system reports its own pressure", () => {
   })
 
   test.each([
+    ["a large image model", 15, 3, 5, 6],
+    ["a chat model's prompt cache", 6, 4, 12, 13],
+    ["one never measured", 15, undefined, 2, 3]
+  ])("a load leaves room for a loaded model to grow: %s", async (_, planned, held, fits, refused) => {
+    const { h, measure } = unified(30, { systemCapacity: 32 * GIB })
+    const c = controllerOf({ ...measured(h, measure), topology: () => h.topology(), reportsPressure: true })
+    await load(c, "image", planned)
+    measure.fn = () => held && held * GIB
+    h.avail = 20 * GIB
+    expect(await reason(c.checkAdmission(demand(refused)))).toBe("system-memory")
+    expect(await reason(c.reserve("llm", demand(fits)))).toBe("")
+    h.avail -= (fits + planned - (held ?? 0)) * GIB
+    expect((await run(c.poll())).state).toBe("healthy")
+  })
+
+  test.each([
     [2, "normal", "healthy"],
     [1.2, "normal", "constrained"],
     [0.9, "normal", "critical"],
