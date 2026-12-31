@@ -47,6 +47,31 @@ For one reply, the model can search 5 times and read 6 pages, and only pages tha
 
 Turning the switch off during a reply ends its searching.
 
+## Research a question
+
+For a question that one search doesn't settle, choose the globe, then **Research my next message**, and send the question. It uses the chat's model, which doesn't need to be able to use tools, and the same permission, `web:search`.
+
+1. **It makes a plan** of up to 6 smaller questions. Change, add or remove them, then choose **Start research**. Nothing is searched for before that.
+2. **It searches, reads and takes notes.** From each page the model keeps short claims with the words that support them. LocalBase drops a note whose words aren't on the page.
+3. **It looks for what is missing,** and searches again for that or follows links in the pages, up to 4 rounds.
+4. **It writes a report:** the answer and how sure it is, the findings, what they come to together, where sources disagree, and what it couldn't find.
+
+You see what it is doing. **Finish now** writes the report from what it has. **Stop** ends it without one. It goes on when you close the page, and the report is there when you come back. You can use other chats meanwhile, though their replies are slower, because they share the model.
+
+**You approve the plan, not each search.** What it finds decides what it searches for next, also in a chat that is set to "Ask me first".
+
+| For one research | At most |
+| --- | --- |
+| Searches | 24 |
+| Pages read | 24, and 4 from one site |
+| Searching and reading | 20 minutes |
+| All of it, after you start it | 35 minutes |
+| At one time | One for each person |
+
+How long it takes depends on the model and the computer. On a busy one it often reaches the time for reading, and writes up what it has by then.
+
+**Check what matters.** A number in the report leads to a page that was read, and a sentence with a figure that isn't in its notes is left out. But a small model can misunderstand a page, choose poor sources or miss the best one. Pages that refuse automated reading, and PDFs, aren't read or cited. The report says "sure" only when sites that don't repeat each other agree.
+
 ## What leaves this computer
 
 | Who | Gets |
@@ -57,7 +82,9 @@ Turning the switch off during a reply ends its searching.
 
 LocalBase makes these requests, not your browser, with no cookies, referrer or account, and without its name. The chat itself isn't sent, but the model writes the search words, so **they can repeat something you said**. Use "Ask me first" in a chat where that matters.
 
-Searches aren't logged, counted or exported. The words can be in the [run file](privacy.md#what-is-stored-and-where) that holds a reply while it is made, for up to 30 minutes after. A saved chat holds its searches and sources as it holds its messages.
+**Research** sends more: up to 24 searches, whose words come from your question, the last messages of the chat and the pages it reads.
+
+Searches aren't logged, counted or exported. The words can be in the [run file](privacy.md#what-is-stored-and-where) that holds a reply while it is made, for up to 30 minutes after. A research is kept in [a file of its own](privacy.md#what-is-stored-and-where), for up to a day after it ends. A saved chat holds its searches and sources as it holds its messages.
 
 **A web page can try to mislead the model.** LocalBase limits what a page can make it do, but not what the model believes. See the [threat model](internals/threat-model.md#web-search).
 
@@ -65,6 +92,8 @@ Searches aren't logged, counted or exported. The words can be in the [run file](
 
 | What it says or shows | What to do |
 | --- | --- |
+| A research found nothing usable | The sites may refuse automated reading, or the engines your SearXNG. Look at what it has done, and ask in other words |
+| Your other research must end first | One at a time for each person. Chat offers one whose chat is gone when you open a chat |
 | The service doesn't answer in JSON | Add `json` to `search.formats`, as above |
 | The service can't be reached | Check that SearXNG runs, and the address. From another computer or a container, `127.0.0.1` means that one |
 | The service is busy, or refuses for now | Wait a little. If it goes on, look at SearXNG's `limiter` setting |

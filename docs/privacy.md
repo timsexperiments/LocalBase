@@ -10,7 +10,7 @@ LocalBase has **no telemetry by default**. Your prompts and outputs stay on your
 | GitHub and the FFmpeg build hosts | When a runtime is first needed | Your IP address and which runtime |
 | `raw.githubusercontent.com` | Fetching the catalog feed about once a day while running, only if you turned it on with `local-base models feed use on` | Your IP address |
 | `api.github.com` | Only if you run `local-base upgrade --check`, or turn on the daily check, which is off by default | One `GET` with `Accept` and `User-Agent: local-base`, so your IP address. No version, machine ID, usage or token |
-| Your own SearXNG, and the pages its results lead to | Only if you [set up web search](web-search.md), and only for chats it is turned on in | The search words to SearXNG, which passes them to search engines. Your IP address to it and to each site a page is read from. Never the chat, though the words can repeat something in it |
+| Your own SearXNG, and the pages its results lead to | Only if you [set up web search](web-search.md), and only for chats it is turned on in and questions you have [researched](web-search.md#research-a-question) | The search words to SearXNG, which passes them to search engines. Your IP address to it and to each site a page is read from. Never the chat, though the words can repeat something in it |
 | The [tool servers](tools.md) that people add | When someone adds or checks one, and when a chat of theirs uses it | What the model writes as a tool's inputs, which can repeat something from the chat, the secret they gave for that server, and your IP address. Never the chat itself or who they are |
 | Your identity provider, or your SMTP server | Only if you configure sign-in | What sign-in needs |
 | Your OTLP collector | Only if you configure it | See below |
@@ -33,6 +33,7 @@ Everything is under the data directory, `~/.local/share/local-base` by default, 
 | **Usage totals** | `local-base.db` | **On by default.** Hourly counts, tokens and durations per key or person, route, model and status, kept 30 days. Never prompts, replies, IP addresses or request bodies. See [usage and activity](usage.md), which also shows how to turn it off or clear it |
 | **Backups** | Where you write them, on this computer | **With a password, a backup is encrypted. Without one it isn't, and leaves your secrets out unless you ask for them.** It's written only to this computer, and nothing uploads it. Keep it private. See [backup and restore](backup.md) |
 | **Detached run checkpoints** | `runs/<id>.json` (0600) | **Model output in plaintext.** Prompts aren't stored. Deleted when dismissed, or 30 minutes after the run ends |
+| **Research in Chat** | `research/<id>.json` (0600) | **In plaintext:** the question, the last messages it was given to understand it, the plan, search words, addresses, notes with short quotes, and the report. Never whole pages. Deleted once the page has the report, when you stop it, or a day after it ends. Never in a backup |
 | Custom voices | `voices/` (0700, files 0600) | The reference audio you added |
 | Models and runtimes | `models/`, `bin/runtimes/` | Downloaded files |
 
@@ -46,7 +47,7 @@ Everything is under the data directory, `~/.local/share/local-base` by default, 
 
 ## Diagnostics bundles
 
-`local-base diagnostics` creates a redacted ZIP on your machine and sends nothing. It leaves out who it came from: your root's path, your home directory wherever it's quoted, email addresses, and the names and ids of API keys. The log on your own computer keeps them. It holds hardware details, configuration shape, model names and recent log events, and never `runs/`. Look through it before sharing it.
+`local-base diagnostics` creates a redacted ZIP on your machine and sends nothing. It leaves out who it came from: your root's path, your home directory wherever it's quoted, email addresses, and the names and ids of API keys. The log on your own computer keeps them. It holds hardware details, configuration shape, model names and recent log events, and never `runs/` or `research/`. Look through it before sharing it.
 
 ## Removing your data
 

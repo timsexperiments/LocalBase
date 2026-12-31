@@ -23,6 +23,7 @@ LocalBase keeps everything in one directory: `~/.local/share/local-base`, or `%L
 | `voices/` | Custom voice recordings |
 | `logs/` | Redacted logs, and the audit log |
 | `runs/` | Output of runs from the web interface, kept for a short time in plain text |
+| `research/` | Research in Chat, kept for up to a day after it ends in plain text |
 | `ui-access.json`, `email-delivery.json` | Browser sign-in and SMTP settings, with their secrets encrypted |
 | `credentials/` | Headers for private downloads, encrypted |
 | `encryption.json` | Which key encrypts the secrets. The key itself is [somewhere else](secrets.md#the-key) |

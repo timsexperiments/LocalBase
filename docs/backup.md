@@ -73,7 +73,7 @@ While it works, it uses a private directory named `.local-base-temporary-…` be
 | Not included | Why |
 |---|---|
 | `models/` | Large, and downloaded again. Restore lists which to install |
-| `runs/` | Replies in progress. No prompt or reply ever goes in a backup |
+| `runs/`, `research/` | Replies and research in progress. No prompt or reply ever goes in a backup |
 | `logs/`, `bin/`, `cache/`, `runtime/`, `service/` | Not settings, tied to this machine, or fetched again |
 | The choice of catalog feed (`catalog-feed.json`) | A restored root starts with it off. Turn it on again with `models feed use` |
 | Sessions and sign-in links | A restore signs everyone out |
