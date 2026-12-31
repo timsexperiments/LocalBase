@@ -18,12 +18,10 @@ export interface Found {
 }
 
 export const MAX_RESULTS = 8
-/** Kinds of engines a search can ask besides the general ones. A SearXNG without any just has less to give. */
-export const KINDS = ["news", "science"] as const
-
 export interface Wide {
   readonly most: number
-  readonly also: (typeof KINDS)[number] | undefined
+  /** A category of engines to ask besides the general ones. A SearXNG without any just has less to give. */
+  readonly also: string | undefined
 }
 /** Longer words than this are no search: they are something else on its way out. */
 export const MAX_WORDS = 200

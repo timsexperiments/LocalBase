@@ -16,6 +16,7 @@ import { AskError, type Model, type Question } from "../research/ask.ts"
 import { LIMITS, type Limits, MAX_PART, MAX_QUESTION } from "../research/limits.ts"
 import { makePlan, run, type World } from "../research/loop.ts"
 import { Record, type State } from "../research/state.ts"
+import type { Kind } from "../research/search.ts"
 import { plainPart } from "../research/steps.ts"
 import { readOwnedRegular } from "../safefile/safefile.ts"
 import { isObject } from "../shared/guards.ts"
@@ -25,7 +26,7 @@ import type { Store } from "../store/handle.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
 import { webError, type WebSearchError } from "../websearch/errors.ts"
 import { type LinkedPage, readLinkedPage } from "../websearch/page.ts"
-import { type Found, KINDS, search } from "../websearch/searxng.ts"
+import { type Found, search } from "../websearch/searxng.ts"
 import { plainLine, visible } from "../websearch/text.ts"
 import { pathOf } from "./browser/paths.ts"
 import { utf8Text } from "./httpx/encode.ts"
@@ -344,7 +345,7 @@ export class Research {
   }
 
   /** One search at a time in the whole gateway, with a pause between. */
-  private readonly find = (words: string, where: string) =>
+  private readonly find = (words: string, kind: Kind | undefined) =>
     this.searching.withPermit(
       Effect.gen({ self: this }, function* () {
         const gap = this.lastSearch + (this.o.searchGapMs ?? SEARCH_GAP_MS) - this.now()
@@ -356,7 +357,7 @@ export class Research {
           return yield* webError("web_search_not_configured", "Web search was turned off on this LocalBase.")
         return yield* (
           this.o.search?.(address, words) ??
-          search(address, words, undefined, undefined, { most: MAX_FOUND, also: KINDS.find((k) => k === where) })
+          search(address, words, undefined, undefined, { most: MAX_FOUND, also: kind })
         ).pipe(Effect.ensuring(Effect.sync(() => (this.lastSearch = this.now()))))
       })
     )

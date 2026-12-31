@@ -7,20 +7,19 @@
 import { Clock, Deferred, Effect, Semaphore } from "effect"
 import type { WebSearchError } from "../websearch/errors.ts"
 import type { LinkedPage } from "../websearch/page.ts"
-import type { Found } from "../websearch/searxng.ts"
 import { plainLine } from "../websearch/text.ts"
 import { AskError, type Model } from "./ask.ts"
 import { plain } from "./checks.ts"
 import type { Limits } from "./limits.ts"
 import { compose, noPieces, write } from "./report.ts"
+import { kindOf, type SearchService } from "./search.ts"
 import { fingerprint, pageKey, repeats, siteOf } from "./sites.ts"
 import type { Source, State } from "./state.ts"
 import { type Candidate, next, pick, plan, type Search, takeNotes } from "./steps.ts"
 
 export interface World {
   readonly model: Model
-  /** where is news, science or "": see Part. */
-  readonly search: (words: string, where: string) => Effect.Effect<ReadonlyArray<Found>, WebSearchError>
+  readonly search: SearchService
   readonly read: (address: string) => Effect.Effect<LinkedPage, WebSearchError>
   readonly limits: Limits
   /** Said after each change of the state. */
@@ -103,7 +102,7 @@ const look = (s: State, w: World) =>
       Effect.gen(function* () {
         while (queue.length > 0 && !over) {
           const q = queue[0]!
-          const got = yield* Effect.result(w.search(q.words, q.where))
+          const got = yield* Effect.result(w.search(q.words, kindOf(q.where)))
           queue.shift()
           const ok = got._tag === "Success"
           const [count, error] = ok ? [got.success.length, ""] : [0, got.failure.message]
@@ -306,7 +305,7 @@ export const run = (s: State, w: World, finish: Effect.Effect<void>, looks = tru
       const again =
         searches.length === 1
           ? ""
-          : ` It was asked ${searches.length} times, with growing pauses. A SearXNG with more engines is refused less often.`
+          : ` It was asked ${searches.length} times, with growing pauses. A search service with more engines is refused less often.`
       return yield* new AskError({ reason: "gone", message: searches.at(-1)!.error + again })
     }
     s.status = "writing"

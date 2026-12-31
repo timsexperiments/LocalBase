@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What the model is asked while a research plans, looks and takes notes. Each request has one small job. */
 import { Effect } from "effect"
-import { KINDS, MAX_WORDS } from "../websearch/searxng.ts"
+import { kindOf, KINDS, MAX_WORDS } from "./search.ts"
 import { plainLine, start } from "../websearch/text.ts"
 import type { LinkedPage } from "../websearch/page.ts"
 import { askObject, type Model, numbers, objects, room, shape, strings, words } from "./ask.ts"
@@ -34,7 +34,6 @@ export interface Search {
 
 const WHERE = `where: usually web. news only for an event of the last months, science only for what studies measured.`
 const KIND = { type: "string", enum: ["web", ...KINDS] }
-const kindOf = (v: unknown): string => KINDS.find((k) => k === v) ?? ""
 
 export interface Plan {
   readonly question: string
@@ -75,7 +74,7 @@ export const plan = (m: Model, question: string, chat: string, today: string, mo
           return {
             question: asked,
             searches: searches.length > 0 ? searches : plainPart(asked).searches,
-            where: kindOf(p["where"])
+            where: kindOf(p["where"]) ?? ""
           }
         })
         .slice(0, most)
@@ -287,7 +286,7 @@ export const next = (m: Model, s: State, most: number, today: string) => {
         searches: objects(o["searches"]).flatMap((x) => {
           const asked = searchWords(words(x["words"]))
           const part = Math.min(s.parts.length, Math.max(1, numbers([x["part"]])[0] ?? 1)) - 1
-          return asked === "" ? [] : { part, words: asked, where: kindOf(x["where"]) }
+          return asked === "" ? [] : { part, words: asked, where: kindOf(x["where"]) ?? "" }
         })
       }
     }

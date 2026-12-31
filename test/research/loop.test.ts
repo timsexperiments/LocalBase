@@ -464,7 +464,7 @@ test("what a search is about decides which engines are asked too", async () => {
   const world: World = {
     ...t.world,
     search: (words, where) => {
-      wheres.push(where)
+      wheres.push(where ?? "")
       return t.world.search(words, where)
     }
   }
