@@ -272,6 +272,8 @@ export interface WelcomeInstall {
   Failed: boolean
   Reason: string
   Detail: string
+  /** It failed because a file could not be checked. Reason says so, and that the file is kept. */
+  Unchecked: boolean
   /** What it found wrong with a file that was already here. */
   Note: string
 }
@@ -357,6 +359,7 @@ export const installOf = (u: UI, models: ReadonlyArray<Record<string, unknown>>,
     Failed: false,
     Reason: "",
     Detail: "",
+    Unchecked: false,
     Note: ""
   }
   const s = u.d.catalog?.byId(id)
@@ -377,7 +380,8 @@ export const installOf = (u: UI, models: ReadonlyArray<Record<string, unknown>>,
         const detail = str(op.detail)
         const reason = isObject(op.error) ? str(op.error["reason"]) : ""
         v.Reason = installFailure(detail, v.Total, freeDisk(u.rootDir), reason)
-        v.Detail = v.Reason === detail ? "" : detail
+        v.Unchecked = reason === REASON_CHECK_FAILED
+        v.Detail = v.Unchecked ? "" : detail
       } else if (!v.Cancelled) {
         v.Left = paceLeft(
           u.keep("welcome.pace", () => new Map<string, { at: number; bytes: number }>()),
@@ -391,6 +395,10 @@ export const installOf = (u: UI, models: ReadonlyArray<Record<string, unknown>>,
   }
   return v
 }
+
+/** What the last install of a model that is here found wrong with its files ("" for nothing). */
+export const installRemarks = (u: UI, r: Req, id: string) =>
+  Effect.map(readInstall(u, r, id), ({ v }) => [v.Unchecked ? v.Reason : "", v.Note].filter(Boolean).join(" "))
 
 /** Makes the finished model the one new chats use, and says where to go. */
 const finishInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {

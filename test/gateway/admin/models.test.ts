@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Managing the models: installing, enabling, removing, placing and listing them. */
+import type { Spec } from "../../../src/catalog/spec.ts"
 import { builtInEntries } from "../../../src/catalog/builtin.ts"
 import { writeUserEntry } from "../../../src/catalog/user.ts"
 import { PICTURES, safetensorsHeader } from "../../models/pictures.ts"
@@ -421,7 +422,7 @@ describe("an install", () => {
     hash = (path) => Effect.fail(new FileSystemError({ path, code: "EIO", message: `EIO: read '${path}'` }))
     expect(await failed()).toMatchObject({
       state: "failed",
-      detail: `Could not check ${weights.filename}: reading it failed (EIO). The file is kept.`,
+      detail: `Could not check ${weights.filename}: reading it failed (EIO). The file is kept. Try again. If it fails again, check the disk.`,
       error: { reason: "check_failed" }
     })
     expect(fs.existsSync(file(g, OTHER))).toBe(true)
@@ -432,6 +433,20 @@ describe("an install", () => {
     for (const said of [weights.filename, "downloads it again", weights.sha256, "0".repeat(64)])
       expect(note).toContain(said)
     expect(recorded(g)[OTHER].note).toBe(note)
+  })
+
+  test("still says that two reads of a file differed once it is installed", async () => {
+    const weights = builtInEntries().find((e) => e["modelId"] === OTHER) as unknown as Spec
+    const sums = ["0".repeat(64), weights.artifacts[0]!.sha256]
+    const { g, idle } = await downloading((spec, dir, o) =>
+      Install.model(spec, dir, { ...o, hash: () => Effect.sync(() => sums.shift() ?? "") })
+    )
+    fs.mkdirSync(g.root.modelsDir("llm"), { recursive: true, mode: 0o700 })
+    installSparse(g.root.modelsDir("llm"), g.cat.byId(OTHER)!)
+    await manage(g, [act("install"), "202"])
+    await idle()
+    const { operation } = await entry(g)
+    expect(operation).toMatchObject({ state: "complete", note: expect.stringContaining("two different results") })
   })
 
   test("is interrupted by a shutdown, whether or not the gateway had time to say so", async () => {

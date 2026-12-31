@@ -9,6 +9,7 @@ import { IdleTimeoutError } from "../idle/idle.ts"
 import { TextError } from "../cli/printable.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { isObject } from "../shared/guards.ts"
+import { printable } from "../termsafe/termsafe.ts"
 
 export { HTTPStatusError, IntegrityError, TruncatedError }
 
@@ -45,7 +46,15 @@ export class InstallError extends Data.TaggedError("InstallError")<{
 export class CheckError extends Data.TaggedError("CheckError")<{
   readonly message: string
   readonly cause: unknown
-}> {}
+}> {
+  /** next is what to do about it. The cause can name paths, so it is only logged. */
+  static of(file: string, why: string, next: string, cause: unknown): CheckError {
+    return new CheckError({ message: `Could not check ${printable(file)}: ${why}. The file is kept. ${next}`, cause })
+  }
+}
+
+/** Another process held the record of checked files for too long. */
+export class LockTimeoutError extends Data.TaggedError("LockTimeoutError")<{ readonly message: string }> {}
 
 export class InterruptedError extends Data.TaggedError("InterruptedError")<{}> {
   override get message() {

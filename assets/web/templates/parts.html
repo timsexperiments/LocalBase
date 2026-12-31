@@ -51,7 +51,7 @@
   {{else}}<div class="skeleton h-2 rounded-full" aria-hidden="true"></div>{{end}}
   <p class="text-sm text-muted">{{with .Word}}{{.}}{{else}}Getting started.{{end}}{{with .Left}} {{.}}{{end}}</p>
   {{else}}
-  <p class="text-sm" role="status">{{if .Failed}}{{.Reason}}{{else}}Download not finished.{{end}}{{if .Kept}} The downloaded part is kept.{{end}}</p>
+  <p class="text-sm" role="status">{{if .Failed}}{{.Reason}}{{else}}Download not finished.{{end}}{{if and .Kept (not .Unchecked)}} The downloaded part is kept.{{end}}</p>
   {{end}}
   {{with .Note}}<p class="text-sm wrap-anywhere">{{.}}</p>{{end}}
   {{with .Failure}}<p class="notice notice-error" role="alert">{{.}}</p>{{end}}

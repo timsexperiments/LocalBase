@@ -16,7 +16,7 @@ import { checkOwnedRegular, FileSystemError, UnsafeFileError } from "../safefile
 import { errorText } from "../shared/errors.ts"
 import { printable, printableASCII, quoted } from "../termsafe/termsafe.ts"
 import { type Hash, readsDiffered, recordPublished, verifyWith } from "./checksums.ts"
-import { CheckError, DiskSpaceError, InstallError, InterruptedError, MessageError } from "./reason.ts"
+import { CheckError, DiskSpaceError, InstallError, InterruptedError, LockTimeoutError, MessageError } from "./reason.ts"
 
 export { freeBytes, sha256File, type Writer }
 export { type Hash, isVerified, verify, verifyWith, withCacheLock } from "./checksums.ts"
@@ -193,14 +193,20 @@ const eventFields = (run: Run, a: Artifact, index: number) => ({
   artifactCount: run.spec.artifacts.length
 })
 
-/** Why a check that didn't finish failed. The cause can name paths, so it is only logged. */
-const checkError = (a: Artifact, path: string, cause: FileSystemError | InstallError) => {
-  let why = "the record of checked files can't be locked. Another LocalBase process may be using it"
-  if (cause instanceof FileSystemError) {
-    const what = cause.path === path ? "reading it failed" : "the record of checked files can't be written"
-    why = `${what} (${cause.code})`
+const UNOPENED =
+  'Check that you may write to the folder the model is in. "local-base logs --level error" has the full error.'
+
+/** Why a check that didn't finish failed, and what to do. */
+const checkError = (a: Artifact, path: string, cause: FileSystemError | LockTimeoutError | InstallError) => {
+  const say = (why: string, next: string) => CheckError.of(a.filename, why, next, cause)
+  if (cause instanceof LockTimeoutError) {
+    return say("another LocalBase process is using the record of checked files", "Try again when it is done.")
   }
-  return new CheckError({ message: `Could not check ${printable(a.filename)}: ${why}. The file is kept.`, cause })
+  if (cause instanceof FileSystemError && cause.path === path) {
+    return say(`reading it failed (${cause.code})`, "Try again. If it fails again, check the disk.")
+  }
+  const code = cause instanceof FileSystemError ? ` (${cause.code})` : ""
+  return say(`the record of checked files can't be opened or written${code}`, UNOPENED)
 }
 
 /** Fails with an IntegrityError for a damaged file, and anything else for one that couldn't be checked. */
@@ -209,7 +215,11 @@ const verifyArtifact = Effect.fnUntraced(function* (run: Run, a: Artifact, index
   const fields = eventFields(run, a, index)
   run.report(event({ ...fields, kind: "verification-started" }))
   const verification = yield* verifyWith(path, a, run.dir, run.options.hash).pipe(
-    Effect.mapError((e) => (e instanceof IntegrityError || e instanceof UnsafeFileError ? e : checkError(a, path, e))),
+    Effect.mapError((e) =>
+      e instanceof IntegrityError || e instanceof UnsafeFileError || e instanceof CheckError
+        ? e
+        : checkError(a, path, e)
+    ),
     Effect.tapError((e) => {
       const [log, error] =
         e instanceof IntegrityError
@@ -236,13 +246,24 @@ const damageOf = (run: Run, a: Artifact, index: number, path: string) =>
     Effect.catchTag("IntegrityError", (e) => Effect.succeed(e))
   )
 
-/** Deletes a damaged file and says that the download starts again. */
-const discard = (run: Run, a: Artifact, index: number, path: string, damage: IntegrityError) => {
+/** Deletes a damaged file and says that the download starts again. One the weight budget can't replace stays. */
+const discard = Effect.fnUntraced(function* (
+  run: Run,
+  a: Artifact,
+  index: number,
+  path: string,
+  damage: IntegrityError
+) {
+  if (run.remaining !== undefined && a.expectedSizeBytes > run.remaining) {
+    return yield* new InstallError({
+      message: `Existing model failed verification: ${damage.why}. Replacement exceeds the weight budget.`
+    })
+  }
   run.phase = "preparing"
   removeQuietly(path)
-  const note = `${printable(a.filename)} is damaged or an older version, so LocalBase downloads it again: ${damage.why}.`
+  const note = `${printable(a.filename)} was damaged or an older version, so LocalBase downloads it again: ${damage.why}.`
   run.report(event({ ...eventFields(run, a, index), kind: "note", note }))
-}
+})
 
 /**
  * Deals with a file already at out. True when it verifies; otherwise it is gone, a short one having
@@ -262,12 +283,7 @@ const keepExisting = Effect.fnUntraced(function* (run: Run, a: Artifact, index: 
   }
   const damage = yield* damageOf(run, a, index, out)
   if (damage === undefined) return true
-  if (run.remaining !== undefined && a.expectedSizeBytes > run.remaining) {
-    return yield* new InstallError({
-      message: `Existing model failed verification: ${damage.why}. Replacement exceeds the weight budget.`
-    })
-  }
-  discard(run, a, index, out, damage)
+  yield* discard(run, a, index, out, damage)
   removeQuietly(partial)
   return false
 })
@@ -284,7 +300,7 @@ const installArtifact = Effect.fnUntraced(function* (run: Run, a: Artifact, inde
   if (p !== undefined && p >= a.expectedSizeBytes) {
     const damage = yield* damageOf(run, a, index, partial)
     if (damage === undefined) return yield* publish(run, a, partial, out)
-    discard(run, a, index, partial, damage)
+    yield* discard(run, a, index, partial, damage)
   }
   if (run.remaining !== undefined) {
     if (a.expectedSizeBytes > run.remaining) {

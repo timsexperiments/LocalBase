@@ -190,6 +190,14 @@ const installState = (state: string) => ({
 })
 const INSTALLING = installState("running")
 const NOTE = "m.gguf is damaged or an older version, so LocalBase downloads it again."
+const finished = (operation: object) => ({
+  models: [{ id: CHAT_MODEL, operation: { action: "install", downloadedBytes: 0, totalBytes: 0, ...operation } }]
+})
+const UNCHECKED = {
+  state: "failed",
+  detail: "Could not check it. The file is kept.",
+  error: { reason: "check_failed" }
+}
 const REPLACING = { models: INSTALLING.models.map((m) => ({ ...m, operation: { ...m.operation, note: NOTE } })) }
 const CANCELLED = installState("cancelled")
 const DECIDER = "clef-flash-q4_k_m"
@@ -383,6 +391,28 @@ describe("models", () => {
       ["Download not finished.", "2.0 GB downloaded", `value="resume"`, `value="discard"`],
       [`hx-get="/app/models/download`]
     ]),
+    [
+      "says on an installed model's page what its last install found",
+      {
+        ...withChat,
+        api: { "/_localbase/model-management": finished({ state: "complete", note: "Two reads differed." }) }
+      },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["Last install: Two reads differed."]
+    ],
+    [
+      "says on an installed model's page why a file could not be checked",
+      { ...withChat, api: { "/_localbase/model-management": finished(UNCHECKED) } },
+      `/app/models/m/${CHAT_MODEL}`,
+      [`Last install: ${UNCHECKED.detail}`]
+    ],
+    [
+      "says once that a file that could not be checked is kept",
+      { ...halfway, api: { "/_localbase/model-management": finished(UNCHECKED) } },
+      `/app/models/m/${CHAT_MODEL}`,
+      [UNCHECKED.detail, `value="resume"`],
+      ["The downloaded part is kept."]
+    ],
     ...["/app/models", `/app/welcome/getting?model=${CHAT_MODEL}`].map((path): State => [
       `says why a file is downloaded again on ${path}`,
       { ...bare, api: { "/_localbase/model-management": REPLACING } },
