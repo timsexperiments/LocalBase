@@ -14,7 +14,7 @@ import type { Limits } from "./limits.ts"
 import { compose, noPieces, write } from "./report.ts"
 import { kindOf, type SearchService } from "./search.ts"
 import { fingerprint, pageKey, repeats, siteOf } from "./sites.ts"
-import type { Source, State } from "./state.ts"
+import type { State } from "./state.ts"
 import { type Candidate, next, pick, plan, type Search, takeNotes } from "./steps.ts"
 
 export interface World {
@@ -125,7 +125,7 @@ const look = (s: State, w: World) =>
         }
       })
 
-    /** Reads one page for the sub-questions it turned up for. True when it could be read. */
+    /** Reads one page. True when it could be read. */
     const readOne = (c: Candidate) =>
       Effect.gen(function* () {
         tried++
@@ -152,27 +152,19 @@ const look = (s: State, w: World) =>
         const print = fingerprint(page.text)
         const read = plain(page.text)
         const title = page.title || c.title
-        let source: Source | undefined
         let count = 0
-        // One that turned up twice may answer two sub-questions. Each gets a request of its own.
-        for (const part of c.parts.slice(0, 2)) {
-          const { notes, links: leads } = yield* asking.withPermit(takeNotes(model, s.parts[part]!, page, read))
-          if (notes.length > 0 && source === undefined) {
-            const n = s.from + s.sources.length
-            const copied = [...prints].find(([, other]) => repeats(print, other))?.[0] ?? 0
-            source = { n, url: page.url, title: plainLine(title, 200), date: page.date, copyOf: copied }
-            s.sources.push(source)
-            if (copied === 0) prints.set(n, print)
-          }
-          for (const note of notes) {
-            if (s.notes.some((x) => x.source === source!.n && x.quote === note.quote)) continue
-            s.notes.push({ ...note, part, source: source!.n })
-            count++
-          }
-          if (c.steps < limits.linkSteps)
-            for (const l of leads)
-              offer(part, c.steps + 1, { url: l.url, title: l.words, snippet: `linked from ${siteOf(page.url)}` })
+        const { notes, links: leads } = yield* asking.withPermit(takeNotes(model, s.parts, c.parts[0]!, page, read))
+        if (notes.length > 0) {
+          const n = s.from + s.sources.length
+          const copied = [...prints].find(([, other]) => repeats(print, other))?.[0] ?? 0
+          s.sources.push({ n, url: page.url, title: plainLine(title, 200), date: page.date, copyOf: copied })
+          if (copied === 0) prints.set(n, print)
+          s.notes.push(...notes.map((note) => ({ ...note, source: n })))
+          count = notes.length
         }
+        if (c.steps < limits.linkSteps)
+          for (const l of leads)
+            offer(c.parts[0]!, c.steps + 1, { url: l.url, title: l.words, snippet: `linked from ${siteOf(page.url)}` })
         yield* step(count, "", title, page.url)
         return true
       })

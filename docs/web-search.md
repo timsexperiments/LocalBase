@@ -54,7 +54,7 @@ For a question that one search doesn't settle, choose the globe, then **Research
 1. **It makes a plan** of up to 6 smaller questions. Change, add or remove them, then choose **Start research**. Nothing is searched for before that.
 2. **It searches, reads and takes notes.** From each page the model keeps short claims with the words that support them. LocalBase drops a note whose words aren't on the page.
 3. **It looks for what is missing,** and searches again for that or follows links in the pages, up to 4 rounds.
-4. **It writes a report:** the answer and how sure it is, the findings, what they come to together, where sources disagree, and what it couldn't find.
+4. **It writes a report:** the answer and how sure it is, the findings, what they come to together, where sources disagree, and what it couldn't find. Each part is then checked against the notes, and corrected.
 
 You see what it is doing. **Finish now** writes the report from what it has. **Stop** ends it without one. It goes on when you close the page, and the report is there when you come back. You can use other chats meanwhile, though their replies are slower, because they share the model.
 
@@ -62,7 +62,7 @@ You see what it is doing. **Finish now** writes the report from what it has. **S
 
 | For one research | At most |
 | --- | --- |
-| Searches | 24 |
+| Searches | 12, at least 20 seconds apart |
 | Pages read | 24, and 4 from one site |
 | Searching and reading | 20 minutes |
 | All of it, after you start it | 35 minutes |
@@ -70,7 +70,26 @@ You see what it is doing. **Finish now** writes the report from what it has. **S
 
 How long it takes depends on the model and the computer. On a busy one it often reaches the time for reading, and writes up what it has by then.
 
-**Check what matters.** A number in the report leads to a page that was read, and a sentence with a figure that isn't in its notes is left out. But a small model can misunderstand a page, choose poor sources or miss the best one. Pages that refuse automated reading, and PDFs, aren't read or cited. The report says "sure" only when sites that don't repeat each other agree.
+**Check what matters.** A number in the report leads to a page that was read, and a sentence with a figure that isn't in the notes it cites is left out. But a small model can misunderstand a page, choose poor sources or miss the best one. Pages that refuse automated reading, and PDFs, aren't read or cited. The report says "sure" only when sites that don't repeat each other agree.
+
+### Give it enough search engines
+
+Search engines refuse programs that ask often, and some refuse every one. Research then waits, reads what it has found meanwhile, and tries again for up to 8 minutes. If they still refuse, the report says what wasn't searched for. The same refusals stop ordinary searches, so a SearXNG with one or two engines isn't enough for research.
+
+In a trial at the end of 2026, with a new SearXNG and at least 20 seconds between searches:
+
+| Engines | What happened |
+| --- | --- |
+| Bing, Bing News, Mwmbl | Answered every time. Bing's results are often beside the point, and its news results were the most useful |
+| OpenAlex, Crossref, arXiv, PubMed, Semantic Scholar | Answered every time, for `science`. Many of the papers they name can't be read by a program |
+| Brave, Qwant, Yep | Refused or failed from the first search |
+| Mojeek, Startpage | SearXNG leaves them off, because they ask for a CAPTCHA |
+| Marginalia | Needs a key |
+| Wikipedia, Wikidata | Not tried. SearXNG runs them only when you set `contact_url` under `general`, and sends that address with each request |
+
+Which engines refuse changes from week to week, and depends on your address and how often you search.
+
+Research also asks your SearXNG's `news` engines when a question is about something recent, and its `science` engines when it is about what studies found. If it has none, only the general ones are asked.
 
 ## What leaves this computer
 
@@ -82,7 +101,7 @@ How long it takes depends on the model and the computer. On a busy one it often 
 
 LocalBase makes these requests, not your browser, with no cookies, referrer or account, and without its name. The chat itself isn't sent, but the model writes the search words, so **they can repeat something you said**. Use "Ask me first" in a chat where that matters.
 
-**Research** sends more: up to 24 searches, whose words come from your question, the last messages of the chat and the pages it reads.
+**Research** sends more: up to 12 searches, whose words come from your question, the last messages of the chat and the pages it reads.
 
 Searches aren't logged, counted or exported. The words can be in the [run file](privacy.md#what-is-stored-and-where) that holds a reply while it is made, for up to 30 minutes after. A research is kept in [a file of its own](privacy.md#what-is-stored-and-where), for up to a day after it ends. A saved chat holds its searches and sources as it holds its messages.
 
@@ -92,7 +111,8 @@ Searches aren't logged, counted or exported. The words can be in the [run file](
 
 | What it says or shows | What to do |
 | --- | --- |
-| A research found nothing usable | The sites may refuse automated reading, or the engines your SearXNG. Look at what it has done, and ask in other words |
+| A research found nothing usable | The sites may refuse automated reading. Look at what it has done, and ask in other words |
+| Searches were refused | Wait an hour or so, and turn on [more engines](#give-it-enough-search-engines). Ordinary searches are refused too meanwhile |
 | Your other research must end first | One at a time for each person. Chat offers one whose chat is gone when you open a chat |
 | The service doesn't answer in JSON | Add `json` to `search.formats`, as above |
 | The service can't be reached | Check that SearXNG runs, and the address. From another computer or a container, `127.0.0.1` means that one |

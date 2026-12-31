@@ -509,3 +509,16 @@ test("a model that is gone ends the research and keeps what was found", async ()
   expect((await Effect.runPromise(Effect.flip(run(t.s, t.world, Effect.never)))).message).toBe("The model was removed.")
   expect(t.s.notes).toHaveLength(3)
 })
+
+test("a page counts for whichever sub-question it answers, not only the one it was found for", async () => {
+  const t = setup({
+    results: (w) => (w === "one" ? [site(1)] : []),
+    web: { [site(1)]: page(1) },
+    answers: {
+      notes: (q) => ({ notes: [{ question: 2, claim: "It is so.", quote: fact(q), when: "" }], links: [] })
+    }
+  })
+  await t.all()
+  expect(t.jobs("notes")[0]!.user).toContain("1. First part?\n2. Second part?")
+  expect(t.s.notes.map((n) => n.part)).toEqual([1])
+})

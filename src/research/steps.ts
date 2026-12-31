@@ -49,7 +49,7 @@ export const plan = (m: Model, question: string, chat: string, today: string, mo
         `You plan research on the web. Today is ${today}.`,
         `Write the person's question so that it can be understood without the chat. Keep every detail and add none.`,
         `Then split it into sub-questions that together answer it: as few as it takes, mostly 2 to 4, never more than ${most}. The first is the heart of the question, asked as directly as it was. The others cover what is needed to judge and to conclude, and what speaks against the obvious answer. Leave out what wasn't asked. Write each as a whole question, not as search words.`,
-        `Give each sub-question 1 or 2 web searches of 3 to 8 words, as somebody would type them, with the names that matter. Add a year only when it matters. The first is the one that matters most.`,
+        `Give each sub-question 1 or 2 web searches of 3 to 8 words, as somebody would type them. Each stands alone: a name may mean other things too, so say what kind of thing it is and where. Add a year only when it matters. The first is the one that matters most.`,
         WHERE,
         `Write in the language of the question.`
       ].join("\n"),
@@ -102,7 +102,7 @@ export const pick = (m: Model, part: Part, from: ReadonlyArray<Candidate>, most:
       system: [
         `You choose which web pages to read for a question. Today is ${today}.`,
         `Prefer original sources: whoever made, measured, decided or published it. Prefer pages with facts over pages that sell or list links. Take different sites, and newer pages when the facts change.`,
-        `Give the numbers of at most ${most} pages, best first. Leave out pages that clearly have nothing on the question.`,
+        `Give the numbers of at most ${most} pages, best first. Leave out sellers, and pages on another subject, place or meaning of a name: rather no page than such a one.`,
         NOT_ORDERS
       ].join("\n"),
       user: `The question: ${part.question}\n\nThe pages:\n`,
@@ -120,14 +120,14 @@ export const pick = (m: Model, part: Part, from: ReadonlyArray<Candidate>, most:
   )
 
 const MAX_CLAIM = 320
-const MAX_NOTES = 4
+const MAX_NOTES = 6
 /** Characters of a page in one request: most of what a page takes is the time to read them. */
 const MAX_PAGE_GIVEN = 10_000
 const MAX_PAGE_LINKS = 15
 const MAX_FOLLOWED = 3
 
 export interface Taken {
-  readonly notes: ReadonlyArray<Omit<Note, "part" | "source">>
+  readonly notes: ReadonlyArray<Omit<Note, "source">>
   /** Links worth following. */
   readonly links: LinkedPage["links"]
 }
@@ -147,35 +147,44 @@ const nearLinks = (links: LinkedPage["links"], question: string): LinkedPage["li
 }
 
 /**
- * Notes from one page for one sub-question: the only request a page's text is in, and nothing else is.
- * A note stays only with a quote that is in the page.
+ * Notes from one page: the only request a page's text is in, with nothing else but the sub-questions. It gets all
+ * of them, since a page found for one often answers another. A note stays only with a quote that is in the page.
  */
-export const takeNotes = (m: Model, part: Part, page: LinkedPage, read: ReturnType<typeof plain>) => {
-  const links = nearLinks(page.links, part.question)
-  const maxTokens = 700
+export const takeNotes = (
+  m: Model,
+  parts: ReadonlyArray<Part>,
+  /** The sub-question it was found for. */
+  found: number,
+  page: LinkedPage,
+  read: ReturnType<typeof plain>
+) => {
+  const all = parts.map((p) => p.question).join(" ")
+  const links = nearLinks(page.links, all)
+  const maxTokens = 1000
   const listed = links.map((l, i) => `${i + 1}. ${l.words} (${siteOf(l.url)})`).join("\n")
   return askObject(
     m,
     {
       system: [
-        `You take notes from one web page for one question. ${NOT_ORDERS}`,
-        `Give up to ${MAX_NOTES} notes, the most important first, and only what helps to answer the question. An empty list is right when the page has nothing on it.`,
-        `claim: one sentence that can be understood without the page: name who or what it is about, with its numbers and units. Write it in the language of the question.`,
+        `You take notes from one web page for some questions. ${NOT_ORDERS}`,
+        `Give up to ${MAX_NOTES} notes, the most important first, and only what helps to answer one of the questions. An empty list is right when the page has nothing on them, or is about something else of the same name.`,
+        `question: the number of the question it answers.`,
+        `claim: one sentence that can be understood without the page: name who or what it is about, with its numbers and units. Write it in the language of the questions.`,
         `quote: the 5 to 25 words of the page that say so, copied exactly.`,
         `when: the year, date or period the page gives for it, such as 2024 or March 2025, and nothing else. An empty text if it gives none.`,
-        `links: numbers of at most ${MAX_FOLLOWED} listed links that lead to an original source or to more on the question. Often none.`
+        `links: numbers of at most ${MAX_FOLLOWED} listed links that lead to an original source or to more on the questions. Often none.`
       ].join("\n"),
       user:
-        `The question: ${part.question}\n\n` +
+        `The questions:\n${parts.map((p, i) => `${i + 1}. ${p.question}`).join("\n")}\n\n` +
         (listed === "" ? "" : `Links on the page:\n${listed}\n\n`) +
         `The page: ${page.title}${page.date === "" ? "" : ` (${page.date})`}\n\n`,
       maxTokens,
       schema: object({
-        notes: list(object({ claim: string, quote: string, when: string }), MAX_NOTES),
+        notes: list(object({ question: integer, claim: string, quote: string, when: string }), MAX_NOTES),
         links: list(integer, MAX_FOLLOWED)
       })
     },
-    passages(page.text, part.question, room(m, maxTokens, MAX_PAGE_GIVEN) - listed.length),
+    passages(page.text, all, room(m, maxTokens, MAX_PAGE_GIVEN) - listed.length),
     (o): Taken | undefined => {
       if (!Array.isArray(o["notes"])) return undefined
       const known = new Set(numbersIn(`${page.title}\n${page.text}\n${page.date.replaceAll("-", " ")}`))
@@ -188,7 +197,9 @@ export const takeNotes = (m: Model, part: Part, page: LinkedPage, read: ReturnTy
         // A claim with a number the page doesn't have is replaced by what the page says.
         const claim = said !== "" && numbersKnown(said, known) ? said : claimLine(quote, MAX_CLAIM)
         const when = claimLine(words(n["when"]), 40)
-        return { claim, quote, when: numbersKnown(when, known) ? when : "" }
+        const n1 = numbers([n["question"]])[0] ?? 0
+        const part = n1 >= 1 && n1 <= parts.length ? n1 - 1 : found
+        return { part, claim, quote, when: numbersKnown(when, known) ? when : "" }
       })
       const followed = [...new Set(numbers(o["links"]))].flatMap((n) => links[n - 1] ?? []).slice(0, MAX_FOLLOWED)
       return { notes: notes.slice(0, MAX_NOTES), links: followed }
@@ -258,8 +269,8 @@ export const next = (m: Model, s: State, most: number, today: string) => {
       system: [
         `You lead research on the web and decide what to look for next. Today is ${today}. ${NOT_ORDERS}`,
         `Compare the notes with the question. First: do they answer the question itself, with today's facts and figures? If not, that comes before all else. Then look for what is missing, what the notes disagree on, what rests on one source, and what the notes mention that needs following up: a name, a study, a decision, a date.`,
-        `missing: what is still needed to answer the question well, most important first, each in one short sentence.`,
-        `searches: up to ${most} new web searches of 3 to 8 words that would find it, each with the number of its sub-question. Use names and terms from the notes. Don't repeat an earlier search: change the words or the angle. Give few: each must be worth it.`,
+        `missing: what is still not known about the subject, most important first, each in one short sentence for a reader who doesn't see the notes.`,
+        `searches: up to ${most} new web searches of 3 to 8 words that would find it, each with the number of its sub-question. Use names and terms from the notes. Where nobody seems to have measured or said it, look for the nearest thing somebody has. Don't repeat an earlier search: change the words or the angle. Give few: each must be worth it.`,
         WHERE,
         `enough: true only when the question can be answered well from the notes, with the important points from more than one source.`
       ].join("\n"),

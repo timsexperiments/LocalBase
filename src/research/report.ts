@@ -183,7 +183,7 @@ export const write = (m: Model, s: State, p: Pieces, today: string, changed: Eff
           `answer: the answer to the question first, straight away, in 2 to 5 sentences with source numbers. If the findings don't answer it, say that first, then what they do show.`,
           `sure: how well the findings back the answer: high for several independent sources that agree, medium for some doubt, low for few, old or conflicting ones.`,
           `why: the reason for that, in one sentence.`,
-          `missing: what the question needs that the findings don't have, each in one short sentence. An empty list if nothing important is.`,
+          `missing: what about the subject is still not known and matters for the question, each in one short sentence that doesn't speak of findings, notes or a text. An empty list if nothing important is.`,
           ...RULES
         ].join("\n"),
         user: `The question: ${s.question}\n\nThe findings:\n`,
