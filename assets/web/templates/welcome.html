@@ -93,6 +93,7 @@
     {{else}}<div class="skeleton mt-3 h-2 rounded-full" aria-hidden="true"></div>{{end}}
     <p class="mt-2 text-sm text-muted" role="status">{{with .Word}}{{.}}{{else}}Getting started.{{end}}{{with .Left}} {{.}}{{end}}</p>
     {{end}}
+    {{with .Note}}<p class="mt-2 text-sm wrap-anywhere">{{.}}</p>{{end}}
   </div>
   {{if and (or .Failed .Cancelled) $manage}}
   <form method="post" hx-post="/app/welcome/get" class="welcome-actions">

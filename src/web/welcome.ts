@@ -5,6 +5,8 @@
  * download, to a first chat. Sizes and fit are the catalog's and this machine's.
  */
 import { Effect, Result } from "effect"
+import { existsSync } from "node:fs"
+import { join } from "node:path"
 import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
 import type { Data, UI } from "./core.ts"
@@ -12,6 +14,8 @@ import * as F from "./funcs.ts"
 import { hostName } from "./host.ts"
 import { type Req, type Res, goTo, notFound, redirect } from "./http.ts"
 import { num, optionalNumber, record, records, str } from "./json.ts"
+import { isVerified } from "../install/checksums.ts"
+import { REASON_CHECK_FAILED } from "../install/reason.ts"
 import { isObject } from "../shared/guards.ts"
 import { removalOf } from "./removal.ts"
 import { roomDoubt } from "./room.ts"
@@ -271,6 +275,10 @@ export interface WelcomeInstall {
   Failed: boolean
   Reason: string
   Detail: string
+  /** It failed because a file could not be checked. Reason says so, and that the file is kept. */
+  Unchecked: boolean
+  /** What it found wrong with a file that was already here. */
+  Note: string
 }
 
 const PACE_AFTER_MS = 20_000
@@ -301,7 +309,8 @@ export const paceLeft = (
 }
 
 /** Says why a download stopped, in plain words. */
-export const installFailure = (detail: string, total: number, free: number): string => {
+export const installFailure = (detail: string, total: number, free: number, reason = ""): string => {
+  if (reason === REASON_CHECK_FAILED) return detail
   if (free >= 0 && total > free) {
     return `There isn’t enough disk space. This needs ${F.sizeText(total)}, and ${F.sizeText(free)} is free.`
   }
@@ -352,7 +361,9 @@ export const installOf = (u: UI, models: ReadonlyArray<Record<string, unknown>>,
     Cancelled: false,
     Failed: false,
     Reason: "",
-    Detail: ""
+    Detail: "",
+    Unchecked: false,
+    Note: ""
   }
   const s = u.d.catalog?.byId(id)
   if (s !== undefined) v.Name = CatalogSpec.name(s)
@@ -366,10 +377,14 @@ export const installOf = (u: UI, models: ReadonlyArray<Record<string, unknown>>,
       v.Word = installWords(str(op.detail))
       v.Done = num(op.downloadedBytes)
       v.Total = num(op.totalBytes)
+      v.Note = str(op.note)
       if (v.State === "failed") {
         v.Failed = true
-        v.Detail = str(op.detail)
-        v.Reason = installFailure(v.Detail, v.Total, freeDisk(u.rootDir))
+        const detail = str(op.detail)
+        const reason = isObject(op.error) ? str(op.error["reason"]) : ""
+        v.Reason = installFailure(detail, v.Total, freeDisk(u.rootDir), reason)
+        v.Unchecked = reason === REASON_CHECK_FAILED
+        v.Detail = v.Unchecked ? "" : detail
       } else if (!v.Cancelled) {
         v.Left = paceLeft(
           u.keep("welcome.pace", () => new Map<string, { at: number; bytes: number }>()),
@@ -383,6 +398,19 @@ export const installOf = (u: UI, models: ReadonlyArray<Record<string, unknown>>,
   }
   return v
 }
+
+/** What the last install of a model without a download card found wrong with its files ("" for nothing). */
+export const installRemarks = (u: UI, r: Req, spec: CatalogSpec.Spec) =>
+  Effect.map(readInstall(u, r, spec.modelId), ({ v }) => {
+    const dir = join(u.rootDir, "models", spec.kind)
+    // A command in a terminal can have checked or removed the files since.
+    const unverified = spec.artifacts.some((a) => {
+      const path = join(dir, a.filename)
+      return (existsSync(path) || existsSync(path + ".partial")) && !isVerified(path, a, dir)
+    })
+    const failure = v.Unchecked ? unverified : v.Failed && v.Note !== "" && !v.Installed
+    return [v.Note, failure ? v.Reason : ""].filter(Boolean).join(" ")
+  })
 
 /** Makes the finished model the one new chats use, and says where to go. */
 const finishInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {

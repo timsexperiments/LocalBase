@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Installing by id, the token it uses, and the model and checksum locks. */
+import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as fs from "node:fs"
@@ -9,10 +10,12 @@ import { builtInCatalog } from "../../src/catalog/catalog.ts"
 import type { Spec } from "../../src/catalog/spec.ts"
 import { ByIdRefusal, byId, currentHfToken } from "../../src/install/byid.ts"
 import { withCacheLock, withModelLock } from "../../src/install/install.ts"
+import { reason } from "../../src/install/reason.ts"
 import { Root } from "../../src/root/root.ts"
 import { emptyConfig } from "../../src/store/config.ts"
 import { failureOf, openStore, run, sleep } from "../effects.ts"
-import { tempDir } from "../tempDirs.ts"
+import { afterTest, tempDir } from "../tempDirs.ts"
+import { BODY, newInstall } from "./helpers.ts"
 
 test("installing by id refuses an unknown model, then one its caller finds ineligible", async () => {
   const catalog = builtInCatalog()
@@ -76,3 +79,14 @@ test("a model's lock holds up only that model, until its install is cancelled", 
   held.interruptUnsafe()
   expect(await waits("one")).toBe(false)
 })
+
+test("only a lock that another process holds is blamed on one", async () => {
+  const f = newInstall()
+  f.write("m.bin", BODY)
+  const other = new Database(f.path(".checksums.json.lock.db"), { create: true })
+  other.run("BEGIN EXCLUSIVE")
+  afterTest(() => other.close())
+  const failure = await f.install()
+  expect(failure?.message).toContain("another LocalBase process is using the record of checked files")
+  expect([reason(failure), f.read("m.bin")]).toEqual(["check_failed", BODY])
+}, 20_000)

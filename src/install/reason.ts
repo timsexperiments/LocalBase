@@ -9,6 +9,7 @@ import { IdleTimeoutError } from "../idle/idle.ts"
 import { TextError } from "../cli/printable.ts"
 import { FileSystemError } from "../safefile/safefile.ts"
 import { isObject } from "../shared/guards.ts"
+import { printable } from "../termsafe/termsafe.ts"
 
 export { HTTPStatusError, IntegrityError, TruncatedError }
 
@@ -16,6 +17,7 @@ export const REASON_NETWORK = "network"
 export const REASON_TIMEOUT = "timeout"
 export const REASON_DISK_FULL = "disk_full"
 export const REASON_CHECKSUM_MISMATCH = "checksum_mismatch"
+export const REASON_CHECK_FAILED = "check_failed"
 export const REASON_GATED = "gated_or_auth_required"
 export const REASON_NOT_FOUND = "not_found"
 export const REASON_INTERRUPTED = "interrupted"
@@ -39,6 +41,20 @@ export class InstallError extends Data.TaggedError("InstallError")<{
   readonly message: string
   readonly cause?: unknown
 }> {}
+
+/** A file on disk that could not be checked, so it is neither trusted nor deleted. The message names no path. */
+export class CheckError extends Data.TaggedError("CheckError")<{
+  readonly message: string
+  readonly cause: unknown
+}> {
+  /** next is what to do about it. The cause can name paths, so it is only logged. */
+  static of(file: string, why: string, next: string, cause: unknown): CheckError {
+    return new CheckError({ message: `Could not check ${printable(file)}: ${why}. The file is kept. ${next}`, cause })
+  }
+}
+
+/** Another process held the record of checked files for too long. */
+export class LockTimeoutError extends Data.TaggedError("LockTimeoutError")<{ readonly message: string }> {}
 
 export class InterruptedError extends Data.TaggedError("InterruptedError")<{}> {
   override get message() {
@@ -105,6 +121,8 @@ export const reason = (err: unknown): string => {
   const all = chain(err)
   if (all.some((e) => e instanceof InterruptedError)) return REASON_INTERRUPTED
   if (all.some((e) => Cause.isTimeoutError(e))) return REASON_TIMEOUT
+  // Before what caused it: its message says what to do, also when that is a full disk.
+  if (all.some((e) => e instanceof CheckError)) return REASON_CHECK_FAILED
   if (all.some(isDiskFull)) return REASON_DISK_FULL
   const status = all.find((e) => e instanceof HTTPStatusError)
   if (status !== undefined) return statusReason(status.code)
@@ -115,6 +133,10 @@ export const reason = (err: unknown): string => {
   if (all.some(isNetwork)) return REASON_NETWORK
   return REASON_UNKNOWN
 }
+
+/** What a {@link CheckError} in err's tree says; undefined when there is none. */
+export const checkFailure = (err: unknown): string | undefined =>
+  chain(err).find((e) => e instanceof CheckError)?.message
 
 /** {@link reason} of an install's whole outcome: an interrupted fiber is {@link REASON_INTERRUPTED}. */
 export const reasonOfCause = <E>(cause: Cause.Cause<E>): string => {

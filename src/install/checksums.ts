@@ -13,7 +13,7 @@ import type { Artifact } from "../catalog/spec.ts"
 import { FileSystemError, writePrivateChecked } from "../safefile/safefile.ts"
 import { errorText } from "../shared/errors.ts"
 import { printable } from "../termsafe/termsafe.ts"
-import { InstallError } from "./reason.ts"
+import { CheckError, InstallError, LockTimeoutError } from "./reason.ts"
 
 /** What hashes a file for verifying: {@link sha256File} by default. */
 export type Hash = (path: string) => Effect.Effect<string, FileSystemError>
@@ -130,7 +130,7 @@ export const withCacheLock = <A, E, R>(dir: string, effect: Effect.Effect<A, E, 
           }).pipe(Effect.catch((e) => (busy(e) ? Effect.succeed(false) : Effect.fail(sqliteFailure(e)))))
           if (began) break
           if (Date.now() > deadline) {
-            return yield* new InstallError({
+            return yield* new LockTimeoutError({
               message: `Timed out waiting for the checksum store lock at ${path}; another LocalBase process is holding it.`
             })
           }
@@ -169,10 +169,20 @@ export const recordPublished = (path: string, a: Artifact, dir: string): Effect.
     })
   ).pipe(Effect.ignore)
 
+const HARDWARE = "This can be a sign of faulty memory, a faulty processor or a faulty disk in this computer."
+
+/** What a person is told when only the second read of a file was right. */
+export const readsDiffered = (a: Artifact): string =>
+  `LocalBase read ${printable(a.filename)} twice and got two different results. The second was right, so the file is kept. ${HARDWARE}`
+
 /**
  * Checks a file's size and sha256 against the catalog. A file whose identity (size, times, device,
  * inode) matches a previous verification is trusted without rehashing ("cached-identity"). ctime is
  * part of it, since it is what notices a rewrite that restores size, inode and mtime.
+ *
+ * After a wrong hash the file is read once more, because the fault can be in the reading. It is damaged
+ * when both reads agree. When only the second is right, the answer is "second-read"; when neither is and
+ * they differ, nothing is known about the file.
  */
 export const verifyWith = Effect.fn("install.verify")(function* (
   path: string,
@@ -183,23 +193,44 @@ export const verifyWith = Effect.fn("install.verify")(function* (
   const id = yield* identity(path)
   if (id.size !== a.expectedSizeBytes) {
     return yield* new IntegrityError({
-      message: `Size mismatch for ${printable(a.filename)}: expected ${a.expectedSizeBytes} bytes, got ${id.size} bytes.`
+      message: `Size mismatch for ${printable(a.filename)}: expected ${a.expectedSizeBytes} bytes, got ${id.size} bytes.`,
+      why: `it should be ${a.expectedSizeBytes} bytes, but is ${id.size}`
     })
   }
   const cached = entryOf(readCache(dir), a)
   if (cached !== undefined && matches(cached.file, id, UNCHANGED)) return "cached-identity"
   const digest = a.sha256.toLowerCase()
-  const actual = yield* hash(path)
+  const first = yield* hash(path)
+  if (first !== digest) {
+    // Before the second read, which can fail.
+    yield* Effect.logWarning("A model file had a wrong checksum. It is read again.").pipe(
+      Effect.annotateLogs({ event: "models.checksum-wrong", file: a.filename, expected: digest, first_read: first })
+    )
+  }
+  const actual = first === digest ? first : yield* hash(path)
+  if (actual !== digest && actual !== first) {
+    const cause = new Error(`expected ${digest}, the first read gave ${first}, the second ${actual}`)
+    return yield* CheckError.of(
+      a.filename,
+      "two reads gave two different checksums, neither of them right",
+      HARDWARE,
+      cause
+    )
+  }
   if (actual !== digest) {
     return yield* new IntegrityError({
-      message: `Checksum mismatch for ${printable(a.filename)}!\n  Expected: ${printable(digest)}\n  Got:      ${actual}\n  File may be corrupted or tampered with. Delete it and retry.`
+      message: `Checksum mismatch for ${printable(a.filename)}!\n  Expected: ${printable(digest)}\n  Got:      ${actual}\n  File may be corrupted or tampered with. Delete it and retry.`,
+      why: `its checksum should be ${printable(digest)}, but is ${actual}`
     })
+  }
+  if (first !== digest) {
+    yield* Effect.logWarning(readsDiffered(a)).pipe(Effect.annotateLogs({ event: "models.reads-differed" }))
   }
   yield* withCacheLock(
     dir,
     Effect.suspend(() => putEntry(dir, readCache(dir), a, id))
   )
-  return "sha256"
+  return first === digest ? "sha256" : "second-read"
 })
 
 /** Whether a file is still what it was when it last verified, so an install keeps it without hashing or writing it. */

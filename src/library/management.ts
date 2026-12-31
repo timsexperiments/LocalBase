@@ -14,7 +14,7 @@ import { isImageCheckpoint, type Spec, totalArtifactBytes } from "../catalog/spe
 import { updateConfig, updateConfigLeased } from "../conf/active.ts"
 import { enableInstalled, canBeDefaultLlm, ineligible } from "../conf/conf.ts"
 import * as Install from "../install/install.ts"
-import { REASON_INTERRUPTED, REASON_UNKNOWN, reasonOfCause } from "../install/reason.ts"
+import { checkFailure, REASON_INTERRUPTED, REASON_UNKNOWN, reasonOfCause } from "../install/reason.ts"
 import { withOperation } from "../lease/lease.ts"
 import type { Root } from "../root/root.ts"
 import type { LLM } from "../runtime/llm.ts"
@@ -76,6 +76,8 @@ export interface Operation {
   readonly totalBytes: number | undefined
   /** Why a failed install failed (an install reason); detail stays the sentence it was. */
   readonly error?: { readonly reason: string } | undefined
+  /** What an install found wrong with a file that was here, in sentences without paths. */
+  readonly note?: string | undefined
 }
 
 export const completed = (action: string): Operation => ({
@@ -92,7 +94,8 @@ export const operationJson = (op: Operation) => ({
   detail: op.detail,
   downloadedBytes: op.downloadedBytes ?? null,
   totalBytes: op.totalBytes ?? null,
-  error: op.error === undefined ? undefined : { reason: op.error.reason }
+  error: op.error === undefined ? undefined : { reason: op.error.reason },
+  note: op.note
 })
 
 /** The outcome of an install the gateway stopped; the partial stays, and the next install resumes it. */
@@ -170,7 +173,8 @@ const savedOperation = (v: unknown): Operation | undefined => {
     detail: str(v["detail"]),
     downloadedBytes: num(v["downloadedBytes"]),
     totalBytes: num(v["totalBytes"]),
-    error: isObject(e) ? { reason: str(e["reason"]) } : undefined
+    error: isObject(e) ? { reason: str(e["reason"]) } : undefined,
+    note: str(v["note"]) || undefined
   }
 }
 
@@ -683,6 +687,8 @@ export class ModelManagement {
       const kept = new Set(spec.artifacts.map((a) => a.filename))
       for (const a of missingArtifacts(self.opts.root.dir, spec)) kept.delete(a.filename)
       let totalBytes = running.totalBytes ?? 0
+      const notes: Array<string> = []
+      let detail = running.detail
       const changed = yield* Queue.sliding<void>(1)
       yield* Queue.take(changed).pipe(
         Effect.andThen(Effect.suspend(() => self.progress.persist(false))),
@@ -693,6 +699,8 @@ export class ModelManagement {
         hfToken: cfg.hfToken,
         allowPrivate,
         report: (ev) => {
+          if (ev.kind === "note") notes.push(ev.note)
+          else detail = ev.kind
           if (ev.kind === "download-progress") {
             progress.set(ev.filename, ev.downloaded)
             // It was here, but failed verification.
@@ -706,9 +714,10 @@ export class ModelManagement {
           for (const v of progress.values()) sum += v
           self.progress.operations.set(spec.modelId, {
             ...running,
-            detail: ev.kind,
+            detail,
             downloadedBytes: sum,
-            totalBytes
+            totalBytes,
+            note: notes.join(" ") || undefined
           })
           Queue.offerUnsafe(changed, undefined)
         }
@@ -727,7 +736,8 @@ export class ModelManagement {
     }
     if (cancelled) return { ...last, state: "cancelled", detail: CANCEL_DETAIL, error: undefined }
     const reason = reasonOfCause(exit.cause) || REASON_UNKNOWN
-    return { ...last, state: "failed", detail: this.failedInstallDetail(spec), error: { reason } }
+    const unchecked = checkFailure(exit.cause.reasons.find(Cause.isFailReason)?.error)
+    return { ...last, state: "failed", detail: unchecked ?? this.failedInstallDetail(spec), error: { reason } }
   }
 
   /** Before the operation reads complete, which means ready to use. A failure here doesn't fail the install. */

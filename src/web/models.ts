@@ -31,6 +31,7 @@ import { field, num, parseJSON, str } from "./json.ts"
 import * as F from "./funcs.ts"
 import { type Req, type Res, notFound } from "./http.ts"
 import { compareBytes } from "../shared/order.ts"
+import { installRemarks } from "./welcome.ts"
 import { type DownloadCard, downloadCard, downloadCards } from "./downloads.ts"
 import { removalOf } from "./removal.ts"
 import { type Room, roomDoubt } from "./room.ts"
@@ -631,6 +632,7 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   let card: DownloadCard | undefined
   yield* withLiveState(u, r, [row])
   if (!row.Installed) card = yield* downloadCard(u, r, id)
+  const remarks = card === undefined ? yield* installRemarks(u, r, s) : ""
   const canManage = Auth.can(u.caller(r), "models:manage")
   const cfg = u.d.llm?.config() ?? emptyConfig
   const on = (cfg.selected[s.kind] ?? []).includes(id) || cfg.active[s.kind] === id
@@ -638,6 +640,7 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
     ReadNotice: readNotice,
     Row: { ...row, Main: true },
     Download: card,
+    Remarks: remarks,
     Action: row.Installed && on ? mainAction(u, r, id, t) : undefined,
     Off: row.Installed && !on,
     IsDefault: isDefault(cfg, s.kind, id),

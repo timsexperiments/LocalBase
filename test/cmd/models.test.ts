@@ -9,6 +9,7 @@ import { canonical } from "../../src/root/canonical.ts"
 import { shellQuote } from "../../src/root/secure.ts"
 import { STAGE_LOCK_NAME, STAGE_PREFIX, stageParent, stageTag, tryLock } from "../../src/store/walFiles.ts"
 import { writeMoEGGUF } from "../placement/placementtest.ts"
+import { tinyChat } from "./models.ts"
 import { type Cli, hostOf, roomyHost, run, sandbox } from "./harness.ts"
 
 const box = sandbox()
@@ -247,4 +248,14 @@ test("doctor names a private copy an interrupted read left, and uninstall remove
   expect(out).not.toContain(other)
   expect(out).toContain("Its audit log goes with it.")
   expect(out).not.toContain("installed LocalBase service")
+})
+
+test("installing over a damaged file says why it is downloaded again, and logs it", async () => {
+  const cli = await box.root()
+  writeFileSync(await tinyChat(cli.dir, "tiny"), "BAD!")
+  box.env({ HTTPS_PROXY: "http://127.0.0.1:9", NO_PROXY: "" }) // no download gets out
+  const ran = await cli.run("--json models install tiny")
+  expect(ran.stderr).toContain("had to be downloaded again: its checksum should be ")
+  expect(JSON.parse(ran.stdout)).toMatchObject({ ok: false, error: { reason: "network" } })
+  expect(readFileSync(join(cli.dir, "logs", "events.jsonl"), "utf8")).toContain("A model file failed its check.")
 })

@@ -5,6 +5,8 @@ import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import type { LLMPlan } from "../../src/runtime/plan.ts"
 import type { LLMView } from "../../src/web/core.ts"
+import { join } from "node:path"
+import { verifyWith } from "../../src/install/checksums.ts"
 import { WEB_SEARCH_KEY } from "../../src/store/settings.ts"
 import { applyPolicy } from "../../src/auth/policyStore.ts"
 import { byEmail, policy, role } from "../auth/helpers.ts"
@@ -189,6 +191,16 @@ const installState = (state: string) => ({
   ]
 })
 const INSTALLING = installState("running")
+const NOTE = "m.gguf was damaged or an older version and had to be downloaded again."
+const finished = (operation: object) => ({
+  models: [{ id: CHAT_MODEL, operation: { action: "install", downloadedBytes: 0, totalBytes: 0, ...operation } }]
+})
+const UNCHECKED = {
+  state: "failed",
+  detail: "Could not check it. The file is kept.",
+  error: { reason: "check_failed" }
+}
+const REPLACING = { models: INSTALLING.models.map((m) => ({ ...m, operation: { ...m.operation, note: NOTE } })) }
 const CANCELLED = installState("cancelled")
 const DECIDER = "clef-flash-q4_k_m"
 const IMAGE = "dreamshaper-8-lcm"
@@ -202,6 +214,10 @@ const withChat = await computer({
   selected: { llm: [CHAT_MODEL] },
   active: { llm: CHAT_MODEL }
 })
+const checked = await computer({ installed: [CHAT_MODEL], selected: { llm: [CHAT_MODEL] } })
+const [weights] = checked.catalog.byId(CHAT_MODEL)!.artifacts
+const chatDir = join(checked.rootDir, "models", "llm")
+await run(verifyWith(join(chatDir, weights!.filename), weights!, chatDir, () => Effect.succeed(weights!.sha256)))
 const halfway = await computer({ partial: [CHAT_MODEL] })
 const OTHER_IMAGE = "sdxl-turbo"
 const twoPictures = await computer({
@@ -380,6 +396,57 @@ describe("models", () => {
       path,
       ["Download not finished.", "2.0 GB downloaded", `value="resume"`, `value="discard"`],
       [`hx-get="/app/models/download`]
+    ]),
+    [
+      "says on an installed model's page what its last install found",
+      {
+        ...withChat,
+        api: { "/_localbase/model-management": finished({ state: "complete", note: "Two reads differed." }) }
+      },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["Last install: Two reads differed."]
+    ],
+    [
+      "says on an installed model's page why a file could not be checked",
+      { ...withChat, api: { "/_localbase/model-management": finished(UNCHECKED) } },
+      `/app/models/m/${CHAT_MODEL}`,
+      [`Last install: ${UNCHECKED.detail}`]
+    ],
+    [
+      "leaves out that a file could not be checked once it has been",
+      { ...checked, api: { "/_localbase/model-management": finished(UNCHECKED) } },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["Remove, frees "],
+      ["Last install", UNCHECKED.detail]
+    ],
+    [
+      "leaves out that a file could not be checked once it is gone",
+      { ...bare, api: { "/_localbase/model-management": finished(UNCHECKED) } },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["/app/models/get/install"],
+      ["Last install", UNCHECKED.detail]
+    ],
+    [
+      "says why a file is gone when its new download failed before it began",
+      {
+        ...bare,
+        api: { "/_localbase/model-management": finished({ state: "failed", detail: "Failed.", note: NOTE }) }
+      },
+      `/app/models/m/${CHAT_MODEL}`,
+      [`Last install: ${NOTE} The download stopped.`, "/app/models/get/install"]
+    ],
+    [
+      "says once that a file that could not be checked is kept",
+      { ...halfway, api: { "/_localbase/model-management": finished(UNCHECKED) } },
+      `/app/models/m/${CHAT_MODEL}`,
+      [UNCHECKED.detail, `value="resume"`],
+      ["The downloaded part is kept."]
+    ],
+    ...["/app/models", `/app/welcome/getting?model=${CHAT_MODEL}`].map((path): State => [
+      `says why a file is downloaded again on ${path}`,
+      { ...bare, api: { "/_localbase/model-management": REPLACING } },
+      path,
+      [NOTE]
     ]),
     [
       "shows a reader a download, and no way to stop it",
