@@ -1,0 +1,315 @@
+// Research in a chat: the plan to look over, how far it is, and the report as an ordinary reply. The gateway does
+// the work and goes on without this page, which only asks how it stands. Loaded when a chat has one.
+import { interruptReply } from "./chat-core.js";
+import { button, focusLog, make, question, rowNode, stepLine } from "./chat-steps.js";
+import { sourcesOf } from "./chat-web.js";
+import { SessionRequiredError, api, jsonRequest } from "./tools.js";
+
+const ROOT = "/_localbase/research";
+const everyMs = 2000;
+/** What of the chat the plan gets. The gateway keeps to this too. */
+const mostContext = 4000;
+
+const post = (id, action, body = {}) => api(`${ROOT}/${id}/${action}`, jsonRequest(body));
+const remove = (id) => api(`${ROOT}/${id}`, { method: "DELETE" });
+
+/** A step as a reply shows it. Pages lead to the source they became. */
+const stepOf = (sources) => ({ kind, text, url, error }) => {
+  const source = kind === "page" && sources.find((s) => s.url === url);
+  return { kind, text, state: error ? "failed" : "done", ...(error ? { note: error } : {}), ...(source ? { found: [source.n] } : {}) };
+};
+
+export const clock = (ms) => {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+const doing = {
+  searching: "Searching the web",
+  choosing: "Choosing what to read",
+  reading: "Reading pages and taking notes",
+  checking: "Looking for what is missing",
+  writing: "Writing the report",
+};
+
+/** Waits until it is worth asking again: sooner once the page is shown, and not at all while it is hidden. */
+const pause = (signal) => new Promise((resolve, reject) => {
+  const done = (how, value) => {
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", shown);
+    signal.removeEventListener("abort", stop);
+    how(value);
+  };
+  const stop = () => done(reject, signal.reason);
+  const shown = () => !document.hidden && done(resolve);
+  const timer = setTimeout(() => (document.hidden ? undefined : done(resolve)), everyMs);
+  document.addEventListener("visibilitychange", shown);
+  signal.addEventListener("abort", stop);
+  if (signal.aborted) stop();
+});
+
+// --- the card -------------------------------------------------------------------------
+
+/** What a research shows while it goes, in one form that stays the same however often its chat is drawn. */
+function cardOf({ id, stop, look }) {
+  const card = make("form", "card mb-2 grid gap-3 px-4 py-3");
+  card.dataset.research = "";
+  card.addEventListener("submit", (e) => e.preventDefault());
+  const problem = make("p", "text-sm font-semibold text-danger empty:hidden");
+  problem.setAttribute("role", "alert");
+  let phase, tick;
+
+  /** Sends what a button says, with the buttons off until it is answered. */
+  const act = async (action, body) => {
+    const buttons = [...card.querySelectorAll("button")];
+    for (const b of buttons) b.disabled = true;
+    problem.textContent = "";
+    try {
+      await post(id(), action, body);
+      look();
+    } catch (e) {
+      problem.textContent = e.message;
+    } finally {
+      for (const b of buttons) b.disabled = false;
+    }
+  };
+  const show = (name, ...content) => {
+    const had = card.contains(document.activeElement);
+    phase = name;
+    clearInterval(tick);
+    card.replaceChildren(...content, problem);
+    if (had) focusLog();
+  };
+  const stopButton = (label) => {
+    const b = button("btn btn-quiet", label);
+    b.addEventListener("click", stop);
+    return b;
+  };
+
+  const planning = () => show("planning", make("p", "font-semibold", "Making a plan…"), make("div", "flex", stopButton("Cancel")));
+
+  const planned = ({ parts, most }) => {
+    const list = make("ol", "grid gap-2");
+    const add = button("btn btn-quiet", "Add a question");
+    const renumber = () => {
+      const all = [...list.children];
+      for (const [i, li] of all.entries()) {
+        li.querySelector("textarea").setAttribute("aria-label", `Question ${i + 1}`);
+        li.querySelector("button").setAttribute("aria-label", `Remove question ${i + 1}`);
+        li.querySelector("button").hidden = all.length === 1;
+      }
+      add.hidden = all.length >= most.parts;
+    };
+    const row = (text) => {
+      const words = Object.assign(make("textarea", "input min-w-0 flex-1"), { value: text, maxLength: 300 });
+      // As tall as its text. A browser that can't do that gets enough rows for the narrowest phone.
+      if (CSS.supports("field-sizing", "content")) words.style.setProperty("field-sizing", "content");
+      else words.rows = Math.max(1, Math.ceil(text.length / 20));
+      const away = button("btn btn-quiet size-11 shrink-0 border-0 p-0", "✕");
+      const li = make("li", "flex items-start gap-1", words, away);
+      away.addEventListener("click", () => {
+        const next = li.nextElementSibling ?? li.previousElementSibling;
+        li.remove();
+        renumber();
+        next.querySelector("textarea").focus();
+      });
+      return li;
+    };
+    list.append(...parts.map(row));
+    add.addEventListener("click", () => {
+      list.append(row(""));
+      renumber();
+      list.lastElementChild.querySelector("textarea").focus();
+    });
+    const start = button("btn btn-primary", "Start research");
+    start.addEventListener("click", () => {
+      const asked = [...list.querySelectorAll("textarea")].map((t) => t.value.trim()).filter(Boolean);
+      if (asked.length) act("start", { parts: asked });
+      else problem.textContent = "Give at least one question to look into.";
+    });
+    renumber();
+    show("planned",
+      make("div", "grid gap-1", make("p", "font-semibold", "This is what it will look into"),
+        make("p", "text-sm text-muted", `Change what you like. It then searches the web by itself, up to ${most.searches} times, and reads up to ${most.pages} pages. What it finds decides what it searches for next, without asking you again.`)),
+      list, make("div", "flex flex-wrap gap-2", start, add, stopButton("Cancel")));
+  };
+
+  let now, facts, steps, all, finish, since;
+  const going = () => {
+    now = make("p", "font-semibold");
+    facts = make("p", "text-sm text-muted tabular-nums");
+    steps = make("ul", "max-h-60 overflow-y-auto");
+    all = make("details", "reasoning", make("summary", "", "What it has done"), steps);
+    finish = button("btn btn-primary", "Finish now");
+    finish.addEventListener("click", () => act("finish"));
+    show("going", make("div", "grid gap-1", now, facts), all,
+      make("p", "text-sm text-muted", "This can take 20 minutes or more. You can leave this page or use another chat: it goes on, and the report comes here."),
+      make("div", "flex flex-wrap gap-2", finish, stopButton("Stop")));
+    tick = setInterval(paintFacts, 1000);
+  };
+  let latest;
+  const paintFacts = () => {
+    facts.textContent = [count(latest.searches, "search", "searches"), `${count(latest.pages, "page")} read`, clock(latest.elapsed_ms + Date.now() - since)].join(" · ");
+  };
+  const progress = (r) => {
+    if (phase !== "going") going();
+    latest = r;
+    since = Date.now();
+    const line = `${r.status === "writing" ? doing.writing : (doing[r.doing] ?? doing.searching)}…`;
+    if (now.textContent !== line) now.textContent = line;
+    paintFacts();
+    const toSteps = stepOf(r.sources);
+    for (const s of r.steps.slice(steps.children.length)) {
+      const step = toSteps(s);
+      steps.append(make("li", "min-w-0", rowNode({ id: step, kind: step.kind, state: step.state, line: stepLine(step) })));
+    }
+    all.hidden = !r.steps.length;
+    finish.hidden = r.status === "writing";
+    finish.disabled = !r.notes;
+  };
+
+  const ended = ({ error, pages }) => {
+    const write = button("btn btn-primary", "Write up what was found");
+    write.addEventListener("click", () => act("finish"));
+    show("ended", make("p", "wrap-anywhere", `${error || "This research was stopped."} It had read ${count(pages, "page")}.`), make("div", "flex flex-wrap gap-2", write, stopButton("Leave it")));
+  };
+
+  return {
+    card,
+    close: () => clearInterval(tick),
+    unreachable: () => (problem.textContent = "LocalBase can’t be reached. Trying again…"),
+    paint(r) {
+      problem.textContent = "";
+      if (["looking", "writing"].includes(r.status)) return progress(r);
+      if (r.status === "planning") return phase !== "planning" && planning();
+      if (r.status === "planned") return phase !== "planned" && planned(r);
+      if (phase !== "ended") ended(r);
+    },
+  };
+}
+
+// --- following one --------------------------------------------------------------------
+
+const says = { planned: "The plan is ready. Look it over and start.", looking: "The research has started.", writing: "Writing the report." };
+
+/**
+ * Follows a research into a reply until its report is there. `changed` draws the reply and `save` keeps its chat.
+ * Being stopped also ends and deletes it on the gateway.
+ */
+async function follow({ answer, controller: { signal }, stop, begin, changed, save, announce }) {
+  const step = { kind: "research", state: "asking", text: "" };
+  let id = answer.research, version = "", status, wake = () => {}, ui;
+  const { web: before } = answer;
+  Object.assign(answer, { web: { steps: [step], sources: [] }, pendingText: "" });
+  // Rejects with a stop, and is never answered.
+  const stopped = question(step, signal, () => {
+    ui = cardOf({ id: () => id, stop, look: () => wake() });
+    return ui.card;
+  });
+  stopped.catch(() => {});
+  ui.paint({ status: "planning" });
+  changed();
+  try {
+    if (!id) {
+      const r = await begin(signal);
+      id = answer.research = r.id;
+      signal.throwIfAborted();
+      await save();
+    }
+    for (;;) {
+      let r;
+      try {
+        const response = await api(`${ROOT}/${id}?after=${version}`, { signal });
+        r = response.status === 204 ? undefined : await response.json();
+      } catch (e) {
+        if (signal.aborted || e.status || e instanceof SessionRequiredError) throw e;
+        ui.unreachable();
+      }
+      if (r) {
+        version = r.version;
+        if (r.status !== status && says[r.status]) announce(says[r.status]);
+        status = r.status;
+        if (status === "done") {
+          answer.text = r.report;
+          answer.web = { steps: r.steps.map(stepOf(r.sources)), sources: r.sources.map(({ n, url, title }) => ({ n, url, title, read: true })) };
+          break;
+        }
+        if (["failed", "stopped"].includes(status) && !r.can_write) throw new Error(r.error || "This research was stopped.");
+        ui.paint(r);
+      }
+      await Promise.race([pause(signal), new Promise((resolve) => (wake = resolve))]);
+    }
+    await save();
+    remove(id).catch(() => {}); // it goes by itself in a day
+  } catch (e) {
+    answer.web = before;
+    if (e.status === 404 && id) {
+      if (answer.text) return; // it was here already
+      throw new Error("This research isn’t on this LocalBase any more. It keeps one for a day.");
+    }
+    if (id && !(e instanceof SessionRequiredError)) remove(id).catch(() => {});
+    throw e;
+  } finally {
+    ui.close();
+  }
+}
+
+/** The latest of a chat, for what a question refers to. */
+const contextOf = (messages) => messages.map((m) => `${m.role === "user" ? "Person" : "Answer"}: ${m.text}`).join("\n\n").slice(-mostContext);
+
+/** Does the research a chat's last message asks for, into its answer. */
+export function research({ chat, answer, model, ...work }) {
+  const before = chat.messages.slice(0, chat.messages.indexOf(answer));
+  const asked = before.pop();
+  return follow({
+    ...work, answer,
+    begin: async (signal) => (await api(ROOT, jsonRequest({
+      question: asked.text, model: model.id, context: contextOf(before), first_source: Math.max(0, ...sourcesOf(before).keys()) + 1,
+    }, signal))).json(),
+  });
+}
+
+/** Follows one again that this page left. Resolves as chat-replay.js does. */
+export async function goOn({ work, begun, ...given }) {
+  const { answer, controller } = work;
+  Object.assign(answer, { pending: true, pendingText: "" });
+  for (const key of ["interrupted", "at"]) delete answer[key];
+  begun();
+  try {
+    await follow({ ...given, answer, controller, stop: () => controller.abort() });
+    return { said: "Reply finished" };
+  } catch (error) {
+    Object.assign(answer, interruptReply(answer, "Stopped"));
+    return controller.signal.aborted ? { said: "Stopped" } : { error };
+  } finally {
+    delete answer.pending;
+    delete answer.pendingText;
+  }
+}
+
+// --- one whose chat is gone -----------------------------------------------------------
+
+const statusLine = { planned: "has a plan that waits for you", done: "is finished", failed: "ended early", stopped: "ended early" };
+
+/** Offers what this person's research holds that no chat here does, such as after closing the tab of a chat that wasn't kept. */
+export async function offer({ chats, fresh, add, warn, uuid }) {
+  const { data } = await (await api(ROOT)).json();
+  const here = new Set(chats().flatMap((c) => c.all.map((m) => m.research)));
+  for (const { id, question: asked, status } of data) {
+    if (here.has(id)) continue;
+    const card = warn(`Your research “${asked.length > 120 ? `${asked.slice(0, 119)}…` : asked}” ${statusLine[status] ?? "is still going"}. Its chat isn’t on this page.`, "Not now");
+    const open = button("btn btn-primary", "Open it as a new chat");
+    open.addEventListener("click", () => {
+      card.remove();
+      add(fresh(), { id: uuid(), role: "user", text: asked, research: true }, { id: uuid(), role: "assistant", text: "", research: id, arriving: "" });
+    });
+    const away = button("btn btn-quiet", "Delete it");
+    away.addEventListener("click", async () => {
+      await remove(id).catch(() => {});
+      card.remove();
+      focusLog();
+    });
+    card.lastElementChild.before(open, away);
+  }
+}

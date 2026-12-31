@@ -18,6 +18,7 @@ import { OFFICE_JOURNEYS } from "./officeJourneys.ts"
 import { PDF_JOURNEYS } from "./pdfJourneys.ts"
 import { RECORDING_JOURNEYS } from "./recordingJourneys.ts"
 import { report, type Results } from "./report.ts"
+import { RESEARCH_JOURNEYS } from "./researchJourneys.ts"
 import { ROOM_JOURNEYS } from "./roomJourneys.ts"
 import { takeScreenshots } from "./screenshots.ts"
 import { SEARCH_JOURNEYS } from "./searchJourneys.ts"
@@ -52,6 +53,7 @@ const chosenJourneys = () => {
     ...OFFICE_JOURNEYS,
     ...RECORDING_JOURNEYS,
     ...WEB_JOURNEYS,
+    ...RESEARCH_JOURNEYS,
     ...TOOL_JOURNEYS,
     ...ROOM_JOURNEYS,
     ...STEP_JOURNEYS

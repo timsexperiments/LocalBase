@@ -103,6 +103,8 @@ let active;
 // arrives, {controller, compactingSince} while "Compact" runs. It goes on when another chat is open.
 const live = new Map();
 const liveHere = () => live.get(active.id);
+// A research takes long: only Stop ends it, not Esc or another message.
+const researching = () => liveHere()?.answer?.research !== undefined;
 // Each reply holds a connection, and a browser allows few to one address.
 const maxLive = 3;
 const waiting = new Set(); // chats with a reply this page isn't following yet, or another tab is
@@ -796,7 +798,7 @@ function renderModel() {
 function updateSend() {
   const work = liveHere();
   const busy = !!work;
-  const steerable = !!work?.answer && !!input.value.trim();
+  const steerable = !!work?.answer && !researching() && !!input.value.trim();
   stopButton.hidden = !busy;
   sendButton.hidden = busy && !steerable;
   const label = busy ? "Send now (interrupts reply)" : "Send";
@@ -818,6 +820,7 @@ function renderWeb() {
   };
   const { own } = active;
   const search = webReady && active.search;
+  webView?.armed(active, renderWeb);
   show(webButton, !!search, `Web search: ${search ? "on" : "off"}`);
   show(ownButton, !!own, `Your tools: ${own ? `${own.length} on` : "off"}`);
   $("[data-stays]")?.toggleAttribute("hidden", !!(search || own));
@@ -939,13 +942,13 @@ async function send(text) {
   const [request] = await Promise.all([import("./chat-request.js").catch(() => {}), filesReady]);
   if (chat !== active) return false;
   const work = liveHere();
-  if (work && !work.answer) return false;
+  if (work && (!work.answer || researching())) return false;
   if (!work && tooMany()) return false;
   errorBox.replaceChildren();
   const model = readyModel(active);
   if (!model) return false;
   const conversation = active;
-  const user = { id: uuid(), role: "user", text, ...(draft.length ? { attachments: draft } : {}) };
+  const user = { id: uuid(), role: "user", text, ...(draft.length ? { attachments: draft } : {}), research: text ? active.research : undefined };
   const replaced = editing ? conversation.messages.indexOf(editing) : -1;
   let problem;
   try {
@@ -980,6 +983,7 @@ async function send(text) {
   }
   addMessage(conversation, user);
   used(conversation);
+  delete conversation.research;
   draft = [];
   renderDraft();
   reply(conversation, model);
@@ -1147,7 +1151,7 @@ async function elsewhere(chat) {
 async function reply(conversation, model, instead, from) {
   let history = [...conversation.messages];
   const { text = "", reasoning, web: found, artifacts, at: began } = from ?? {};
-  const answer = { id: uuid(), role: "assistant", text, reasoning, web: structuredClone(found), artifacts, arriving: from?.id ?? "", pending: true };
+  const answer = { id: uuid(), role: "assistant", text, reasoning, web: structuredClone(found), artifacts, arriving: from?.id ?? "", pending: true, research: from ? undefined : history.at(-1).research && "" };
   const nothing = () => (from ? answer.text === text && answer.reasoning === reasoning && answer.web?.steps.length === found?.steps.length : isEmpty(answer));
   let cut;
   addMessage(conversation, answer);
@@ -1218,6 +1222,14 @@ async function reply(conversation, model, instead, from) {
   });
   try {
     await loadExtra();
+    if (answer.research === "") return await (await loadWebView()).research({
+      chat: conversation, answer, model, controller, announce, stop: () => controller.abort(),
+      changed() {
+        setPhase("writing");
+        update();
+      },
+      save: () => save(conversation),
+    });
     history = extra.withoutCalls(history);
     sizes = await contextSizes();
     await compactHistory(sizes.contextWindow(storage, model), false);
@@ -1393,6 +1405,7 @@ async function collect() {
   } catch {
     return;
   }
+  for (const c of conversations) for (const m of c.all) if (m.research && m.arriving !== undefined) found.push({ id: m.research, research: true, status: "in_progress", place: { conversation: c.id, answer: m.id } });
   const lost = found.flatMap((run) => {
     const chat = conversations.find((c) => c.id === run.place?.conversation);
     const answer = chat?.all.find((m) => m.id === run.place.answer);
@@ -1445,7 +1458,8 @@ async function reattach(run, conversation, answer) {
   try {
     await loadExtra();
     end = await (await loadReplay()).replay({
-      run, runs, work,
+      run, runs, work, announce,
+      save: () => save(conversation),
       begun() {
         if (isOpen()) render();
         else renderConversations();
@@ -1566,7 +1580,7 @@ input.addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.target.matches?.("[data-search]") || $("dialog[open], :popover-open")) return;
   if (editing) cancelEdit();
-  else if (liveHere()) liveHere().controller.abort();
+  else if (liveHere() && !researching()) liveHere().controller.abort();
   else return;
   e.preventDefault();
 });
@@ -1740,5 +1754,15 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) collect();
 });
 if (canChat) loadCatalog();
+if ("research" in form.dataset) loadWebView().then((view) => view.offer({
+  chats: () => conversations, fresh, warn, uuid,
+  add(chat, ...messages) {
+    for (const m of messages) addMessage(chat, m);
+    chat.title = titleFrom(messages[0].text);
+    conversations.unshift(chat);
+    save(chat);
+    open(chat.id);
+  },
+})).catch(() => {});
 if (historyError) showError(historyError);
 if (canChat && matchMedia("(pointer: fine)").matches) input.focus();

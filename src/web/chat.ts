@@ -16,6 +16,7 @@ import type { DefaultChoice } from "../runtime/llm.ts"
 import type { LLMView, UI } from "./core.ts"
 import type { Req, Res } from "./http.ts"
 import { installedBytes } from "./models.ts"
+import { isObject } from "../shared/guards.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
 import { hasToolServers } from "../store/tools.ts"
 import { downloading } from "./welcome.ts"
@@ -149,6 +150,14 @@ const ownToolsState = Effect.fnUntraced(function* (u: UI, r: Req) {
   return has ? "ready" : "none"
 })
 
+/** Whether the gateway holds research of this person's, which Chat then looks for a chat of. */
+const hasResearch = (u: UI, r: Req) =>
+  u
+    .api(r, "GET", "/_localbase/research", undefined, (v) =>
+      isObject(v) && Array.isArray(v["data"]) ? v["data"].length > 0 : undefined
+    )
+    .pipe(Effect.orElseSucceed(() => false))
+
 export const chat = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const p = u.caller(r)
   const got = yield* Effect.result(chatModels(u))
@@ -156,10 +165,12 @@ export const chat = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const ready = models.filter((m) => m.ready).length
   const perms = ["inference:image", "inference:video", "inference:speech"].filter((perm) => Auth.can(p, perm))
   const def = u.d.llm === undefined ? undefined : yield* u.d.llm.defaultModel(false)
+  const web = yield* webState(u, r)
   yield* u.render(r, w, "chat", {
     PermissionsJSON: perms,
     DefaultJSON: defaultChoiceJSON(def),
-    Web: yield* webState(u, r),
+    Web: web,
+    HasResearch: web === "ready" && (yield* hasResearch(u, r)),
     OwnTools: yield* ownToolsState(u, r),
     ModelsJSON: models.map(chatModelJSON),
     Ready: ready,
