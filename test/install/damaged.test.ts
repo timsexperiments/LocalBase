@@ -30,9 +30,10 @@ const newChecked = () => {
 const unreadable: Hash = (path) =>
   Effect.fail(new FileSystemError({ path, code: "EIO", message: `EIO: i/o error, read '${path}'` }))
 
-/** Reads that give these checksums; the next one fails. */
 const fullDisk: Hash = () =>
   Effect.fail(new FileSystemError({ path: ".checksums.json", code: "ENOSPC", message: "ENOSPC: no space left" }))
+
+/** Reads that give these checksums; the next one fails. */
 const reads =
   (...sums: Array<string>): Hash =>
   (path) =>
@@ -86,7 +87,7 @@ describe.each(["m.bin", "m.bin.partial"])("a full %s", (name) => {
     expect(failure?.message).not.toContain(f.dir)
     expect(failure?.message).not.toContain("another LocalBase process")
     const command = 'run "local-base models install test-model"'
-    expect(failure?.message).toContain(name === "m.bin" ? command : "Then install the model again.")
+    expect(failure?.message).toContain(name === "m.bin" ? command : "To try again, install the model again.")
     expect(reason(failure)).toBe("check_failed")
     expect(f.logged.join()).toContain(cause)
     expect([f.read(name), f.ranges]).toEqual([BODY, []])

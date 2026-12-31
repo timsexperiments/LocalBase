@@ -5,6 +5,7 @@
  * download, to a first chat. Sizes and fit are the catalog's and this machine's.
  */
 import { Effect, Result } from "effect"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
@@ -402,9 +403,12 @@ export const installOf = (u: UI, models: ReadonlyArray<Record<string, unknown>>,
 export const installRemarks = (u: UI, r: Req, spec: CatalogSpec.Spec) =>
   Effect.map(readInstall(u, r, spec.modelId), ({ v }) => {
     const dir = join(u.rootDir, "models", spec.kind)
-    // An install in a terminal can have checked the files since.
-    const verified = spec.artifacts.every((a) => isVerified(join(dir, a.filename), a, dir))
-    const failure = v.Unchecked ? !verified : v.Failed && v.Note !== "" && !v.Installed
+    // A command in a terminal can have checked or removed the files since.
+    const unverified = spec.artifacts.some((a) => {
+      const path = join(dir, a.filename)
+      return (existsSync(path) || existsSync(path + ".partial")) && !isVerified(path, a, dir)
+    })
+    const failure = v.Unchecked ? unverified : v.Failed && v.Note !== "" && !v.Installed
     return [v.Note, failure ? v.Reason : ""].filter(Boolean).join(" ")
   })
 

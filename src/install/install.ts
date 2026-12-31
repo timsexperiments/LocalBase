@@ -214,7 +214,7 @@ const checkError = (a: Artifact, path: string, cause: FileSystemError | LockTime
 /** How to repeat a check that didn't finish. A full-size file counts as installed, so no page offers it. */
 const retry = (run: Run, path: string) =>
   path.endsWith(".partial")
-    ? "Then install the model again."
+    ? "To try again, install the model again."
     : `To try again, run "local-base models install ${run.spec.modelId}".`
 
 /** Fails with an IntegrityError for a damaged file, and anything else for one that couldn't be checked. */

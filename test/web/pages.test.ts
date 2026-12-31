@@ -420,6 +420,13 @@ describe("models", () => {
       ["Last install", UNCHECKED.detail]
     ],
     [
+      "leaves out that a file could not be checked once it is gone",
+      { ...bare, api: { "/_localbase/model-management": finished(UNCHECKED) } },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["/app/models/get/install"],
+      ["Last install", UNCHECKED.detail]
+    ],
+    [
       "says why a file is gone when its new download failed before it began",
       {
         ...bare,
