@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Installing catalog models, and `models provision`: one model planned, installed and selected for a task. */
-import { Effect } from "effect"
+import { Effect, Layer, Logger } from "effect"
 import { type Ctx, inputf, ReasonedError } from "../cli/cli.ts"
 import { InstallFailed } from "../install/byid.ts"
 import type { Event as InstallEvent } from "../install/install.ts"
@@ -11,6 +11,7 @@ import * as Provision from "../library/provision.ts"
 import { planTask, TASKS, UnsuitableModelError } from "../library/taskPlan.ts"
 import { GIB } from "../memory/estimate.ts"
 import { Manager } from "../service/manager.ts"
+import { gatewayLogLayer } from "../obs/Telemetry.ts"
 import { probeModel } from "../instance/smoke.ts"
 import { verifiedOwnerState } from "../service/status.ts"
 import { whileWaiting } from "../shared/waiting.ts"
@@ -32,6 +33,8 @@ const progressReporter = (c: Ctx): ((ev: InstallEvent) => void) => {
       }
     } else if (ev.kind === "verification-started") {
       c.info`Verifying checksum for ${ev.filename}...`
+    } else if (ev.kind === "note") {
+      c.error`${ev.note}`
     }
   }
 }
@@ -47,9 +50,16 @@ const modelRoot = (e: Env): Provision.ModelRoot => ({
   config: e.config
 })
 
+/** The root's event log, so that nothing an install logs lands in a command's output. An install goes on without it. */
+const eventLog = (e: Env) =>
+  gatewayLogLayer(e.root.logsDir, { eventsToStderr: false, correlate: false }).pipe(Layer.catch(() => Logger.layer([])))
+
 /** Installs one catalog model, showing its progress, and returns its path. */
 export const installModel = (c: Ctx, e: Env, id: string) =>
-  Provision.installModel(modelRoot(e), id, progressReporter(c)).pipe(Effect.mapError(withInstallReason))
+  Provision.installModel(modelRoot(e), id, progressReporter(c)).pipe(
+    Effect.provide(eventLog(e)),
+    Effect.mapError(withInstallReason)
+  )
 
 export const taskOptions = [
   { name: "task", value: "<task>", help: "Read-only plan for " + Object.keys(TASKS).join(", ") },
@@ -138,7 +148,9 @@ const provisionPlanned = (c: Ctx, rootDir: string, plan: Provision.Provision) =>
     "provision model",
     Effect.gen(function* () {
       const e = yield* openEnv(rootDir, c.stderr)
-      const { path, selected } = yield* Provision.provisionModel(modelRoot(e), plan, progressReporter(c))
+      const { path, selected } = yield* Provision.provisionModel(modelRoot(e), plan, progressReporter(c)).pipe(
+        Effect.provide(eventLog(e))
+      )
       yield* e.audit.change("models", "install", "model", plan.modelId)
       yield* save(e, yield* selected)
       yield* e.audit.change("models", "provision", "model", plan.modelId)

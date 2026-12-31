@@ -53,6 +53,7 @@
   {{else}}
   <p class="text-sm" role="status">{{if .Failed}}{{.Reason}}{{else}}Download not finished.{{end}}{{if .Kept}} The downloaded part is kept.{{end}}</p>
   {{end}}
+  {{with .Note}}<p class="text-sm wrap-anywhere">{{.}}</p>{{end}}
   {{with .Failure}}<p class="notice notice-error" role="alert">{{.}}</p>{{end}}
   {{if .CanManage}}
   <form method="post" class="flex flex-wrap items-start gap-2" hx-post="/app/models/download" hx-target="closest section" hx-swap="outerHTML" hx-sync="closest section:replace" hx-disabled-elt="find button">

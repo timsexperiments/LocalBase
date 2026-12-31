@@ -8,6 +8,7 @@ A failed install says why. `local-base models install` prints `Reason: …` afte
 | `timeout` | A deadline or client timeout, HTTP 408 or 504 | Retry |
 | `disk_full` | The free-space check, or the disk filled while writing | Free up space under the data directory |
 | `checksum_mismatch` | Wrong hash or size, or a `Content-Length` that disagrees with the catalog, such as an HTML page answered with 200 | Retry. If it repeats, check for a proxy or captive portal, then report it |
+| `check_failed` | A file that is already here couldn't be read, or the record of checked files couldn't be locked or written. The file is kept | Close other LocalBase commands and retry. If reading fails again, check the disk |
 | `gated_or_auth_required` | HTTP 401 or 403 | Accept the model's terms at its source and set a token: `HF_TOKEN`, or an auth profile for a private host |
 | `not_found` | HTTP 404 or 410 | The file moved. Update your catalog, or report it for a built-in model |
 | `interrupted` | Cancelled, or the gateway stopped | Install again |

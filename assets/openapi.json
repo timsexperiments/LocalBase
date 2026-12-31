@@ -6984,7 +6984,8 @@
           "detail": {"type": "string"},
           "downloadedBytes": {"type": ["integer", "null"]},
           "totalBytes": {"type": ["integer", "null"]},
-          "freedBytes": {"type": "integer", "description": "What deleting the files freed. Only for `remove`."}
+          "freedBytes": {"type": "integer", "description": "What deleting the files freed. Only for `remove`."},
+          "note": {"type": "string", "description": "What an install found wrong with a file that was already here, such as a damaged one that is downloaded again. Left out when there is nothing to say."}
         },
         "required": ["action", "state", "detail", "downloadedBytes", "totalBytes"]
       },

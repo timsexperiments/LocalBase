@@ -5,18 +5,18 @@ import { Cause, Context, Duration, Effect, Semaphore } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { type Client, makeClient, newClient } from "../acquire/client.ts"
-import { download, removeQuietly, sha256File, sizeOf, type Writer } from "../acquire/download.ts"
+import { download, IntegrityError, removeQuietly, sha256File, sizeOf, type Writer } from "../acquire/download.ts"
 import { Budget, FREE_SPACE_RESERVE, freeBytes } from "../acquire/limits.ts"
 import { origin, redactorFor } from "../acquire/profiles.ts"
 import { bytesToCome, downloadUrl } from "../catalog/download.ts"
 import { type Artifact, primary, type SpecFields } from "../catalog/spec.ts"
 import { bytesText } from "../memory/gib.ts"
 import { hfEndpoint, hfToken as resolveHfToken } from "../hub/settings.ts"
-import { checkOwnedRegular, FileSystemError } from "../safefile/safefile.ts"
+import { checkOwnedRegular, FileSystemError, UnsafeFileError } from "../safefile/safefile.ts"
 import { errorText } from "../shared/errors.ts"
-import { printableASCII, quoted } from "../termsafe/termsafe.ts"
-import { type Hash, recordPublished, verifyWith } from "./checksums.ts"
-import { DiskSpaceError, InstallError, InterruptedError, MessageError } from "./reason.ts"
+import { printable, printableASCII, quoted } from "../termsafe/termsafe.ts"
+import { type Hash, readsDiffered, recordPublished, verifyWith } from "./checksums.ts"
+import { CheckError, DiskSpaceError, InstallError, InterruptedError, MessageError } from "./reason.ts"
 
 export { freeBytes, sha256File, type Writer }
 export { type Hash, isVerified, verify, verifyWith, withCacheLock } from "./checksums.ts"
@@ -25,7 +25,7 @@ export type Fetch = (input: string | URL | Request, init?: RequestInit) => Promi
 
 /** Install progress. Fields a kind doesn't use hold "" or 0. */
 export interface Event {
-  /** started | download-progress | verification-started | verification-completed | completed | failed */
+  /** started | download-progress | verification-started | verification-completed | note | completed | failed */
   readonly kind: string
   readonly modelId: string
   readonly artifactCount: number
@@ -34,10 +34,12 @@ export interface Event {
   readonly downloaded: number
   readonly total: number
   readonly percent: number
-  /** cached-identity | sha256 */
+  /** cached-identity | sha256 | second-read */
   readonly verification: string
   /** preparing | downloading | verifying | publishing (failed) */
   readonly phase: string
+  /** A sentence the person must see (note). It names no path. */
+  readonly note: string
   readonly err: unknown
 }
 
@@ -50,6 +52,7 @@ const event = (fields: Partial<Event> & Pick<Event, "kind" | "modelId">): Event 
   percent: 0,
   verification: "",
   phase: "",
+  note: "",
   err: undefined,
   ...fields
 })
@@ -190,11 +193,32 @@ const eventFields = (run: Run, a: Artifact, index: number) => ({
   artifactCount: run.spec.artifacts.length
 })
 
+/** Why a check that didn't finish failed. The cause can name paths, so it is only logged. */
+const checkError = (a: Artifact, path: string, cause: FileSystemError | InstallError) => {
+  let why = "the record of checked files can't be locked. Another LocalBase process may be using it"
+  if (cause instanceof FileSystemError) {
+    const what = cause.path === path ? "reading it failed" : "the record of checked files can't be written"
+    why = `${what} (${cause.code})`
+  }
+  return new CheckError({ message: `Could not check ${printable(a.filename)}: ${why}. The file is kept.`, cause })
+}
+
+/** Fails with an IntegrityError for a damaged file, and anything else for one that couldn't be checked. */
 const verifyArtifact = Effect.fnUntraced(function* (run: Run, a: Artifact, index: number, path: string) {
   run.phase = "verifying"
   const fields = eventFields(run, a, index)
   run.report(event({ ...fields, kind: "verification-started" }))
-  const verification = yield* verifyWith(path, a, run.dir, run.options.hash)
+  const verification = yield* verifyWith(path, a, run.dir, run.options.hash).pipe(
+    Effect.mapError((e) => (e instanceof IntegrityError || e instanceof UnsafeFileError ? e : checkError(a, path, e))),
+    Effect.tapError((e) => {
+      const [log, error] =
+        e instanceof IntegrityError
+          ? [Effect.logWarning("A model file failed its check."), e.message]
+          : [Effect.logError("A model file could not be checked."), errorText(e instanceof CheckError ? e.cause : e)]
+      return log.pipe(Effect.annotateLogs({ event: "models.check-failed", model_id: run.spec.modelId, error }))
+    })
+  )
+  if (verification === "second-read") run.report(event({ ...fields, kind: "note", note: readsDiffered(a) }))
   run.report(event({ ...fields, kind: "verification-completed", verification }))
 })
 
@@ -204,6 +228,21 @@ const publish = Effect.fnUntraced(function* (run: Run, a: Artifact, partial: str
   run.options.beforeRecord?.()
   yield* recordPublished(out, a, run.dir)
 })
+
+/** What is wrong with the file at path; undefined when it is the artifact. One that can't be checked fails. */
+const damageOf = (run: Run, a: Artifact, index: number, path: string) =>
+  verifyArtifact(run, a, index, path).pipe(
+    Effect.as(undefined),
+    Effect.catchTag("IntegrityError", (e) => Effect.succeed(e))
+  )
+
+/** Deletes a damaged file and says that the download starts again. */
+const discard = (run: Run, a: Artifact, index: number, path: string, damage: IntegrityError) => {
+  run.phase = "preparing"
+  removeQuietly(path)
+  const note = `${printable(a.filename)} is damaged or an older version, so LocalBase downloads it again: ${damage.why}.`
+  run.report(event({ ...eventFields(run, a, index), kind: "note", note }))
+}
 
 /**
  * Deals with a file already at out. True when it verifies; otherwise it is gone, a short one having
@@ -221,18 +260,14 @@ const keepExisting = Effect.fnUntraced(function* (run: Run, a: Artifact, index: 
     } else removeQuietly(out)
     return false
   }
-  const ok = yield* Effect.match(verifyArtifact(run, a, index, out), {
-    onFailure: () => false,
-    onSuccess: () => true
-  })
-  if (ok) return true
+  const damage = yield* damageOf(run, a, index, out)
+  if (damage === undefined) return true
   if (run.remaining !== undefined && a.expectedSizeBytes > run.remaining) {
     return yield* new InstallError({
-      message: "Existing model failed verification. Replacement exceeds the weight budget."
+      message: `Existing model failed verification: ${damage.why}. Replacement exceeds the weight budget.`
     })
   }
-  run.phase = "preparing"
-  removeQuietly(out)
+  discard(run, a, index, out, damage)
   removeQuietly(partial)
   return false
 })
@@ -246,15 +281,10 @@ const installArtifact = Effect.fnUntraced(function* (run: Run, a: Artifact, inde
   // points at and then published as the model.
   yield* checkOwnedRegular(partial)
   const p = sizeOf(partial)
-  if (p !== undefined && p > a.expectedSizeBytes) removeQuietly(partial)
-  else if (p === a.expectedSizeBytes) {
-    const ok = yield* Effect.match(verifyArtifact(run, a, index, partial), {
-      onFailure: () => false,
-      onSuccess: () => true
-    })
-    if (ok) return yield* publish(run, a, partial, out)
-    run.phase = "preparing"
-    removeQuietly(partial)
+  if (p !== undefined && p >= a.expectedSizeBytes) {
+    const damage = yield* damageOf(run, a, index, partial)
+    if (damage === undefined) return yield* publish(run, a, partial, out)
+    discard(run, a, index, partial, damage)
   }
   if (run.remaining !== undefined) {
     if (a.expectedSizeBytes > run.remaining) {
@@ -265,7 +295,9 @@ const installArtifact = Effect.fnUntraced(function* (run: Run, a: Artifact, inde
     run.remaining -= a.expectedSizeBytes
   }
   yield* downloadArtifact(run, a, index, partial)
-  yield* verifyArtifact(run, a, index, partial).pipe(Effect.tapError(() => Effect.sync(() => removeQuietly(partial))))
+  yield* verifyArtifact(run, a, index, partial).pipe(
+    Effect.tapErrorTag("IntegrityError", () => Effect.sync(() => removeQuietly(partial)))
+  )
   yield* publish(run, a, partial, out)
 })
 

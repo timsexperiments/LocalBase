@@ -12,6 +12,7 @@ import { pendingNextLoad } from "../../../src/gateway/admin/models/placement.ts"
 import type { ManagementOptions } from "../../../src/library/management.ts"
 import * as Install from "../../../src/install/install.ts"
 import { HTTPStatusError } from "../../../src/install/reason.ts"
+import { FileSystemError } from "../../../src/safefile/safefile.ts"
 import { acquireOperation } from "../../../src/lease/lease.ts"
 import type { Request } from "../../../src/placement/placement.ts"
 import { BusyError } from "../../../src/runtime/errors.ts"
@@ -246,6 +247,7 @@ const held = () => {
         percent: 0,
         verification: "",
         phase: "downloading",
+        note: "",
         err: undefined
       })
       yield* Deferred.await(release)
@@ -399,6 +401,37 @@ describe("an install", () => {
       expect(operation.detail.includes("The downloaded part is kept")).toBe(continues)
     }
     expect(recorded(g)[OTHER].error.reason).toBe("gated_or_auth_required")
+  })
+
+  test("says what is wrong with a file that is already here, and names no path", async () => {
+    let hash: Install.Hash = () => Effect.succeed("0".repeat(64))
+    const { g, idle } = await downloading((spec, dir, o) =>
+      Install.model(spec, dir, { ...o, hash, fetch: async () => new Response(null, { status: 404 }) })
+    )
+    const weights = g.cat.byId(OTHER)!.artifacts[0]!
+    fs.mkdirSync(g.root.modelsDir("llm"), { recursive: true, mode: 0o700 })
+    installSparse(g.root.modelsDir("llm"), g.cat.byId(OTHER)!)
+    const failed = async () => {
+      await manage(g, [act("install"), "202"])
+      await idle()
+      const { operation } = await entry(g)
+      expect(JSON.stringify(operation)).not.toContain(g.root.dir)
+      return operation
+    }
+    hash = (path) => Effect.fail(new FileSystemError({ path, code: "EIO", message: `EIO: read '${path}'` }))
+    expect(await failed()).toMatchObject({
+      state: "failed",
+      detail: `Could not check ${weights.filename}: reading it failed (EIO). The file is kept.`,
+      error: { reason: "check_failed" }
+    })
+    expect(fs.existsSync(file(g, OTHER))).toBe(true)
+
+    hash = () => Effect.succeed("0".repeat(64))
+    const { note, error } = await failed()
+    expect(error).toEqual({ reason: "not_found" })
+    for (const said of [weights.filename, "downloads it again", weights.sha256, "0".repeat(64)])
+      expect(note).toContain(said)
+    expect(recorded(g)[OTHER].note).toBe(note)
   })
 
   test("is interrupted by a shutdown, whether or not the gateway had time to say so", async () => {

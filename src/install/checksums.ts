@@ -169,10 +169,17 @@ export const recordPublished = (path: string, a: Artifact, dir: string): Effect.
     })
   ).pipe(Effect.ignore)
 
+/** What a person is told when only the second read of a file was right. */
+export const readsDiffered = (a: Artifact): string =>
+  `LocalBase read ${printable(a.filename)} twice and got two different results. The second was right, so the file is kept. This can be a sign of faulty memory, a faulty processor or a faulty disk in this computer.`
+
 /**
  * Checks a file's size and sha256 against the catalog. A file whose identity (size, times, device,
  * inode) matches a previous verification is trusted without rehashing ("cached-identity"). ctime is
  * part of it, since it is what notices a rewrite that restores size, inode and mtime.
+ *
+ * A wrong hash is read once more before the file counts as damaged, because the fault can be in the
+ * reading. The answer is then "second-read".
  */
 export const verifyWith = Effect.fn("install.verify")(function* (
   path: string,
@@ -183,23 +190,32 @@ export const verifyWith = Effect.fn("install.verify")(function* (
   const id = yield* identity(path)
   if (id.size !== a.expectedSizeBytes) {
     return yield* new IntegrityError({
-      message: `Size mismatch for ${printable(a.filename)}: expected ${a.expectedSizeBytes} bytes, got ${id.size} bytes.`
+      message: `Size mismatch for ${printable(a.filename)}: expected ${a.expectedSizeBytes} bytes, got ${id.size} bytes.`,
+      why: `it should be ${a.expectedSizeBytes} bytes, but is ${id.size}`
     })
   }
   const cached = entryOf(readCache(dir), a)
   if (cached !== undefined && matches(cached.file, id, UNCHANGED)) return "cached-identity"
   const digest = a.sha256.toLowerCase()
-  const actual = yield* hash(path)
+  const first = yield* hash(path)
+  const actual = first === digest ? first : yield* hash(path)
   if (actual !== digest) {
+    const got = actual === first ? actual : `${first}, then ${actual} on a second read`
     return yield* new IntegrityError({
-      message: `Checksum mismatch for ${printable(a.filename)}!\n  Expected: ${printable(digest)}\n  Got:      ${actual}\n  File may be corrupted or tampered with. Delete it and retry.`
+      message: `Checksum mismatch for ${printable(a.filename)}!\n  Expected: ${printable(digest)}\n  Got:      ${got}\n  File may be corrupted or tampered with. Delete it and retry.`,
+      why: `its checksum should be ${printable(digest)}, but is ${got}`
     })
+  }
+  if (first !== digest) {
+    yield* Effect.logWarning(readsDiffered(a)).pipe(
+      Effect.annotateLogs({ event: "models.reads-differed", expected: digest, first_read: first })
+    )
   }
   yield* withCacheLock(
     dir,
     Effect.suspend(() => putEntry(dir, readCache(dir), a, id))
   )
-  return "sha256"
+  return first === digest ? "sha256" : "second-read"
 })
 
 /** Whether a file is still what it was when it last verified, so an install keeps it without hashing or writing it. */

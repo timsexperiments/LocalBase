@@ -27,7 +27,11 @@ export class HTTPStatusError extends Data.TaggedError("HTTPStatusError")<{
 }
 
 /** The bytes cannot be the expected file. */
-export class IntegrityError extends Data.TaggedError("IntegrityError")<{ readonly message: string }> {
+export class IntegrityError extends Data.TaggedError("IntegrityError")<{
+  readonly message: string
+  /** What is wrong with a file on disk, as the rest of a sentence. */
+  readonly why?: string
+}> {
   /** Lets the CLI keep the message's line breaks; values in it are escaped where it's built. */
   get err(): TextError {
     return new TextError({ text: this.message })

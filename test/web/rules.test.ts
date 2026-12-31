@@ -146,6 +146,10 @@ describe("first run", () => {
   ])("a download that stopped with %p and %d bytes free", (detail, free, want) => {
     expect(installFailure(detail, 3e9, free)).toContain(want)
   })
+
+  test("a file that could not be checked is not blamed on the disk space or the connection", () => {
+    expect(installFailure("Could not check m.gguf.", 3e9, 0, "check_failed")).toBe("Could not check m.gguf.")
+  })
 })
 
 describe("forecasts", () => {

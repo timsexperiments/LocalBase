@@ -189,6 +189,8 @@ const installState = (state: string) => ({
   ]
 })
 const INSTALLING = installState("running")
+const NOTE = "m.gguf is damaged or an older version, so LocalBase downloads it again."
+const REPLACING = { models: INSTALLING.models.map((m) => ({ ...m, operation: { ...m.operation, note: NOTE } })) }
 const CANCELLED = installState("cancelled")
 const DECIDER = "clef-flash-q4_k_m"
 const IMAGE = "dreamshaper-8-lcm"
@@ -380,6 +382,12 @@ describe("models", () => {
       path,
       ["Download not finished.", "2.0 GB downloaded", `value="resume"`, `value="discard"`],
       [`hx-get="/app/models/download`]
+    ]),
+    ...["/app/models", `/app/welcome/getting?model=${CHAT_MODEL}`].map((path): State => [
+      `says why a file is downloaded again on ${path}`,
+      { ...bare, api: { "/_localbase/model-management": REPLACING } },
+      path,
+      [NOTE]
     ]),
     [
       "shows a reader a download, and no way to stop it",

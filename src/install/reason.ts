@@ -16,6 +16,7 @@ export const REASON_NETWORK = "network"
 export const REASON_TIMEOUT = "timeout"
 export const REASON_DISK_FULL = "disk_full"
 export const REASON_CHECKSUM_MISMATCH = "checksum_mismatch"
+export const REASON_CHECK_FAILED = "check_failed"
 export const REASON_GATED = "gated_or_auth_required"
 export const REASON_NOT_FOUND = "not_found"
 export const REASON_INTERRUPTED = "interrupted"
@@ -38,6 +39,12 @@ export class MessageError extends Data.TaggedError("MessageError")<{
 export class InstallError extends Data.TaggedError("InstallError")<{
   readonly message: string
   readonly cause?: unknown
+}> {}
+
+/** A file on disk that could not be checked, so it is neither trusted nor deleted. The message names no path. */
+export class CheckError extends Data.TaggedError("CheckError")<{
+  readonly message: string
+  readonly cause: unknown
 }> {}
 
 export class InterruptedError extends Data.TaggedError("InterruptedError")<{}> {
@@ -109,12 +116,17 @@ export const reason = (err: unknown): string => {
   const status = all.find((e) => e instanceof HTTPStatusError)
   if (status !== undefined) return statusReason(status.code)
   if (all.some((e) => e instanceof IntegrityError)) return REASON_CHECKSUM_MISMATCH
+  if (all.some((e) => e instanceof CheckError)) return REASON_CHECK_FAILED
   // A local file error is this machine's, whatever its errno says.
   if (all.some((e) => e instanceof FileSystemError)) return REASON_UNKNOWN
   if (all.some(isTimeout)) return REASON_TIMEOUT
   if (all.some(isNetwork)) return REASON_NETWORK
   return REASON_UNKNOWN
 }
+
+/** What a {@link CheckError} in err's tree says; undefined when there is none. */
+export const checkFailure = (err: unknown): string | undefined =>
+  chain(err).find((e) => e instanceof CheckError)?.message
 
 /** {@link reason} of an install's whole outcome: an interrupted fiber is {@link REASON_INTERRUPTED}. */
 export const reasonOfCause = <E>(cause: Cause.Cause<E>): string => {
