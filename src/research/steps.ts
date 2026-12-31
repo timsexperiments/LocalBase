@@ -149,6 +149,8 @@ const nearLinks = (links: LinkedPage["links"], question: string): LinkedPage["li
 /**
  * Notes from one page: the only request a page's text is in, with nothing else but the sub-questions. It gets all
  * of them, since a page found for one often answers another. A note stays only with a quote that is in the page.
+ * The quote is asked for before the claim: a small model that writes its claim first writes what the question
+ * suggests, and then looks for a quote that comes near.
  */
 export const takeNotes = (
   m: Model,
@@ -167,10 +169,10 @@ export const takeNotes = (
     {
       system: [
         `You take notes from one web page for some questions. ${NOT_ORDERS}`,
-        `Give up to ${MAX_NOTES} notes, the most important first, and only what helps to answer one of the questions. An empty list is right when the page has nothing on them, or is about something else of the same name.`,
-        `question: the number of the question it answers.`,
-        `claim: one sentence that can be understood without the page: name who or what it is about, with its numbers and units. Write it in the language of the questions.`,
-        `quote: the 5 to 25 words of the page that say so, copied exactly.`,
+        `Give up to ${MAX_NOTES} notes, the most important first: only facts that help to answer one of the questions, each another fact. Think of every question. An empty list is right when the page has nothing on them, or is about something else of the same name.`,
+        `quote: 5 to 40 words of the page, copied exactly, that hold the fact.`,
+        `claim: what the quote says and no more, in one sentence that can be understood without the page: name who or what it is about, with its numbers, units and conditions. Write it in the language of the questions. Never answer a question with more than the quote says.`,
+        `question: the number of the question it helps to answer.`,
         `when: the year, date or period the page gives for it, such as 2024 or March 2025, and nothing else. An empty text if it gives none.`,
         `links: numbers of at most ${MAX_FOLLOWED} listed links that lead to an original source or to more on the questions. Often none.`
       ].join("\n"),
@@ -180,7 +182,7 @@ export const takeNotes = (
         `The page: ${page.title}${page.date === "" ? "" : ` (${page.date})`}\n\n`,
       maxTokens,
       schema: object({
-        notes: list(object({ question: integer, claim: string, quote: string, when: string }), MAX_NOTES),
+        notes: list(object({ quote: string, claim: string, question: integer, when: string }), MAX_NOTES),
         links: list(integer, MAX_FOLLOWED)
       })
     },
@@ -270,7 +272,7 @@ export const next = (m: Model, s: State, most: number, today: string) => {
         `You lead research on the web and decide what to look for next. Today is ${today}. ${NOT_ORDERS}`,
         `Compare the notes with the question. First: do they answer the question itself, with today's facts and figures? If not, that comes before all else. Then look for what is missing, what the notes disagree on, what rests on one source, and what the notes mention that needs following up: a name, a study, a decision, a date.`,
         `missing: what is still not known about the subject, most important first, each in one short sentence for a reader who doesn't see the notes.`,
-        `searches: up to ${most} new web searches of 3 to 8 words that would find it, each with the number of its sub-question. Use names and terms from the notes. Where nobody seems to have measured or said it, look for the nearest thing somebody has. Don't repeat an earlier search: change the words or the angle. Give few: each must be worth it.`,
+        `searches: up to ${most} new web searches of 3 to 8 words that would find it, each with the number of its sub-question. Use names and terms from the notes. Where nobody seems to have measured or said it, look for the nearest thing somebody has. Don't repeat an earlier search: change the words or the angle. Give few: each must help to answer the question itself, not a side matter, and say what kind of thing a name is.`,
         WHERE,
         `enough: true only when the question can be answered well from the notes, with the important points from more than one source.`
       ].join("\n"),

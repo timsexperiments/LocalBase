@@ -359,6 +359,24 @@ test("a page two addresses lead to is read once", async () => {
   expect(t.s.sources).toHaveLength(1)
 })
 
+test("a page that another address led to first isn't read again when it is found itself", async () => {
+  const t = setup({
+    results: (words) => [words === "one" ? site(2) : site(1)],
+    web: { [site(1)]: page(1), [site(2)]: { ...page(1), to: site(1) } },
+    limits: { fetchedAtOnce: 1 }
+  })
+  await t.all()
+  expect(t.s.sources).toHaveLength(1)
+  expect(t.read).toEqual([site(2)])
+})
+
+test("notes are asked for with the quote before the claim", async () => {
+  const t = setup()
+  await t.all()
+  const { schema } = t.jobs("notes")[0]! as { schema?: any }
+  expect(Object.keys(schema.properties.notes.items.properties).slice(0, 2)).toEqual(["quote", "claim"])
+})
+
 test("a model that gives nothing usable still leaves a report of nothing invented", async () => {
   const nonsense = () => "I can't do that."
   const t = setup({

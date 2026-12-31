@@ -143,7 +143,7 @@ const look = (s: State, w: World) =>
         }
         const page = got.success
         const key = pageKey(page.url)
-        if (key !== pageKey(c.url) && (readKeys.has(key) || seen.has(key))) {
+        if (readKeys.has(key)) {
           yield* step(0, "This is a page that was found already.")
           return false
         }
@@ -206,7 +206,9 @@ const look = (s: State, w: World) =>
           for (let i = 0; i < queue.length && batch.length < size;) {
             const c = queue[i]!
             const site = siteOf(c.url)
-            if ((perSite.get(site) ?? 0) >= limits.perSite || (level.get(site) ?? 0) >= SITE_PER_LEVEL) {
+            // Another address may have led to it.
+            const known = readKeys.has(pageKey(c.url))
+            if (known || (perSite.get(site) ?? 0) >= limits.perSite || (level.get(site) ?? 0) >= SITE_PER_LEVEL) {
               queue.splice(i, 1)
               continue
             }

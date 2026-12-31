@@ -161,6 +161,7 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
     const known = DATED.includes(key) ? day(given) : ""
     if (known !== "" && !dates.has(key)) dates.set(key, known)
   }
+  const times = new Set<string>()
   let title = ""
   let base = ""
   // The link being read, and where its words start in out.
@@ -243,7 +244,7 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
     } else if (name === "meta") {
       const a = attributes(tag)
       dated((a.get("property") ?? a.get("name") ?? a.get("itemprop") ?? "").toLowerCase(), a.get("content") ?? "")
-    } else if (name === "time") dated("time", attributes(tag).get("datetime") ?? "")
+    } else if (name === "time") times.add(day(attributes(tag).get("datetime") ?? ""))
     else if (name === "base" && base === "") base = attributes(tag).get("href") ?? ""
     if (name === "li") say("\n- ")
     else if (/^h[1-6]$/.test(name)) say("\n\n" + "#".repeat(Number(name[1])) + " ")
@@ -251,6 +252,9 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
     else if (BLOCK.has(name)) say("\n")
   }
   endLink()
+  // Several times are those of events or other articles, and don't say which is the page's.
+  times.delete("")
+  if (times.size === 1) dated("time", [...times][0]!)
   return {
     title: plainLine(decodeEntities(title), 300),
     text: tidy(decodeEntities(out.join(""))),

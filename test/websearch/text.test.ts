@@ -125,6 +125,7 @@ test.each([
     "2023-09-10"
   ],
   ['<time datetime="2022-11-12T08:00">last week</time>', "2022-11-12"],
+  ['<time datetime="1995-02-06">first</time><time datetime="2026-11-09">last</time>', ""],
   ['<meta name="date" content="2024-13-45">', ""],
   ['<meta name="date" content="last spring">', ""],
   ["<p>12 May 2021</p>", ""]
