@@ -156,7 +156,7 @@ test("a research plans, searches, reads and writes", async () => {
   expect(t.s.report).toBe(
     [
       "The answer [1].",
-      "**How sure this is:** Sure. They agree. It rests on 3 pages from 3 independent sites.",
+      "**How sure this is:** Fairly sure. They agree. It rests on 3 pages from 3 independent sites.",
       "## Findings",
       "### First part?",
       "It is so [1][3].",

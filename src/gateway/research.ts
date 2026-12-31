@@ -426,7 +426,6 @@ export class Research {
         })
         return ApiError.json(200, { object: "list", data }, NO_STORE)
       }
-      if (!(yield* this.o.holds("inference:chat"))) return yield* yield* ApiError.forbiddenHere
       const given = yield* readNew
       const question = visible(given.question).trim()
       if (question === "" || question.length > MAX_QUESTION)
@@ -435,6 +434,7 @@ export class Research {
         return yield* ApiError.badRequest("Name the model that does the research.", "model")
       if (given.first_source < 0 || given.first_source > 9000)
         return yield* ApiError.badRequest("The first source’s number is 1 to 9000.", "first_source")
+      if (!(yield* this.o.holds("inference:chat"))) return yield* yield* ApiError.forbiddenHere
       if ((yield* this.address) === "")
         return yield* refuse(409, "web_search_not_configured", "Web search isn’t set up on this LocalBase.")
       if (this.closing) return yield* ApiError.serviceUnavailable("Gateway")

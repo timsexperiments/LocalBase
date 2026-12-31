@@ -91,13 +91,13 @@ export const write = (m: Model, s: State, p: Pieces, today: string, changed: Eff
         {
           system: [
             `You compare the findings of a research report and draw conclusions. Today is ${today}.`,
+            `disagree: first go through the figures and claims on the same thing. Where sources give different ones, point different ways or measure different things, say so, each in one or two sentences: who says what, with source numbers, what explains it, and which is better backed. An empty list when they don't.`,
             `together: 1 or 2 paragraphs, 200 words at most, on what the findings mean together for the question: how the options or views compare, what causes or explains what, what weighs most, what follows. Don't repeat the findings one after another.`,
-            `disagree: where sources contradict each other or measure different things, each in one or two sentences: who says what, with source numbers, and which is better backed. An empty list when they don't.`,
             ...RULES
           ].join("\n"),
           user: `The question: ${s.question}\n\nThe findings:\n`,
           maxTokens: 1000,
-          schema: object({ together: string, disagree: list(string, 4) })
+          schema: object({ disagree: list(string, 4), together: string })
         },
         found,
         (o) => (words(o["together"]) === "" ? undefined : o)
@@ -150,10 +150,10 @@ const section = (s: State, p: Pieces, at: number): string =>
     .join("\n")
 
 /** What code can tell of how well backed an answer is: a model says "sure" on one source. */
-const sureness = (s: State, given: Sure | undefined): Sure | undefined => {
+const sureness = (s: State, given: Sure | undefined, disagree: boolean): Sure | undefined => {
   const sites = independent(s).size
   if (sites <= 1) return "low"
-  return given === "high" && sites < 3 ? "medium" : given
+  return given === "high" && (sites < 3 || disagree) ? "medium" : given
 }
 
 export const compose = (s: State, p: Pieces): string => {
@@ -171,7 +171,7 @@ export const compose = (s: State, p: Pieces): string => {
         : "No page was read."
     return ["No answer was found. " + why, ...gaps].join("\n\n")
   }
-  const sure = sureness(s, p.sure)
+  const sure = sureness(s, p.sure, p.disagree.length > 0)
   const sites = independent(s).size
   const backing = `${s.sources.length === 1 ? "1 page" : `${s.sources.length} pages`} from ${sites === 1 ? "1 independent site" : `${sites} independent sites`}`
   return [

@@ -38,7 +38,7 @@ export const plan = (m: Model, question: string, chat: string, today: string, mo
       system: [
         `You plan research on the web. Today is ${today}.`,
         `Write the person's question so that it can be understood without the chat. Keep every detail and add none.`,
-        `Then split it into 2 to ${most} sub-questions that together answer it. Each covers something different: what is needed to compare, to judge and to conclude, and what speaks against the obvious answer. A simple question needs only 2.`,
+        `Then split it into 2 to ${most} sub-questions that together answer it. Each covers something different: what is needed to compare, to judge and to conclude, and what speaks against the obvious answer. A simple question needs only 2. Write each as a whole question, not as search words.`,
         `Give each sub-question 1 or 2 web searches of 3 to 8 words, as somebody would type them, with the names that matter. Add a year only when it matters.`,
         `Write in the language of the question.`
       ].join("\n"),
