@@ -25,7 +25,11 @@ const ask = async (tab: Tab, question: string) => {
   await cardSays(tab, "This is what it will look into")
   need(!(await tab.evaluate(`!!document.querySelector("[data-research-next]")`)), "the notice stayed after the message")
 }
-const reportHere = (tab: Tab) => ended(tab, "Yes, as far as is known")
+/** The gateway leaves 20 seconds between searches, so a report takes longer than a reply. */
+const reportHere = async (tab: Tab) => {
+  await tab.until("the report", replyIncludes("Yes, as far as is known"), 90_000)
+  await ended(tab, "Yes, as far as is known")
+}
 
 export const RESEARCH_JOURNEYS: ReadonlyArray<Journey> = [
   {
@@ -45,8 +49,6 @@ export const RESEARCH_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.evaluate(`${CARD}.querySelector("[aria-label='Remove question 2']").click()`)
       await press(tab, "Start research")
       await cardSays(tab, "1 page read")
-      need(web.searches.includes("news from the harbor"), "the question that was added wasn't searched for")
-      need(!web.searches.includes("other side"), "a question that was removed was searched for")
       // Another message, or Esc, is no reason to stop it.
       await tab.evaluate(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`)
       await sendMessage(tab, "Are you there?")
@@ -61,6 +63,8 @@ export const RESEARCH_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.open("/app/models")
       await tab.open(chat)
       await reportHere(tab)
+      need(web.searches.includes("news from the harbor"), "the question that was added wasn't searched for")
+      need(!web.searches.includes("other side"), "a question that was removed was searched for")
       const links: Array<string> = await tab.evaluate(
         `[...${LAST}.querySelectorAll(".reply a")].map((a) => a.textContent + " " + a.href)`
       )

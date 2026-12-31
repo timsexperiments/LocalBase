@@ -25,7 +25,7 @@ import type { Store } from "../store/handle.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
 import { webError, type WebSearchError } from "../websearch/errors.ts"
 import { type LinkedPage, readLinkedPage } from "../websearch/page.ts"
-import { type Found, search } from "../websearch/searxng.ts"
+import { type Found, KINDS, search } from "../websearch/searxng.ts"
 import { plainLine, visible } from "../websearch/text.ts"
 import { pathOf } from "./browser/paths.ts"
 import { utf8Text } from "./httpx/encode.ts"
@@ -67,8 +67,10 @@ const KEPT_PER_OWNER = 5
 /** Long enough to come back the next day. */
 const KEPT_MS = 24 * 60 * 60_000
 const SWEEP_MS = 10 * 60_000
-/** Between two searches, whoever they are for: search engines block who asks too fast. */
-const SEARCH_GAP_MS = 3000
+/** Between two searches, whoever they are for: search engines block who asks too fast. Pages are read meanwhile. */
+const SEARCH_GAP_MS = 20_000
+/** Results taken from a search: more than Chat takes, so that fewer searches are needed. */
+const MAX_FOUND = 20
 /** More of a page than Chat hands a model whole: only the parts on the question go into a request. */
 const MAX_PAGE_TEXT = 120_000
 const SMALLEST_CONTEXT = 4096
@@ -245,6 +247,7 @@ export class Research {
       level: s.level,
       doing: s.status === "looking" ? s.doing : "",
       steps: s.steps,
+      unanswered: s.unanswered,
       sources: s.sources.map(({ n, url, title, date }) => ({ n, url, title, date })),
       searches: s.steps.filter((x) => x.kind === "search").length,
       pages: s.steps.filter((x) => x.kind === "page" && x.error === "").length,
@@ -341,7 +344,7 @@ export class Research {
   }
 
   /** One search at a time in the whole gateway, with a pause between. */
-  private readonly find = (words: string) =>
+  private readonly find = (words: string, where: string) =>
     this.searching.withPermit(
       Effect.gen({ self: this }, function* () {
         const gap = this.lastSearch + (this.o.searchGapMs ?? SEARCH_GAP_MS) - this.now()
@@ -351,9 +354,10 @@ export class Research {
         )
         if (address === "")
           return yield* webError("web_search_not_configured", "Web search was turned off on this LocalBase.")
-        return yield* (this.o.search ?? search)(address, words).pipe(
-          Effect.ensuring(Effect.sync(() => (this.lastSearch = this.now())))
-        )
+        return yield* (
+          this.o.search?.(address, words) ??
+          search(address, words, undefined, undefined, { most: MAX_FOUND, also: KINDS.find((k) => k === where) })
+        ).pipe(Effect.ensuring(Effect.sync(() => (this.lastSearch = this.now()))))
       })
     )
 
@@ -461,6 +465,7 @@ export class Research {
         sources: [],
         notes: [],
         missing: [],
+        unanswered: [],
         report: "",
         error: "",
         interrupted: false

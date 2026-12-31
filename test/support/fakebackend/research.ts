@@ -46,7 +46,8 @@ const JOBS: ReadonlyArray<readonly [string, (user: string) => unknown]> = [
       why: "They agree.",
       missing: ["The cost."]
     })
-  ]
+  ],
+  ["You check a text", () => ({ wrong: [] })]
 ]
 
 /** The answer of a research's request and how long it takes, or undefined for any other request. */

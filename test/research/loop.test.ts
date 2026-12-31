@@ -7,10 +7,10 @@ import { citations } from "../../src/research/checks.ts"
 import { type Limits, LIMITS } from "../../src/research/limits.ts"
 import { makePlan, run, type World } from "../../src/research/loop.ts"
 import type { State } from "../../src/research/state.ts"
-import { webError } from "../../src/websearch/errors.ts"
+import { type WebSearchError, webError } from "../../src/websearch/errors.ts"
 import type { LinkedPage } from "../../src/websearch/page.ts"
 
-type Job = "plan" | "pick" | "notes" | "next" | "section" | "together" | "answer"
+type Job = "plan" | "pick" | "notes" | "next" | "section" | "together" | "answer" | "proof"
 const JOBS: ReadonlyArray<[string, Job]> = [
   ["You plan research", "plan"],
   ["You choose which web pages", "pick"],
@@ -18,7 +18,8 @@ const JOBS: ReadonlyArray<[string, Job]> = [
   ["You lead research", "next"],
   ["You write one section", "section"],
   ["You compare the findings", "together"],
-  ["You write the opening", "answer"]
+  ["You write the opening", "answer"],
+  ["You check a text", "proof"]
 ]
 const jobOf = (q: Question): Job => JOBS.find(([start]) => q.system.startsWith(start))![1]
 
@@ -32,7 +33,8 @@ interface Setup {
   readonly results?: (words: string) => ReadonlyArray<string>
   readonly answers?: Partial<Record<Job, (q: Question, nth: number) => unknown>>
   readonly limits?: Partial<Limits>
-  readonly searchFails?: boolean
+  /** Why a search fails, by how many were sent before it. */
+  readonly refuses?: (nth: number, words: string) => WebSearchError | undefined
 }
 
 /** The page a request for notes holds, by the number its text gives after "Fact". */
@@ -54,7 +56,8 @@ const DEFAULTS: Record<Job, (q: Question, nth: number) => unknown> = {
   next: () => ({ missing: [], searches: [], enough: true }),
   section: (q) => `It is so [${[...q.user.matchAll(/ \[(\d+)\] \(/g)].map((m) => m[1]).join(", ")}].`,
   together: () => ({ together: "Together they show this [1].", disagree: ["One says a [1], two says b [2]."] }),
-  answer: () => ({ answer: "The answer [1].", sure: "high", why: "They agree.", missing: ["The price."] })
+  answer: () => ({ answer: "The answer [1].", sure: "high", why: "They agree.", missing: ["The price."] }),
+  proof: () => ({ wrong: [] })
 }
 
 const newState = (): State => ({
@@ -74,6 +77,7 @@ const newState = (): State => ({
   sources: [],
   notes: [],
   missing: [],
+  unanswered: [],
   report: "",
   error: "",
   interrupted: false
@@ -90,7 +94,7 @@ const setup = (o: Setup = {}) => {
   let most = 0
   let asking = 0
   const world: World = {
-    limits: { ...LIMITS, ...o.limits },
+    limits: { ...LIMITS, pausesMs: [1, 1, 1], ...o.limits },
     changed: Effect.void,
     model: {
       context: 8192,
@@ -109,7 +113,8 @@ const setup = (o: Setup = {}) => {
     search: (words) =>
       Effect.suspend(() => {
         searched.push(words)
-        if (o.searchFails) return Effect.fail(webError("web_search_failed", "No engine answers."))
+        const refusal = o.refuses?.(searched.length - 1, words)
+        if (refusal !== undefined) return Effect.fail(refusal)
         const urls = o.results?.(words) ?? [site(searched.length)]
         return Effect.succeed(urls.map((url) => ({ url, title: `Title of ${url}`, snippet: "s" })))
       }),
@@ -150,8 +155,8 @@ test("a research plans, searches, reads and writes", async () => {
   expect(t.read).toHaveLength(3)
   expect(t.s.notes.map((n) => [n.part, n.source, n.quote])).toEqual([
     [0, 1, "Fact 1 is about ferry things"],
-    [1, 2, "Fact 2 is about ferry things"],
-    [0, 3, "Fact 3 is about ferry things"]
+    [0, 2, "Fact 3 is about ferry things"],
+    [1, 3, "Fact 2 is about ferry things"]
   ])
   expect(t.s.report).toBe(
     [
@@ -159,9 +164,9 @@ test("a research plans, searches, reads and writes", async () => {
       "**How sure this is:** Fairly sure. They agree. It rests on 3 pages from 3 independent sites.",
       "## Findings",
       "### First part?",
-      "It is so [1][3].",
+      "It is so [1][2].",
       "### Second part?",
-      "It is so [2].",
+      "It is so [3].",
       "## What this comes to",
       "Together they show this [1].",
       "## Where sources disagree",
@@ -308,7 +313,7 @@ test("invented quotes, figures and source numbers never get into the report", as
   expect(t.s.report).not.toMatch(/Made up|9999|5555|1871|\[77\]|\[42\]/)
   expect(citations(t.s.report).every((n) => t.s.sources.some((x) => x.n === n))).toBe(true)
   // The second section wasn't given source 1.
-  expect(t.s.report).toContain("### Second part?\n\nReal [2]. Invented source.")
+  expect(t.s.report).toContain("### Second part?\n\nReal [3]. Invented source.")
 })
 
 test("a hostile page gets nothing out and nothing in", async () => {
@@ -360,7 +365,7 @@ test("a model that gives nothing usable still leaves a report of nothing invente
     answers: { plan: nonsense, pick: nonsense, next: nonsense, section: nonsense, together: nonsense, answer: nonsense }
   })
   await t.all()
-  expect(t.s.parts).toEqual([{ question: "Question?", searches: ["Question?"] }])
+  expect(t.s.parts).toEqual([{ question: "Question?", searches: ["Question?"], where: "" }])
   expect(t.s.report).toContain("A summary couldn’t be written")
   expect(t.s.report).toContain("- Says Fact 1 is about ferry things. [1]")
 })
@@ -391,11 +396,110 @@ test("time ends the search, not the report", async () => {
   expect(t.s.report).toStartWith("No answer was found.")
 })
 
-test("a search service that answers nothing is left alone, and said", async () => {
-  const t = setup({ ...endless, searchFails: true })
+const refused = webError("web_search_failed", "No engine answers.", true)
+
+test("a search service that refuses everything is asked again a few times, and then it is said", async () => {
+  const t = setup({ ...endless, refuses: () => refused })
   await Effect.runPromise(makePlan(t.s, "", t.world))
   const e = await Effect.runPromise(Effect.flip(run(t.s, t.world, Effect.never)))
-  expect([e.message, t.searched.length]).toEqual(["No engine answers.", 3])
+  expect(e.message).toStartWith("No engine answers. It was asked 4 times")
+  expect(t.searched).toEqual(["one", "two", "one more", "one"])
+  // What waiting can't mend isn't tried again.
+  const off = setup({ ...endless, refuses: () => webError("web_search_no_json", "JSON is off.") })
+  await Effect.runPromise(makePlan(off.s, "", off.world))
+  expect((await Effect.runPromise(Effect.flip(run(off.s, off.world, Effect.never)))).message).toBe("JSON is off.")
+})
+
+test("while searches are refused it reads what was found, with the links there, and then searches again", async () => {
+  const t = setup({
+    refuses: (nth) => (nth === 1 || nth === 2 ? refused : undefined),
+    results: (w) => (w === "one" ? [site(1)] : w === "two" ? [site(2)] : []),
+    web: {
+      [site(1)]: { ...page(1), links: [{ url: site(4), words: "The first study" }] },
+      [site(2)]: page(2),
+      [site(4)]: page(4)
+    },
+    limits: { pausesMs: [30, 60, 90] },
+    answers: {
+      notes: (q) => ({ ...(DEFAULTS.notes(q, 0) as object), links: q.user.includes("1. The first") ? [1] : [] })
+    }
+  })
+  await t.all()
+  expect(t.searched).toEqual(["one", "two", "one more", "two", "one more"])
+  expect(t.read).toEqual([site(1), site(4), site(2)])
+  expect(t.s.unanswered).toEqual([])
+  expect(t.s.report).not.toContain("refused")
+})
+
+test("searches given up are named in the report, and what was found still stands", async () => {
+  const t = setup({ refuses: (nth) => (nth === 0 ? undefined : refused) })
+  await t.all()
+  expect(t.searched).toEqual(["one", "two", "one more", "two", "one more"])
+  expect(t.s.notes).toHaveLength(1)
+  expect(t.jobs("next")).toHaveLength(0)
+  expect(t.s.report).toContain("The answer [1].")
+  expect(t.s.report).toContain("The search engines refused, so not everything was searched for: “two”, “one more”.")
+})
+
+test("a search nobody answers while others are answered has found nothing", async () => {
+  const t = setup({ refuses: (_, words) => (words === "two" ? refused : undefined) })
+  await t.all()
+  expect(t.searched.filter((x) => x === "two")).toHaveLength(2)
+  expect(t.s.unanswered).toEqual([])
+})
+
+test("what a search is about decides which engines are asked too", async () => {
+  const wheres: Array<string> = []
+  const t = setup({
+    answers: {
+      plan: () => ({
+        question: "Q?",
+        parts: [
+          { question: "A?", searches: ["one"], where: "science" },
+          { question: "B?", searches: ["two"], where: "shops" }
+        ]
+      })
+    }
+  })
+  const world: World = {
+    ...t.world,
+    search: (words, where) => {
+      wheres.push(where)
+      return t.world.search(words, where)
+    }
+  }
+  await Effect.runPromise(Effect.andThen(makePlan(t.s, "", world), run(t.s, world, Effect.never)))
+  expect(wheres).toEqual(["science", ""])
+})
+
+test("a sentence its notes contradict is put right or left out, by nothing the notes don't have", async () => {
+  const proof = (q: Question) =>
+    q.user.includes("1. Gas is cheaper")
+      ? {
+          wrong: [
+            { n: 1, why: "980 is less than 1030.", better: "The heat pump is cheaper [1]." },
+            { n: 2, why: "No note.", better: "" },
+            { n: 3, why: "Another figure.", better: "It is 7777 [1]." },
+            { n: 9, why: "There is no such sentence.", better: "Never [1]." }
+          ]
+        }
+      : { wrong: [] }
+  const t = setup({
+    answers: {
+      proof,
+      answer: () => ({
+        answer: "Gas is cheaper [1]. It rains [1]. It is so [1]. It stays [1].",
+        sure: "",
+        why: "",
+        missing: []
+      })
+    }
+  })
+  await t.all()
+  expect(t.s.report).toStartWith("The heat pump is cheaper [1]. It stays [1].\n")
+  const [first] = t.jobs("proof")
+  expect(first!.user).toContain("1. It is so [1][2].")
+  expect(first!.user).toContain("- Says Fact 1 is about ferry things. “Fact 1 is about ferry things” [1]")
 })
 
 test("a model that is gone ends the research and keeps what was found", async () => {

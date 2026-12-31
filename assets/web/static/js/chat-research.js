@@ -29,6 +29,7 @@ const doing = {
   searching: "Searching the web",
   choosing: "Choosing what to read",
   reading: "Reading pages and taking notes",
+  waiting: "The search engines refuse for now. Waiting to try again",
   checking: "Looking for what is missing",
   writing: "Writing the report",
 };
@@ -150,7 +151,8 @@ function cardOf({ id, stop, look }) {
   };
   let latest;
   const paintFacts = () => {
-    facts.textContent = [count(latest.searches, "search", "searches"), `${count(latest.pages, "page")} read`, clock(latest.elapsed_ms + Date.now() - since)].join(" · ");
+    const refused = latest.steps.filter((s) => s.kind === "search" && s.error).length;
+    facts.textContent = [count(latest.searches, "search", "searches") + (refused ? ` (${refused} refused)` : ""), `${count(latest.pages, "page")} read`, clock(latest.elapsed_ms + Date.now() - since)].join(" · ");
   };
   const progress = (r) => {
     if (phase !== "going") going();

@@ -7646,7 +7646,16 @@
           "question": {"type": "string", "description": "Once planned, the question as it reads without the chat."},
           "parts": {"type": "array", "items": {"type": "string"}, "description": "The sub-questions."},
           "level": {"type": "integer", "description": "The round of searching and reading it is in, or was in last."},
-          "doing": {"type": "string", "enum": ["", "searching", "choosing", "reading", "checking"], "description": "What it does while `looking`."},
+          "doing": {
+            "type": "string",
+            "enum": ["", "searching", "choosing", "reading", "waiting", "checking"],
+            "description": "What it does while `looking`. `waiting`: the search engines refuse, and it tries again in a while."
+          },
+          "unanswered": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Searches that were refused: to be sent again, or given up once the report is there."
+          },
           "steps": {
             "type": "array",
             "description": "Each search and page, in order.",
@@ -7704,6 +7713,7 @@
           "parts",
           "level",
           "doing",
+          "unanswered",
           "steps",
           "sources",
           "searches",

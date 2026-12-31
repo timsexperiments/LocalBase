@@ -17,6 +17,8 @@ export type Reason =
 export class WebSearchError extends Data.TaggedError("WebSearchError")<{
   readonly code: Reason
   readonly message: string
+  /** Whether the same may work in a while. */
+  readonly later: boolean
 }> {}
 
-export const webError = (code: Reason, message: string) => new WebSearchError({ code, message })
+export const webError = (code: Reason, message: string, later = false) => new WebSearchError({ code, message, later })

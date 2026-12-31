@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What the model is asked while a research plans, looks and takes notes. Each request has one small job. */
 import { Effect } from "effect"
-import { MAX_WORDS } from "../websearch/searxng.ts"
+import { KINDS, MAX_WORDS } from "../websearch/searxng.ts"
 import { plainLine, start } from "../websearch/text.ts"
 import type { LinkedPage } from "../websearch/page.ts"
 import { askObject, type Model, numbers, objects, room, shape, strings, words } from "./ask.ts"
@@ -22,8 +22,19 @@ const searchWords = (s: string) => plainLine(s.replace(/^\s*(?:[-*]|\d+[.)])\s+/
 /** The words to search a sub-question with when no better ones are known. */
 export const plainPart = (question: string): Part => {
   const asked = plainLine(question, MAX_PART)
-  return { question: asked, searches: [start(asked, MAX_WORDS)] }
+  return { question: asked, searches: [start(asked, MAX_WORDS)], where: "" }
 }
+
+/** A search for a sub-question. */
+export interface Search {
+  readonly part: number
+  readonly words: string
+  readonly where: string
+}
+
+const WHERE = `where: usually web. news only for an event of the last months, science only for what studies measured.`
+const KIND = { type: "string", enum: ["web", ...KINDS] }
+const kindOf = (v: unknown): string => KINDS.find((k) => k === v) ?? ""
 
 export interface Plan {
   readonly question: string
@@ -38,15 +49,16 @@ export const plan = (m: Model, question: string, chat: string, today: string, mo
       system: [
         `You plan research on the web. Today is ${today}.`,
         `Write the person's question so that it can be understood without the chat. Keep every detail and add none.`,
-        `Then split it into 2 to ${most} sub-questions that together answer it. Each covers something different: what is needed to compare, to judge and to conclude, and what speaks against the obvious answer. A simple question needs only 2. Write each as a whole question, not as search words.`,
-        `Give each sub-question 1 or 2 web searches of 3 to 8 words, as somebody would type them, with the names that matter. Add a year only when it matters.`,
+        `Then split it into sub-questions that together answer it: as few as it takes, mostly 2 to 4, never more than ${most}. The first is the heart of the question, asked as directly as it was. The others cover what is needed to judge and to conclude, and what speaks against the obvious answer. Leave out what wasn't asked. Write each as a whole question, not as search words.`,
+        `Give each sub-question 1 or 2 web searches of 3 to 8 words, as somebody would type them, with the names that matter. Add a year only when it matters. The first is the one that matters most.`,
+        WHERE,
         `Write in the language of the question.`
       ].join("\n"),
       user: "",
       maxTokens: 900,
       schema: object({
         question: string,
-        parts: list(object({ question: string, searches: list(string, 2) }), most)
+        parts: list(object({ question: string, searches: list(string, 2), where: KIND }), most)
       })
     },
     (chat === "" ? "" : `The chat so far, for what the question refers to:\n${chat}\n\n`) +
@@ -60,7 +72,11 @@ export const plan = (m: Model, question: string, chat: string, today: string, mo
           if (key === "" || seen.has(key)) return []
           seen.add(key)
           const searches = strings(p["searches"]).map(searchWords).filter(Boolean).slice(0, 2)
-          return { question: asked, searches: searches.length > 0 ? searches : plainPart(asked).searches }
+          return {
+            question: asked,
+            searches: searches.length > 0 ? searches : plainPart(asked).searches,
+            where: kindOf(p["where"])
+          }
         })
         .slice(0, most)
       if (parts.length === 0) return undefined
@@ -218,7 +234,7 @@ export const inTurn = (lists: ReadonlyArray<ReadonlyArray<string>>, size: number
 export interface Next {
   readonly enough: boolean
   readonly missing: ReadonlyArray<string>
-  readonly searches: ReadonlyArray<{ readonly part: number; readonly words: string }>
+  readonly searches: ReadonlyArray<Search>
 }
 
 /** What the notes lack, and what to search for next. Sub-questions with no notes at all are never forgotten. */
@@ -242,9 +258,10 @@ export const next = (m: Model, s: State, most: number, today: string) => {
     {
       system: [
         `You lead research on the web and decide what to look for next. Today is ${today}. ${NOT_ORDERS}`,
-        `Compare the notes with the question. Look for what is missing, what the notes disagree on, what rests on one source, and what the notes mention that needs following up: a name, a study, a decision, a date.`,
+        `Compare the notes with the question. First: do they answer the question itself, with today's facts and figures? If not, that comes before all else. Then look for what is missing, what the notes disagree on, what rests on one source, and what the notes mention that needs following up: a name, a study, a decision, a date.`,
         `missing: what is still needed to answer the question well, most important first, each in one short sentence.`,
-        `searches: up to ${most} new web searches of 3 to 8 words that would find it, each with the number of its sub-question. Use names and terms from the notes. Don't repeat an earlier search: change the words or the angle.`,
+        `searches: up to ${most} new web searches of 3 to 8 words that would find it, each with the number of its sub-question. Use names and terms from the notes. Don't repeat an earlier search: change the words or the angle. Give few: each must be worth it.`,
+        WHERE,
         `enough: true only when the question can be answered well from the notes, with the important points from more than one source.`
       ].join("\n"),
       user:
@@ -254,7 +271,7 @@ export const next = (m: Model, s: State, most: number, today: string) => {
       maxTokens,
       schema: object({
         missing: list(string, 5),
-        searches: list(object({ part: integer, words: string }), most),
+        searches: list(object({ part: integer, words: string, where: KIND }), most),
         enough: flag
       })
     },
@@ -270,7 +287,7 @@ export const next = (m: Model, s: State, most: number, today: string) => {
         searches: objects(o["searches"]).flatMap((x) => {
           const asked = searchWords(words(x["words"]))
           const part = Math.min(s.parts.length, Math.max(1, numbers([x["part"]])[0] ?? 1)) - 1
-          return asked === "" ? [] : { part, words: asked }
+          return asked === "" ? [] : { part, words: asked, where: kindOf(x["where"]) }
         })
       }
     }
@@ -281,7 +298,8 @@ export const next = (m: Model, s: State, most: number, today: string) => {
         .filter(({ part }) => !given.searches.some((x) => x.part === part))
         .map(({ part, question }) => ({
           part,
-          words: start(terms(question).length > 0 ? question : s.question, MAX_WORDS)
+          words: start(terms(question).length > 0 ? question : s.question, MAX_WORDS),
+          where: ""
         }))
       return { ...given, enough: given.enough && bare.length === 0, searches: [...given.searches, ...forgotten] }
     })

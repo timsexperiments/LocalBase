@@ -6,7 +6,12 @@ import { flag, text, texts, whole } from "../shared/schema.ts"
 
 export const STATUSES = ["planning", "planned", "looking", "writing", "done", "stopped", "failed"] as const
 
-const Part = Schema.Struct({ question: Schema.String, searches: texts })
+const Part = Schema.Struct({
+  question: Schema.String,
+  searches: texts,
+  /** What kind of engines its searches ask besides the general ones: news, science or "". */
+  where: text
+})
 export type Part = typeof Part.Type
 
 const Source = Schema.Struct({
@@ -66,6 +71,8 @@ export const Record = Schema.Struct({
   notes: Schema.Array(Note),
   /** What was still missing when the search ended. */
   missing: texts,
+  /** Searches the search service has refused so far, and those given up because of it. */
+  unanswered: texts,
   report: text,
   error: text,
   /** The gateway stopped while it went. */

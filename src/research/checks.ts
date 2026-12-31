@@ -120,9 +120,14 @@ const SENTENCE = /(?<=[^\s\d.][.!?。！？]["”’)]?(?:\s?\[\d+\])*)\s+(?=[^\
 
 /**
  * A model's paragraph as it may stand in a report: no address or picture, only source numbers it was given,
- * and no sentence with a number that none of them has.
+ * and no sentence with a figure that isn't in what it cites. One that cites nothing is held to what the rest
+ * of its line cites. known gives the figures of some sources.
  */
-export const checkedText = (s: string, allowed: ReadonlySet<number>, known: ReadonlySet<string>): string =>
+export const checkedText = (
+  s: string,
+  allowed: ReadonlySet<number>,
+  known: (sources: ReadonlyArray<number>) => ReadonlySet<string>
+): string =>
   s
     .replace(/<[^>]{0,200}>/g, "")
     .replace(/!\[[^\]]*\](?:\([^)]*\))?/g, "")
@@ -132,10 +137,13 @@ export const checkedText = (s: string, allowed: ReadonlySet<number>, known: Read
     .split("\n")
     .map((line) => {
       const [, mark = "", rest = ""] = /^(\s*(?:[-*+] |\d+[.)] |> |#{1,6} )?)(.*)$/.exec(line)!
-      const kept = cited(rest, allowed)
-        .replace(/ +([.,;!?])/g, "$1")
+      const whole = cited(rest, allowed).replace(/ +([.,;!?])/g, "$1")
+      const kept = whole
         .split(SENTENCE)
-        .filter((sentence) => numbersKnown(sentence.replace(/\[\d+\]/g, ""), known))
+        .filter((sentence) => {
+          const own = citations(sentence)
+          return numbersKnown(sentence.replace(/\[\d+\]/g, ""), known(own.length > 0 ? own : citations(whole)))
+        })
         .join(" ")
         .replace(/\s+((?:\[\d+\])+)/g, " $1")
         .trimEnd()
@@ -145,3 +153,18 @@ export const checkedText = (s: string, allowed: ReadonlySet<number>, known: Read
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
+
+/** A text's sentences, each with where it starts, so that some can be put right in place. */
+export const sentences = (s: string): Array<{ readonly at: number; readonly text: string }> => {
+  let at = 0
+  return s.split("\n").flatMap((line) => {
+    const from = at
+    at += line.length + 1
+    let i = 0
+    return line.split(SENTENCE).flatMap((text) => {
+      const start = line.indexOf(text, i)
+      i = start + text.length
+      return text.trim() === "" ? [] : { at: from + start, text }
+    })
+  })
+}

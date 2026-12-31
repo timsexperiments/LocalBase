@@ -8,6 +8,8 @@ export interface Limits {
   readonly levels: number
   readonly searches: number
   readonly searchesPerLevel: number
+  /** How long searching rests after each refusal in a row. After the last it is given up. */
+  readonly pausesMs: ReadonlyArray<number>
   readonly pages: number
   readonly pagesPerLevel: number
   /** Pages asked for, with those that couldn't be read. */
@@ -25,8 +27,9 @@ export interface Limits {
 export const LIMITS: Limits = {
   parts: 6,
   levels: 4,
-  searches: 24,
-  searchesPerLevel: 8,
+  searches: 12,
+  searchesPerLevel: 6,
+  pausesMs: [15_000, 30_000, 60_000, 120_000, 240_000],
   pages: 24,
   pagesPerLevel: 9,
   tried: 48,

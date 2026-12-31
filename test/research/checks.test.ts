@@ -3,7 +3,7 @@
 import { Effect } from "effect"
 import { expect, test } from "bun:test"
 import { AskError, askObject, type Model, objectIn, type Question, room } from "../../src/research/ask.ts"
-import { checkedText, citations, claimLine, numbersIn, plain, quoted } from "../../src/research/checks.ts"
+import { checkedText, citations, claimLine, numbersIn, plain, quoted, sentences } from "../../src/research/checks.ts"
 import { passages } from "../../src/research/passages.ts"
 import { fingerprint, pageKey, repeats, siteOf } from "../../src/research/sites.ts"
 
@@ -48,7 +48,7 @@ test("a claim holds no address, picture or source number of its own", () => {
 
 test("a text keeps only the source numbers and figures it was given", () => {
   const known = new Set(["42", "2024"])
-  const given = (s: string) => checkedText(s, new Set([1, 2]), known)
+  const given = (s: string) => checkedText(s, new Set([1, 2]), () => known)
   expect(given("It is 42 [1, 7]. It was 43 [2]. So it goes [Source 2][9].")).toBe("It is 42 [1]. So it goes [2].")
   expect(given("- One [2]\n- It is 99 [2]\n\nIn 2024 (source 1) it (2) ended.")).toBe(
     "- One [2]\n\nIn 2024 [1] it (2) ended."
@@ -58,6 +58,23 @@ test("a text keeps only the source numbers and figures it was given", () => {
   ).toBe("Look:  here")
   expect(given("[1]: https://evil.example\nWell.")).toBe("Well.")
   expect(citations("a [2] b [1][2]")).toEqual([2, 1])
+})
+
+test("a figure stands only beside a source that has it", () => {
+  const has: Record<number, ReadonlyArray<string>> = { 1: ["1030"], 2: ["980"] }
+  const given = (s: string) => checkedText(s, new Set([1, 2]), (cited) => new Set(cited.flatMap((n) => has[n]!)))
+  expect(given("Gas is £1,030 [1]. The pump is £980 [1]. The pump is £980 [2].")).toBe(
+    "Gas is £1,030 [1]. The pump is £980 [2]."
+  )
+  // One that cites nothing leans on the rest of its line, and a line without any source on nothing.
+  expect(given("It is £980. So it is cheaper [2].\nIt is £980.")).toBe("It is £980. So it is cheaper [2].")
+})
+
+test("a text's sentences are found where they stand", () => {
+  const text = "One is 3.5 m [1]. Two [2][3].\n\nThree? Yes."
+  const found = sentences(text)
+  expect(found.map((x) => x.text)).toEqual(["One is 3.5 m [1].", "Two [2][3].", "Three?", "Yes."])
+  expect(found.every((x) => text.startsWith(x.text, x.at))).toBe(true)
 })
 
 test.each([

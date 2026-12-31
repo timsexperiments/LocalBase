@@ -112,7 +112,7 @@ A [research](../web-search.md#research-a-question) reads more pages and follows 
 | Have the model tell it about the chat | The request that holds a page holds only that page and one question from the plan. No tools are offered, and only notes and link numbers are taken from the answer |
 | Put orders into later steps | Only notes go on: up to 4 a page, each a short claim whose quote code finds on that page. They are marked as data, as pages are |
 | Lead the reader somewhere | A link is chosen by its number among those on the page. It goes through `netguard/` and `robots.txt` like any page, at most 2 links from a search result |
-| Get itself cited for what it doesn't say | Code removes a source number the notes don't have, and a sentence with a figure they don't have |
+| Get itself cited for what it doesn't say | Code removes a source number the notes don't have, and a sentence with a figure that isn't in the notes it cites |
 | Pass as many voices | Sites that belong together count once, and so do pages with the same text or the same quotes. How sure the report sounds is capped by how many are left |
 | Keep it going | The gateway counts searches, pages, pages a site and time, whatever the model says |
 

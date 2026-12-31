@@ -169,6 +169,27 @@ const web = (sites: Record<string, (r: { headers: Headers }) => Response | Promi
   return { asked, fetch }
 }
 
+test("a search for research takes more results, and asks one more kind of engine", async () => {
+  let sent = ""
+  let general = 30
+  const address = serve(async (r) => {
+    sent = await r.text()
+    const of = (category: string, n: number) =>
+      Array.from({ length: n }, (_, i) => ({ url: `https://${category}.example/${i}`, title: "T", category }))
+    return Response.json({ results: [...of("news", 30), ...of("general", general)] })
+  })
+  const kinds = async () => {
+    const found = await run(search(address, "x", undefined, undefined, { most: 20, also: "news" }))
+    return [found.length, found.filter((f) => f.url.includes("news")).length]
+  }
+  // The other kind takes at most half, unless there is too little else.
+  expect(await kinds()).toEqual([20, 10])
+  general = 3
+  expect(await kinds()).toEqual([20, 17])
+  expect(sent).toBe("q=x&format=json&categories=general%2Cnews")
+  expect(await run(search(address, "x"))).toHaveLength(8)
+})
+
 describe("a page of the results", () => {
   test("is asked for without cookies or a referrer, by a name that isn't ours, after its robots.txt", async () => {
     let headers = new Headers()
