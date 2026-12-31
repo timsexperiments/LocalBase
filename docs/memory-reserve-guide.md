@@ -13,7 +13,7 @@ LocalBase tries these in turn, and refuses only when none fits:
 
 **On a Mac, LocalBase also leaves room for loaded models to grow.** An idle image model can hold a few GB, and need over 10 GB more for its next picture. If every loaded model grew to its planned size, the memory left must still be what step 4 keeps free. Otherwise idle models stop, or the new model gets a smaller load. LocalBase can't measure this on Linux and Windows.
 
-Chat and Running say when a model was loaded this way. A chat model goes back to its usual load when a request finds it idle and enough memory free, at most every five minutes.
+Chat and Running say when a model was loaded this way. A chat model goes back to its usual load when a request finds it idle and enough memory free, at most every five minutes. That means stopping it, so LocalBase counts on getting back no more than the model took when it loaded, where it could measure that, and wants at least 1 GiB to spare. If the usual load then doesn't fit after all, it tries again once at least 1 GiB more is free than that time, or after an hour. Each further failure doubles that hour, up to a day.
 
 ## When a model is refused or stopped
 
@@ -26,7 +26,7 @@ Chat and Running say when a model was loaded this way. A chat model goes back to
 | Not enough free now | The smallest load would leave less than step 4 allows | 503 `insufficient_memory` |
 | Critical | Free is under a sixth of the reserve or 1 GiB, or macOS reports critical pressure | **Running models are stopped** |
 
-With 64 GiB, those lines are 3.2, 2.4 and 1.6 GiB. A reserve smaller than one of the GiB figures is used whole instead. All of these are judgement, not measurements.
+With 64 GiB, those lines are 3.2, 2.4 and 1.6 GiB. A reserve smaller than one of the GiB figures is used whole instead. All of these are judgement. On [a virtual Mac](#small-macs), macOS warned at about 1.3 to 1.7 GiB free with 8 GiB, and at 2.7 to 3.0 with 16.
 
 **On Linux and Windows,** where LocalBase doesn't read the system's own pressure:
 
@@ -54,7 +54,7 @@ A load that keeps the whole reserve follows these figures everywhere. On a Mac, 
 
 These follow from the rules above. They aren't measurements. The last column uses the working-set heuristic, so a real Mac may allow more. A model's demand is its estimate, which can exceed its file size.
 
-- **8 GiB:** nothing can load beside the default reserve.
+- **8 GiB:** nothing can load beside the default reserve. On a Mac, a small transcription model may load inside it.
 - **16 GiB:** an 8 GiB model needs all 16 GiB free, which can't happen on a running system. On Linux and Windows, running models stop as soon as free memory drops under 8 GiB.
 
 ## Changing it
@@ -67,7 +67,16 @@ percent = 10
 minimumGb = 3
 ```
 
-A smaller reserve lets more models load, and lets free memory fall further before running ones are stopped. On a Mac, LocalBase may then stop and reload models more often, so that they never run out of memory together. If it falls too far, the whole computer can slow down. The default may change once it has been checked on small Macs. The options are in [the reserve analysis](internals/memory-reserve.md).
+A smaller reserve lets more models load, and lets free memory fall further before running ones are stopped. On a Mac, LocalBase may then stop and reload models more often, so that they never run out of memory together. If it falls too far, the whole computer can slow down. The options are in [the reserve analysis](internals/memory-reserve.md).
+
+## Small Macs
+
+The default was tried on a virtual Mac, with everyday apps open:
+
+- **8 GiB:** Qwen3.5 4B was refused every time, also with 10% and 3 GiB. Whisper Base loaded 1 of 3 times, and 3 of 3 with the lower reserve.
+- **16 GiB:** both loaded every time. A long chat had 16,384 tokens of context, and 131,072 with the lower reserve. In another test, with other programs taking memory beside a chat, the lower reserve left as little as 2.3 GiB free. macOS starts to warn before that, at about 2.7 to 3.0.
+
+So the default stays as it is for 0.0.1. A virtual Mac has a virtual GPU, and pictures couldn't be tested on it. See [all results](internals/memory-reserve.md#what-a-virtual-mac-showed).
 
 ## Help by checking a real Mac
 

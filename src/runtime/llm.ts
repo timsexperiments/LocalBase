@@ -50,6 +50,11 @@ export type { DefaultChoice } from "./defaultModel.ts"
 const LARGE_STARTUP_WEIGHTS = 10 * GIB
 /** How often, at most, a model loaded small is restarted at its usual size. */
 const RESTART_INTERVAL_MS = 5 * 60_000
+/** What must stay free beyond the reserve for that, and how much more must be free than at a try that failed. */
+const RESTART_MARGIN = GIB
+/** How long a failed try asks for that, doubled with each further one up to the longest. */
+const FAILED_TRY_MS = 60 * 60_000
+const LONGEST_FAILED_TRY_MS = 24 * FAILED_TRY_MS
 
 /** Where a load's placement inputs come from. */
 export interface PlacementSource {
@@ -204,7 +209,8 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
   const prepare = Effect.fnUntraced(function* (
     life: Life,
     modelId: string,
-    current: () => Resident<LlmDetails> | undefined
+    current: () => Resident<LlmDetails> | undefined,
+    key: string
   ) {
     if (d.beforeSwitch !== undefined) yield* d.beforeSwitch
     // A catalog model's install check (and its consent error) comes first, then the selection.
@@ -217,7 +223,14 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     // Placed once per load and kept with it: it does not follow free VRAM.
     const { plan, demand } = yield* chosenLoad(modelId, target, (p) => place(modelId, p, target))
     const intoReserve = d.memory.mayTakeReserve(demand)
-    const running = current()?.modelId
+    const resident = current()
+    const running = resident?.modelId
+    // Another key asks for another backend, which this one must not answer for.
+    const grows = resident !== undefined && resident === growing?.resident && key === growing.key
+    // Memory may have gone since the request was looked at.
+    const available = grows && !plan.reduced ? yield* roomToGrow(modelId) : undefined
+    const keepsCurrent = grows && available === undefined
+    if (keepsCurrent) growing = undefined
     const { asked, slots } = plan.parallel
     // Only a chat model becomes the active LLM: a decision or embedding request must not make the
     // next default a model that rejects chat.
@@ -227,8 +240,16 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
       details: { spec: planner.specFor(modelId, target), target, plan },
       replaces: running ?? "",
       preflight: running === undefined ? undefined : switchPreflight(running, modelId),
-      beforeStop: Effect.void,
+      beforeStop: Effect.sync(() => {
+        if (available === undefined) return
+        lastRestart = Date.now()
+        attempt = { modelId, available, at: lastRestart, tries: attempt?.modelId === modelId ? attempt.tries + 1 : 1 }
+      }),
+      keepsCurrent,
       afterStart: Effect.gen(function* () {
+        growing = undefined
+        if (!plan.reduced || attempt?.modelId !== modelId) attempt = undefined
+        if (plan.reduced) yield* d.memory.noteLoaded("llm")
         if (plan.reduced || intoReserve) yield* logSmallerLoad("llm", modelId, plan.ctxSize, demand, intoReserve)
         if (asked !== undefined) yield* logFewerSlots(modelId, asked, slots, plan.ctxSize)
         if (activates) yield* d.activate!("llm", modelId)
@@ -277,27 +298,54 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
       return Effect.catch(d.store.recordToolsWork(subject), (e) => d.store!.writeFailed("tool-check", e))
     })
 
+  // ---- going back to the usual load --------------------------------------------------------
+
+  /** Part of the selection key: a new number restarts the model, which then gets the size there is room for. */
   let restarts = 0
   let lastRestart = 0
+  /** The model loaded small that a request is about to restart, and that request's key. */
+  let growing: { readonly resident: Resident<LlmDetails>; readonly key: string } | undefined
+  /** The last restart at the usual size and how many there were, until that load works: what was available before it. */
+  let attempt:
+    { readonly modelId: string; readonly available: number; readonly at: number; readonly tries: number } | undefined
 
-  /** Whether the idle model was loaded small and its usual load now fits, with room to spare and nothing else stopped. */
-  const outgrown = Effect.fnUntraced(function* (modelId: string) {
-    const small = () => {
-      const resident = lifecycle.resident()
-      return resident?.modelId === modelId && resident.load.details.plan.reduced && !lifecycle.busy()
-    }
-    if (!small() || Date.now() - lastRestart < RESTART_INTERVAL_MS) return false
-    const fits = Effect.gen(function* () {
+  /** Whether a try that failed still speaks against another one with this much available. */
+  const failedLately = (modelId: string, available: number): boolean => {
+    if (attempt?.modelId !== modelId || available >= attempt.available + RESTART_MARGIN) return false
+    return Date.now() - attempt.at < Math.min(LONGEST_FAILED_TRY_MS, FAILED_TRY_MS * 2 ** (attempt.tries - 1))
+  }
+
+  /**
+   * What is available beside this model, when its usual load fits once it has stopped, with room to spare and nothing
+   * else stopped.
+   */
+  const roomToGrow = (modelId: string): Effect.Effect<number | undefined> =>
+    Effect.gen(function* () {
       const target = yield* switchTarget(modelId, true)
       const full = yield* planner.plan(modelId, target)
       const demand = yield* planner.demandFor(modelId, full, target)
-      yield* d.memory.checkAdmission(padDemand(demand, GIB), ["llm"])
+      const available = yield* d.memory.checkRegrowth(padDemand(demand, RESTART_MARGIN), "llm")
+      if (failedLately(modelId, available)) return undefined
       yield* place(modelId, full, target)
-    })
+      return available
+    }).pipe(Effect.orElseSucceed(() => undefined))
+
+  const keyWith = (key: string) => (restarts === 0 ? key : `${key}|${restarts}`)
+
+  /** Marks the idle model for a restart when it was loaded small, was started for this key, and has room to grow. */
+  const growIfRoom = Effect.fnUntraced(function* (modelId: string, key: string) {
+    const small = () => {
+      const resident = lifecycle.resident()
+      const marked = resident === growing?.resident
+      const may = !marked && Date.now() - lastRestart >= RESTART_INTERVAL_MS && !lifecycle.busy()
+      const same = resident?.modelId === modelId && resident.key === keyWith(key)
+      return may && same && resident.load.details.plan.reduced ? resident : undefined
+    }
+    const resident = small()
     // Another request may have come first.
-    if (!(yield* Effect.isSuccess(fits)) || !small() || Date.now() - lastRestart < RESTART_INTERVAL_MS) return false
-    lastRestart = Date.now()
-    return true
+    if (resident === undefined || (yield* roomToGrow(modelId)) === undefined || small() !== resident) return
+    restarts++
+    growing = { resident, key: keyWith(key) }
   })
 
   const kind: RuntimeKind<LlmDetails> = {
@@ -305,9 +353,8 @@ const makeLLM = Effect.fnUntraced(function* (d: LLMDeps, initial: Config) {
     rootDir: d.root,
     selectionKey: Effect.fnUntraced(function* (modelId) {
       const key = yield* d.selectionKey?.(modelId) ?? Effect.succeed("")
-      // A new key restarts the model, which then gets the size there is room for.
-      if (yield* outgrown(modelId)) restarts++
-      return restarts === 0 ? key : `${key}|${restarts}`
+      yield* growIfRoom(modelId, key)
+      return keyWith(key)
     }),
     slots: ({ plan }) => plan.parallel.slots,
     prepare,

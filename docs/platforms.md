@@ -37,7 +37,7 @@ LocalBase uses one GPU, the first that `nvidia-smi` lists, for every model. To u
 
 ## Macs with 8, 16 or 24 GB
 
-**The figures for 8 and 16 GB are calculated, not measured on such a Mac.** All of them follow from the default memory reserve and the GPU limit that LocalBase assumes, two thirds of memory. A figure is the free memory that the smallest load needs, with nothing else loaded.
+**These figures are calculated.** They follow from the default memory reserve and the GPU limit that LocalBase assumes, two thirds of memory. A figure is the free memory that the smallest load needs, with nothing else loaded.
 
 | Model | 8 GB | 16 GB | 24 GB |
 | --- | --- | --- | --- |
@@ -54,6 +54,13 @@ LocalBase uses one GPU, the first that `nvidia-smi` lists, for every model. To u
 | Qwen3.6 35B, Qwen3.8 27B, Clef | Never | Never | Never |
 
 "Never" means that LocalBase always refuses it: it is past the GPU limit, or past the memory that is left for models. Once the llama.cpp runtime is installed, LocalBase uses the GPU limit that the Mac itself reports. If that is higher, FLUX.2 klein may load on 16 GB with nearly all memory free.
+
+**Tried on a virtual Mac, not a real one,** with everyday apps open:
+
+- **8 GB:** 3.4 GiB was free. Qwen3.5 4B was refused 3 of 3 times, and Whisper Base loaded 1 of 3.
+- **16 GB:** 8.7 GiB was free soon after a start, but the chats began with 10 to 13. Qwen3.5 4B and Whisper Base loaded 3 of 3 times, and Qwen3.5 4B had 16,384 tokens of context.
+
+Its GPU was virtual, and most chats ran on the CPU. There are no results for pictures. See [the measurements](internals/memory-reserve.md#what-a-virtual-mac-showed).
 
 ## Linux with an NVIDIA GPU
 
@@ -86,7 +93,7 @@ A container isn't a real computer: signing in, a real reboot and GPUs are still 
 
 - A real Windows computer, and any model on Windows.
 - An AMD GPU on Linux, an Intel GPU there for anything but Qwen3 speech, several NVIDIA GPUs, and NVIDIA on Windows.
-- A Mac with 8 or 16 GB of memory.
+- A real Mac with 8 or 16 GB of memory. A virtual one [has been tried](#macs-with-8-16-or-24-gb), without pictures.
 - `local-base start` on a real Linux computer, outside a container.
 - Your own `llama-server` on Linux ARM64 or macOS Intel.
 - Real phones, microphones and screen readers.
