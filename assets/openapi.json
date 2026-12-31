@@ -56,6 +56,10 @@
     {
       "name": "Web search",
       "description": "The person's own search service, and the pages it finds."
+    },
+    {
+      "name": "Research",
+      "description": "Questions that take many searches and pages, for Chat."
     }
   ],
   "paths": {
@@ -4252,6 +4256,311 @@
         }
       }
     },
+    "/_localbase/research": {
+      "get": {
+        "operationId": "listResearch",
+        "summary": "The caller's research",
+        "tags": ["Research"],
+        "description": "Newest first. At most one is going.",
+        "x-localbase-permission": "web:search",
+        "x-localbase-stability": "unstable",
+        "responses": {
+          "200": {
+            "description": "The research kept for the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {"const": "list"},
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {"type": "string"},
+                          "version": {"type": "integer"},
+                          "status": {
+                            "type": "string",
+                            "enum": ["planning", "planned", "looking", "writing", "done", "stopped", "failed"],
+                            "description": "`planned` waits for its start. `looking` searches and reads. `writing` writes the report."
+                          },
+                          "question": {"type": "string"},
+                          "created_at": {"type": "integer"},
+                          "elapsed_ms": {"type": "integer"}
+                        },
+                        "required": ["id", "version", "status", "question", "created_at", "elapsed_ms"]
+                      }
+                    }
+                  },
+                  "required": ["object", "data"]
+                }
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"}
+        }
+      },
+      "post": {
+        "operationId": "planResearch",
+        "summary": "Plan research on the web",
+        "tags": ["Research"],
+        "description": "The model splits the question into sub-questions, and the plan then waits for its start: nothing is searched before. The model is asked as the caller, so this also takes `inference:chat`. A plan of the caller's that was never started is replaced. Nothing asked, searched, read or written is logged. A research is deleted 24 hours after it ended.",
+        "x-localbase-permission": "web:search",
+        "x-localbase-stability": "unstable",
+        "requestBody": {
+          "required": true,
+          "description": "At most 64 KiB.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "question": {"type": "string", "maxLength": 2000},
+                  "context": {
+                    "type": "string",
+                    "description": "What was said before, for what the question refers to. Only the plan sees it, and only its last 4,000 characters."
+                  },
+                  "model": {"type": "string", "description": "The chat model that does the research."},
+                  "first_source": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9000,
+                    "default": 1,
+                    "description": "The number of the first source."
+                  }
+                },
+                "required": ["question", "model"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The research, being planned.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Research"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"},
+          "409": {
+            "description": "One of the caller's is going (`research_running`), or no search service is set (`web_search_not_configured`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "429": {
+            "description": "As many are going as the gateway allows (`research_busy`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/_localbase/research/{research_id}": {
+      "parameters": [
+        {
+          "name": "research_id",
+          "in": "path",
+          "required": true,
+          "schema": {"type": "string"},
+          "description": "The research's `id`."
+        }
+      ],
+      "get": {
+        "operationId": "getResearch",
+        "summary": "A research and its report",
+        "tags": ["Research"],
+        "description": "Answers 204 when nothing changed since the version in `after`.",
+        "x-localbase-permission": "web:search",
+        "x-localbase-stability": "unstable",
+        "parameters": [
+          {"name": "after", "in": "query", "schema": {"type": "integer"}, "description": "A `version` already seen."}
+        ],
+        "responses": {
+          "200": {
+            "description": "The research.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Research"}}}
+          },
+          "204": {"description": "Nothing changed."},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {
+            "description": "No such research (`research_not_found`), or somebody else's.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"}
+        }
+      },
+      "delete": {
+        "operationId": "deleteResearch",
+        "summary": "Delete a research",
+        "tags": ["Research"],
+        "description": "Stops it if it is going.",
+        "x-localbase-permission": "web:search",
+        "x-localbase-stability": "unstable",
+        "responses": {
+          "200": {
+            "description": "Deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {"type": "string"},
+                    "object": {"const": "localbase.research.deleted"},
+                    "deleted": {"const": true}
+                  },
+                  "required": ["id", "object", "deleted"]
+                }
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {
+            "description": "No such research (`research_not_found`), or somebody else's.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"}
+        }
+      }
+    },
+    "/_localbase/research/{research_id}/start": {
+      "parameters": [
+        {
+          "name": "research_id",
+          "in": "path",
+          "required": true,
+          "schema": {"type": "string"},
+          "description": "The research's `id`."
+        }
+      ],
+      "post": {
+        "operationId": "startResearch",
+        "summary": "Start a planned research",
+        "tags": ["Research"],
+        "description": "With the sub-questions as they are now. It then searches the web and reads pages by itself, within the limits in `most`, and what it finds decides what it searches for next.",
+        "x-localbase-permission": "web:search",
+        "x-localbase-stability": "unstable",
+        "responses": {
+          "202": {
+            "description": "The research, started.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Research"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {
+            "description": "No such research (`research_not_found`), or somebody else's.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"},
+          "409": {
+            "description": "It isn't waiting to be started (`research_not_planned`), or another of the caller's is going (`research_running`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "429": {
+            "description": "As many are going as the gateway allows (`research_busy`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "parts": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 300},
+                    "minItems": 1,
+                    "maxItems": 6
+                  }
+                },
+                "required": ["parts"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/_localbase/research/{research_id}/finish": {
+      "parameters": [
+        {
+          "name": "research_id",
+          "in": "path",
+          "required": true,
+          "schema": {"type": "string"},
+          "description": "The research's `id`."
+        }
+      ],
+      "post": {
+        "operationId": "finishResearch",
+        "summary": "Write the report now",
+        "tags": ["Research"],
+        "description": "Ends the searching and writes the report from what was found, also after a stop or a failure.",
+        "x-localbase-permission": "web:search",
+        "x-localbase-stability": "unstable",
+        "responses": {
+          "202": {
+            "description": "The research, being written up or done.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Research"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {
+            "description": "No such research (`research_not_found`), or somebody else's.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"},
+          "409": {
+            "description": "Nothing was found to write up (`research_nothing_found`), or another of the caller's is going (`research_running`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "429": {
+            "description": "As many are going as the gateway allows (`research_busy`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/_localbase/research/{research_id}/stop": {
+      "parameters": [
+        {
+          "name": "research_id",
+          "in": "path",
+          "required": true,
+          "schema": {"type": "string"},
+          "description": "The research's `id`."
+        }
+      ],
+      "post": {
+        "operationId": "stopResearch",
+        "summary": "Stop a research",
+        "tags": ["Research"],
+        "description": "It keeps what it found. Stopping one that ended changes nothing.",
+        "x-localbase-permission": "web:search",
+        "x-localbase-stability": "unstable",
+        "responses": {
+          "200": {
+            "description": "The research, stopped.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Research"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {
+            "description": "No such research (`research_not_found`), or somebody else's.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"}
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "getHealth",
@@ -6360,6 +6669,11 @@
           "remote_media_not_allowed",
           "request_aborted",
           "request_timeout",
+          "research_busy",
+          "research_not_found",
+          "research_not_planned",
+          "research_nothing_found",
+          "research_running",
           "role_not_found",
           "route_disabled",
           "run_not_found",
@@ -7316,6 +7630,92 @@
           }
         },
         "required": ["status", "reason", "modalities"]
+      },
+      "Research": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "object": {"const": "localbase.research"},
+          "version": {"type": "integer", "description": "Grows with each change."},
+          "status": {
+            "type": "string",
+            "enum": ["planning", "planned", "looking", "writing", "done", "stopped", "failed"],
+            "description": "`planned` waits for its start. `looking` searches and reads. `writing` writes the report."
+          },
+          "model": {"type": "string"},
+          "question": {"type": "string", "description": "Once planned, the question as it reads without the chat."},
+          "parts": {"type": "array", "items": {"type": "string"}, "description": "The sub-questions."},
+          "level": {"type": "integer", "description": "The round of searching and reading it is in, or was in last."},
+          "doing": {"type": "string", "enum": ["", "searching", "choosing", "reading", "checking"], "description": "What it does while `looking`."},
+          "steps": {
+            "type": "array",
+            "description": "Each search and page, in order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {"type": "string", "enum": ["search", "page"]},
+                "text": {"type": "string", "description": "What was searched for, or the page's title."},
+                "url": {"type": "string", "description": "The page's address."},
+                "count": {"type": "integer", "description": "Results found, or notes taken."},
+                "error": {"type": "string", "description": "Why it brought nothing, or empty."}
+              },
+              "required": ["kind", "text", "url", "count", "error"]
+            }
+          },
+          "sources": {
+            "type": "array",
+            "description": "The pages that notes were taken from. The report cites them as `[n]`.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "n": {"type": "integer"},
+                "url": {"type": "string"},
+                "title": {"type": "string"},
+                "date": {"type": "string", "description": "The day the page says it is from, or empty."}
+              },
+              "required": ["n", "url", "title", "date"]
+            }
+          },
+          "searches": {"type": "integer"},
+          "pages": {"type": "integer", "description": "Pages read."},
+          "notes": {"type": "integer"},
+          "most": {
+            "type": "object",
+            "description": "The limits this research is held to.",
+            "properties": {"parts": {"type": "integer"}, "searches": {"type": "integer"}, "pages": {"type": "integer"}},
+            "required": ["parts", "searches", "pages"]
+          },
+          "report": {"type": "string", "description": "Markdown. Empty until `done`."},
+          "error": {"type": "string", "description": "Why it `failed` or `stopped`, or empty."},
+          "can_write": {
+            "type": "boolean",
+            "description": "It ended early, and `finish` can still write up what it found."
+          },
+          "created_at": {"type": "integer", "description": "Milliseconds since 1970."},
+          "elapsed_ms": {"type": "integer", "description": "How long it has worked since its start."}
+        },
+        "required": [
+          "id",
+          "object",
+          "version",
+          "status",
+          "model",
+          "question",
+          "parts",
+          "level",
+          "doing",
+          "steps",
+          "sources",
+          "searches",
+          "pages",
+          "notes",
+          "most",
+          "report",
+          "error",
+          "can_write",
+          "created_at",
+          "elapsed_ms"
+        ]
       },
       "Run": {
         "type": "object",

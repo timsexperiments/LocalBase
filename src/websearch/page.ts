@@ -10,13 +10,22 @@ import * as netguard from "../netguard/netguard.ts"
 import { webError } from "./errors.ts"
 import { AGENT, drop, type Fetch, firstBytes, send } from "./request.ts"
 import { allows } from "./robots.ts"
-import { htmlText, type PageText, start, tidy } from "./text.ts"
+import { MAX_URL } from "./searxng.ts"
+import { htmlText, type PageText, start, tidy, type WholePage } from "./text.ts"
 
 export interface Page extends PageText {
   /** Where the redirects ended. */
   readonly url: string
   /** Only the start of the page is here. */
   readonly cut: boolean
+}
+
+/** A page with what leads on from it. */
+export interface LinkedPage extends Page {
+  /** Public web pages it links to, each once and not itself. */
+  readonly links: ReadonlyArray<{ readonly url: string; readonly words: string }>
+  /** The day it says it was published or changed, as YYYY-MM-DD, or "". */
+  readonly date: string
 }
 
 const MAX_REDIRECTS = 5
@@ -123,7 +132,30 @@ const permitted = (fetch: Fetch, asked: Map<string, string | undefined>) => (url
     if (!allows(robots, AGENT, url)) return yield* refuses()
   })
 
-export const readPage = (address: string, fetch: Fetch = publicFetch, timeoutMs = PAGE_TIMEOUT_MS) =>
+/** Where a page's links lead, without what no search result could be. */
+const leads = ({ links, base }: WholePage, at: URL): LinkedPage["links"] => {
+  const from = URL.parse(base, at.href) ?? at
+  const seen = new Set([at.origin + at.pathname + at.search])
+  return links.flatMap(({ href, words }) => {
+    const u = URL.parse(href, from.href)
+    if (u === null) return []
+    u.hash = ""
+    if (u.username !== "" || u.password !== "" || u.href.length > MAX_URL || seen.has(u.href)) return []
+    if (netguard.checkUrl({}, u) !== undefined) return []
+    seen.add(u.href)
+    return { url: u.href, words }
+  })
+}
+
+const PLAIN = { title: "", links: [], base: "", date: "" }
+
+/** A page with its links and date, and up to maxText characters of its text. */
+export const readLinkedPage = (
+  address: string,
+  maxText: number,
+  fetch: Fetch = publicFetch,
+  timeoutMs = PAGE_TIMEOUT_MS
+) =>
   Effect.gen(function* () {
     const { res, at } = yield* follow(fetch, new URL(address), permitted(fetch, new Map()))
     if (res.status !== 200) {
@@ -143,14 +175,17 @@ export const readPage = (address: string, fetch: Fetch = publicFetch, timeoutMs 
     const charset =
       charsetIn(type) || (isHTML ? charsetIn(new TextDecoder("latin1").decode(body.subarray(0, 2048))) : "")
     const content = decode(body, charset)
-    const { title, text } = isHTML ? htmlText(content) : { title: "", text: tidy(content) }
+    const whole = isHTML ? htmlText(content) : { ...PLAIN, text: tidy(content) }
+    const { title, text, date } = whole
     if (text === "")
       return yield* webError("web_page_not_text", "The page has no text to read. It may need a browser to show it.")
-    const page: Page = {
+    const page: LinkedPage = {
       url: at.href,
       title,
-      text: start(text, MAX_TEXT),
-      cut: cut || text.length > MAX_TEXT
+      text: start(text, maxText),
+      cut: cut || text.length > maxText,
+      links: leads(whole, at),
+      date
     }
     return page
   }).pipe(
@@ -166,3 +201,11 @@ export const readPage = (address: string, fetch: Fetch = publicFetch, timeoutMs 
       orElse: () => Effect.fail(failed("The site took too long to answer."))
     })
   )
+
+export const readPage = (address: string, fetch: Fetch = publicFetch, timeoutMs = PAGE_TIMEOUT_MS) =>
+  Effect.map(readLinkedPage(address, MAX_TEXT, fetch, timeoutMs), ({ url, title, text, cut }): Page => ({
+    url,
+    title,
+    text,
+    cut
+  }))

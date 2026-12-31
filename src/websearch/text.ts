@@ -10,6 +10,21 @@ export interface PageText {
   readonly text: string
 }
 
+export interface PageLink {
+  /** As the page wrote it: it may be relative, or no address at all. */
+  readonly href: string
+  readonly words: string
+}
+
+export interface WholePage extends PageText {
+  /** The links in the text, in its order. */
+  readonly links: ReadonlyArray<PageLink>
+  /** What the page's links are relative to, if it says so. */
+  readonly base: string
+  /** The day the page says it was published or changed, as YYYY-MM-DD, or "". */
+  readonly date: string
+}
+
 /**
  * Characters that show nothing: controls, and what Unicode says to ignore, such as direction marks, zero-width
  * spaces, fillers, and the variation selectors and tags that can spell out words only a model sees. An emoji
@@ -96,7 +111,34 @@ const isHidden = (tag: string) => {
   }
   return false
 }
+const attributes = (tag: string): Map<string, string> => {
+  const found = new Map<string, string>()
+  for (const [, name, value = ""] of tag.matchAll(ATTRIBUTE)) {
+    const key = name!.toLowerCase()
+    if (!found.has(key)) found.set(key, decodeEntities(value.replace(/^(["'])(.*)\1$/s, "$2")))
+  }
+  return found
+}
+
 const NAME = /[a-zA-Z][^\s/>]*/y
+
+/** Which of a page's dates to believe, best first. */
+const DATED = [
+  ...["article:modified_time", "datemodified", "og:updated_time", "last-modified", "article:published_time"],
+  ...["datepublished", "citation_publication_date", "citation_date", "dc.date.issued", "dc.date", "dcterms.date"],
+  ...["date", "pubdate", "publish-date", "time"]
+]
+const JSON_DATE = /"(dateModified|datePublished)"\s{0,9}:\s{0,9}"([^"]{8,40})"/g
+
+/** YYYY-MM-DD for a date that starts with a whole one, or "". */
+const day = (s: string): string => {
+  const [, y, m, d] = /^\s*((?:19|20)\d\d)[-/]?(\d\d)[-/]?(\d\d)(?!\d)/.exec(s) ?? []
+  const iso = `${y}-${m}-${d}`
+  return y !== undefined && !Number.isNaN(Date.parse(iso)) ? iso : ""
+}
+
+const MAX_LINKS = 500
+const MAX_LINK_WORDS = 120
 
 /** Where a tag ends: the ">" outside its quotes, or -1. */
 const tagEnd = (html: string, from: number): number => {
@@ -111,9 +153,24 @@ const tagEnd = (html: string, from: number): number => {
   return -1
 }
 
-const read = (html: string, lower: string, dropped: (name: string) => boolean): PageText => {
+const read = (html: string, lower: string, dropped: (name: string) => boolean): WholePage => {
   const out: Array<string> = []
+  const links: Array<PageLink> = []
+  const dates = new Map<string, string>()
+  const dated = (key: string, given: string) => {
+    const known = DATED.includes(key) ? day(given) : ""
+    if (known !== "" && !dates.has(key)) dates.set(key, known)
+  }
   let title = ""
+  let base = ""
+  // The link being read, and where its words start in out.
+  let link: { readonly href: string; readonly from: number } | undefined
+  const endLink = () => {
+    if (link === undefined) return
+    const words = plainLine(decodeEntities(out.slice(link.from).join("")), MAX_LINK_WORDS)
+    if (words !== "" && links.length < MAX_LINKS) links.push({ href: link.href, words })
+    link = undefined
+  }
   // The element being left out, and how many of its name are open inside it.
   let skip = ""
   let depth = 0
@@ -154,6 +211,7 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
     at = end + 1
     if (closing) {
       if (skip === name && --depth === 0) skip = ""
+      else if (name === "a") endLink()
       else if (BLOCK.has(name) && name !== "li" && name !== "tr") say("\n")
       else if (name === "td" || name === "th") say(" | ")
       continue
@@ -162,6 +220,8 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
       const close = lower.indexOf("</" + name, at)
       const inner = html.slice(at, close < 0 ? html.length : close)
       if (name === "title" && title === "") title = inner
+      if (name === "script" && /ld\+json/i.test(html.slice(lt, end)))
+        for (const [, key, given] of inner.matchAll(JSON_DATE)) dated(key!.toLowerCase(), given!)
       if (close < 0) break
       at = close
       continue
@@ -176,12 +236,28 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
       depth = 1
       continue
     }
+    if (name === "a") {
+      endLink()
+      const href = attributes(tag).get("href")
+      if (href !== undefined) link = { href, from: out.length }
+    } else if (name === "meta") {
+      const a = attributes(tag)
+      dated((a.get("property") ?? a.get("name") ?? a.get("itemprop") ?? "").toLowerCase(), a.get("content") ?? "")
+    } else if (name === "time") dated("time", attributes(tag).get("datetime") ?? "")
+    else if (name === "base" && base === "") base = attributes(tag).get("href") ?? ""
     if (name === "li") say("\n- ")
     else if (/^h[1-6]$/.test(name)) say("\n\n" + "#".repeat(Number(name[1])) + " ")
     else if (name === "p" || name === "table" || name === "pre") say("\n\n")
     else if (BLOCK.has(name)) say("\n")
   }
-  return { title: plainLine(decodeEntities(title), 300), text: tidy(decodeEntities(out.join(""))) }
+  endLink()
+  return {
+    title: plainLine(decodeEntities(title), 300),
+    text: tidy(decodeEntities(out.join(""))),
+    links,
+    base,
+    date: dates.get(DATED.find((key) => dates.has(key)) ?? "") ?? ""
+  }
 }
 
 /** Text without what can't be seen, and with no more white space than its paragraphs need. */
@@ -197,7 +273,7 @@ export const tidy = (s: string): string =>
 /** A page this short with its menus left out may be all menus. */
 const FEW = 200
 
-export const htmlText = (html: string): PageText => {
+export const htmlText = (html: string): WholePage => {
   // The same length as html, so places in one are places in the other.
   const lower = html.replace(/[A-Z]+/g, (s) => s.toLowerCase())
   const main = read(html, lower, (name) => DROPPED.has(name) || AROUND.has(name))

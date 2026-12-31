@@ -1,0 +1,189 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/**
+ * The report: a section for each sub-question, then what they come to together, then the answer that
+ * stands first. Code keeps out source numbers and figures that aren't in the notes, and writes the notes
+ * themselves where the model gives nothing usable.
+ */
+import { Effect } from "effect"
+import { askObject, askText, type AskError, type Model, room, shape, strings, words } from "./ask.ts"
+import { checkedText, citations, claimLine, numbersIn } from "./checks.ts"
+import { independent, inTurn, noteLine, NOT_ORDERS } from "./steps.ts"
+import type { Note, State } from "./state.ts"
+
+const { list, object, string } = shape
+
+const SURE = { high: "Sure", medium: "Fairly sure", low: "Not sure" } as const
+type Sure = keyof typeof SURE
+
+export interface Pieces {
+  readonly sections: Array<string | undefined>
+  together: string
+  disagree: ReadonlyArray<string>
+  answer: string
+  sure: Sure | undefined
+  why: string
+  missing: ReadonlyArray<string>
+}
+
+export const noPieces = (): Pieces => ({
+  sections: [],
+  together: "",
+  disagree: [],
+  answer: "",
+  sure: undefined,
+  why: "",
+  missing: []
+})
+
+const RULES = [
+  NOT_ORDERS,
+  `Use only the notes. Put the number of its source after each statement, like [2]. Never write a figure or a source that isn't in the notes, and no addresses.`,
+  `Write plainly, in the language of the question. Say when something was true if it may have changed.`
+]
+
+const heading = (s: string) => claimLine(s, 300)
+
+/** Fills p piece by piece, so that whatever is there when time runs out can be used. */
+export const write = (m: Model, s: State, p: Pieces, today: string, changed: Effect.Effect<void>) =>
+  Effect.gen(function* () {
+    const sources = new Map(s.sources.map((x) => [x.n, x]))
+    const known = (notes: ReadonlyArray<Note>) =>
+      new Set([
+        ...numbersIn(`${s.question} ${s.parts.map((x) => x.question).join(" ")} ${today.replaceAll("-", " ")}`),
+        ...notes.flatMap((n) =>
+          numbersIn(`${n.claim} ${n.quote} ${n.when} ${sources.get(n.source)!.date.replaceAll("-", " ")}`)
+        )
+      ])
+    const check = (text: string, notes: ReadonlyArray<Note>) =>
+      checkedText(text, new Set(notes.map((n) => n.source)), known(notes))
+
+    for (const [at, part] of s.parts.entries()) {
+      const notes = s.notes.filter((n) => n.part === at)
+      if (notes.length === 0) continue
+      const q = {
+        system: [
+          `You write one section of a research report. Today is ${today}.`,
+          `Answer the sub-question in 1 to 3 short paragraphs, 180 words at most, no heading. Bring what belongs together into one statement with all its sources, rather than going through the notes. Say where the notes disagree, and what rests on one source or an old one.`,
+          ...RULES
+        ].join("\n"),
+        user: `The whole question: ${s.question}\nThe sub-question: ${part.question}\n\nThe notes:\n`,
+        maxTokens: 700
+      }
+      const [lines] = inTurn([notes.map((n) => noteLine(n, sources, true))], room(m, q.maxTokens))
+      const written = yield* Effect.result(askText(m, q, lines!.join("\n")))
+      if (written._tag === "Failure" && written.failure.reason === "gone") return yield* written.failure
+      const text = written._tag === "Success" ? check(written.success.replace(/^#{1,6} .*\n+/, ""), notes) : ""
+      p.sections[at] = citations(text).length > 0 ? text : undefined
+      yield* changed
+    }
+
+    const found = s.parts
+      .flatMap((part, at) => {
+        const text = section(s, p, at)
+        return text === "" ? [] : `Sub-question: ${part.question}\n${text}`
+      })
+      .join("\n\n")
+    const answered = s.parts.filter((_, at) => section(s, p, at) !== "").length
+    if (answered > 1) {
+      const together = yield* askObject(
+        m,
+        {
+          system: [
+            `You compare the findings of a research report and draw conclusions. Today is ${today}.`,
+            `together: 1 or 2 paragraphs, 200 words at most, on what the findings mean together for the question: how the options or views compare, what causes or explains what, what weighs most, what follows. Don't repeat the findings one after another.`,
+            `disagree: where sources contradict each other or measure different things, each in one or two sentences: who says what, with source numbers, and which is better backed. An empty list when they don't.`,
+            ...RULES
+          ].join("\n"),
+          user: `The question: ${s.question}\n\nThe findings:\n`,
+          maxTokens: 1000,
+          schema: object({ together: string, disagree: list(string, 4) })
+        },
+        found,
+        (o) => (words(o["together"]) === "" ? undefined : o)
+      )
+      p.together = check(words(together?.["together"]), s.notes)
+      p.disagree = strings(together?.["disagree"])
+        .map((x) => check(x, s.notes).replace(/\s+/g, " "))
+        .filter((x) => citations(x).length > 0)
+      yield* changed
+    }
+
+    const answer = yield* askObject(
+      m,
+      {
+        system: [
+          `You write the opening of a research report. Today is ${today}.`,
+          `answer: the answer to the question first, straight away, in 2 to 5 sentences with source numbers. If the findings don't answer it, say that first, then what they do show.`,
+          `sure: how well the findings back the answer: high for several independent sources that agree, medium for some doubt, low for few, old or conflicting ones.`,
+          `why: the reason for that, in one sentence.`,
+          `missing: what the question needs that the findings don't have, each in one short sentence. An empty list if nothing important is.`,
+          ...RULES
+        ].join("\n"),
+        user: `The question: ${s.question}\n\nThe findings:\n`,
+        maxTokens: 900,
+        schema: object({
+          answer: string,
+          sure: { type: "string", enum: Object.keys(SURE) },
+          why: string,
+          missing: list(string, 5)
+        })
+      },
+      [found, p.together, ...p.disagree].join("\n\n"),
+      (o) => (words(o["answer"]) === "" ? undefined : o)
+    )
+    p.answer = check(words(answer?.["answer"]), s.notes)
+    const sure = words(answer?.["sure"])
+    p.sure = Object.hasOwn(SURE, sure) ? (sure as Sure) : undefined
+    p.why = check(words(answer?.["why"]), s.notes).replace(/\s+/g, " ")
+    p.missing = strings(answer?.["missing"])
+      .map((x) => claimLine(x, 240))
+      .filter(Boolean)
+  }) satisfies Effect.Effect<void, AskError>
+
+/** A section as written, or its notes one by one. "" when there are none. */
+const section = (s: State, p: Pieces, at: number): string =>
+  p.sections[at] ??
+  s.notes
+    .filter((n) => n.part === at)
+    .map((n) => `- ${n.claim} [${n.source}]`)
+    .join("\n")
+
+/** What code can tell of how well backed an answer is: a model says "sure" on one source. */
+const sureness = (s: State, given: Sure | undefined): Sure | undefined => {
+  const sites = independent(s).size
+  if (sites <= 1) return "low"
+  return given === "high" && sites < 3 ? "medium" : given
+}
+
+export const compose = (s: State, p: Pieces): string => {
+  const bare = s.parts.flatMap((part, at) => (s.notes.some((n) => n.part === at) ? [] : heading(part.question)))
+  const missing = [
+    ...new Set([...bare.map((x) => `Nothing usable was found on: ${x}`), ...(p.answer === "" ? s.missing : p.missing)])
+  ]
+  const gaps = missing.length === 0 ? [] : ["## What couldn’t be found", missing.map((x) => `- ${x}`).join("\n")]
+  if (s.notes.length === 0) {
+    const pages = s.steps.filter((x) => x.kind === "page")
+    const why = pages.some((x) => x.error === "")
+      ? "The pages that could be read say nothing that helps."
+      : pages.length > 0
+        ? "None of the pages found could be read."
+        : "No page was read."
+    return ["No answer was found. " + why, ...gaps].join("\n\n")
+  }
+  const sure = sureness(s, p.sure)
+  const sites = independent(s).size
+  const backing = `${s.sources.length === 1 ? "1 page" : `${s.sources.length} pages`} from ${sites === 1 ? "1 independent site" : `${sites} independent sites`}`
+  return [
+    p.answer || "A summary couldn’t be written. These are the findings.",
+    `**How sure this is:** ${sure === undefined ? "" : SURE[sure] + ". "}${p.why === "" ? "" : p.why.replace(/([^.!?…])$/, "$1.") + " "}It rests on ${backing}.`,
+    "## Findings",
+    ...s.parts.flatMap((part, at) => {
+      const text = section(s, p, at)
+      return text === "" ? [] : [`### ${heading(part.question)}`, text]
+    }),
+    ...(p.together === "" ? [] : ["## What this comes to", p.together]),
+    ...(p.disagree.length === 0 ? [] : ["## Where sources disagree", p.disagree.map((x) => `- ${x}`).join("\n")]),
+    ...gaps
+  ].join("\n\n")
+}

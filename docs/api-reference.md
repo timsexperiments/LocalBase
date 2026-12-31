@@ -2230,6 +2230,178 @@ The search service gets the words and nothing else. Neither they nor the results
 - `502`: The search service failed: `web_search_unreachable`, `web_search_no_json` (its JSON format is off) or `web_search_failed`.
 - `503`: The search service refuses more searches for now (`web_search_busy`), or the settings can't be read (`service_unavailable`).
 
+## Research
+
+Questions that take many searches and pages, for Chat.
+
+### `GET /_localbase/research`
+
+The caller's research.
+
+Newest first. At most one is going.
+
+**Needs:** `web:search`.
+
+**Responses:**
+
+- `200`: The research kept for the caller.
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+
+### `POST /_localbase/research`
+
+Plan research on the web.
+
+The model splits the question into sub-questions, and the plan then waits for its start: nothing is searched before. The model is asked as the caller, so this also takes `inference:chat`. A plan of the caller's that was never started is replaced. Nothing asked, searched, read or written is logged. A research is deleted 24 hours after it ended.
+
+**Needs:** `web:search`.
+
+**Request:** `application/json`. At most 64 KiB.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `context` | string |  | What was said before, for what the question refers to. Only the plan sees it, and only its last 4,000 characters. |
+| `first_source` | integer |  | The number of the first source. |
+| `model` | string | yes | The chat model that does the research. |
+| `question` | string | yes |  |
+
+**Responses:**
+
+- `202`: The research, being planned.
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `409`: One of the caller's is going (`research_running`), or no search service is set (`web_search_not_configured`).
+- `429`: As many are going as the gateway allows (`research_busy`).
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
+### `GET /_localbase/research/{research_id}`
+
+A research and its report.
+
+Answers 204 when nothing changed since the version in `after`.
+
+**Needs:** `web:search`.
+
+**Parameters:**
+
+| Name | In | Type | Required | About |
+|---|---|---|---|---|
+| `research_id` | path | string | yes | The research's `id`. |
+| `after` | query | integer |  | A `version` already seen. |
+
+**Responses:**
+
+- `200`: The research.
+- `204`: Nothing changed.
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: No such research (`research_not_found`), or somebody else's.
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+
+### `DELETE /_localbase/research/{research_id}`
+
+Delete a research.
+
+Stops it if it is going.
+
+**Needs:** `web:search`.
+
+**Parameters:**
+
+| Name | In | Type | Required | About |
+|---|---|---|---|---|
+| `research_id` | path | string | yes | The research's `id`. |
+
+**Responses:**
+
+- `200`: Deleted.
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: No such research (`research_not_found`), or somebody else's.
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+
+### `POST /_localbase/research/{research_id}/finish`
+
+Write the report now.
+
+Ends the searching and writes the report from what was found, also after a stop or a failure.
+
+**Needs:** `web:search`.
+
+**Parameters:**
+
+| Name | In | Type | Required | About |
+|---|---|---|---|---|
+| `research_id` | path | string | yes | The research's `id`. |
+
+**Responses:**
+
+- `202`: The research, being written up or done.
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: No such research (`research_not_found`), or somebody else's.
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `409`: Nothing was found to write up (`research_nothing_found`), or another of the caller's is going (`research_running`).
+- `429`: As many are going as the gateway allows (`research_busy`).
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
+### `POST /_localbase/research/{research_id}/start`
+
+Start a planned research.
+
+With the sub-questions as they are now. It then searches the web and reads pages by itself, within the limits in `most`, and what it finds decides what it searches for next.
+
+**Needs:** `web:search`.
+
+**Parameters:**
+
+| Name | In | Type | Required | About |
+|---|---|---|---|---|
+| `research_id` | path | string | yes | The research's `id`. |
+
+**Request:** `application/json`.
+
+| Field | Type | Required | About |
+|---|---|---|---|
+| `parts` | list of string | yes |  |
+
+**Responses:**
+
+- `202`: The research, started.
+- `400`: The request is invalid (`validation_failed` and more specific codes).
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: No such research (`research_not_found`), or somebody else's.
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+- `409`: It isn't waiting to be started (`research_not_planned`), or another of the caller's is going (`research_running`).
+- `429`: As many are going as the gateway allows (`research_busy`).
+- `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
+
+### `POST /_localbase/research/{research_id}/stop`
+
+Stop a research.
+
+It keeps what it found. Stopping one that ended changes nothing.
+
+**Needs:** `web:search`.
+
+**Parameters:**
+
+| Name | In | Type | Required | About |
+|---|---|---|---|---|
+| `research_id` | path | string | yes | The research's `id`. |
+
+**Responses:**
+
+- `200`: The research, stopped.
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: No such research (`research_not_found`), or somebody else's.
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+
 ## Error codes
 
 Every code this gateway's own routes answer with. `error.code` can also hold a code a backend sent, or null. A later version can add codes, so handle one you don't know by its HTTP status. Two can answer any route: `request_timeout` (408), when a request's body stops arriving, and `too_busy` (503), when there are too many open connections.
@@ -2313,6 +2485,11 @@ Every code this gateway's own routes answer with. `error.code` can also hold a c
 - `remote_media_not_allowed`
 - `request_aborted`
 - `request_timeout`
+- `research_busy`
+- `research_not_found`
+- `research_not_planned`
+- `research_nothing_found`
+- `research_running`
 - `role_not_found`
 - `route_disabled`
 - `run_not_found`

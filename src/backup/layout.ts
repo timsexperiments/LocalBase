@@ -69,6 +69,7 @@ export const INCLUDED_DIRS: ReadonlyArray<string> = ["catalog.d", "backends.d", 
 export const NOT_INCLUDED_TOP: Readonly<Record<string, string>> = {
   models: "Large, and downloaded again. Restore lists which to install",
   runs: "Replies in progress. No prompt or reply ever goes in a backup",
+  research: "Questions and reports, which are kept for a day. None ever goes in a backup",
   logs: "Not settings, and they stay on the computer they describe",
   bin: "Downloaded again, and programs should not travel in a data file",
   runtime: "Tied to this machine and this process",

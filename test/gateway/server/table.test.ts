@@ -88,6 +88,13 @@ PATCH /_localbase/tools/ID/tool
 POST /_localbase/tools/ID/call
 POST /_localbase/web-search/query
 POST /_localbase/web-search/page
+GET /_localbase/research
+POST /_localbase/research
+GET /_localbase/research/ID
+DELETE /_localbase/research/ID
+POST /_localbase/research/ID/start
+POST /_localbase/research/ID/finish
+POST /_localbase/research/ID/stop
 POST /_localbase/runs/v1/chat/completions
 POST /_localbase/runs/v1/systemone
 POST /_localbase/runs/v1/images/generations
@@ -124,6 +131,9 @@ test("a page may call exactly what is listed", () => {
     "/_localbase/models/ID/placement",
     "/_localbase/models/a/b/unload",
     "/_localbase/models//unload",
+    "/_localbase/research/",
+    "/_localbase/research/ID/x",
+    "/_localbase/research/ID/stop/x",
     "/_localbase/runs/",
     "/_localbase/runs/ID/x",
     "/_localbase/runs/ID/events/x",

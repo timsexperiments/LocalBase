@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as netguard from "../../src/netguard/netguard.ts"
-import { MAX_TEXT, readPage } from "../../src/websearch/page.ts"
+import { MAX_TEXT, readLinkedPage, readPage } from "../../src/websearch/page.ts"
 import { REF_LIFE_MS, Refs } from "../../src/websearch/refs.ts"
 import type { Fetch } from "../../src/websearch/request.ts"
 import { allows } from "../../src/websearch/robots.ts"
@@ -230,6 +230,19 @@ describe("a page of the results", () => {
     expect((await failure(readPage("https://a.example/x", fetch))).message).toContain("robots.txt")
     expect((await failure(readPage("https://c.example/x", fetch))).message).toContain("isn’t working")
     expect(asked.filter((url) => /private|c.example\/x/.test(url))).toEqual([])
+  })
+
+  test("read for research says where it leads: public pages, each once and not itself", async () => {
+    const address = "https://a.example/x"
+    const hrefs = ["/x#top", "/y", "/y#part", "https://b.example/", "http://127.0.0.1/", "file:///etc/passwd"]
+    const more = ["http://me:pw@c.example/", "javascript:alert(1)", "http://["]
+    const { asked, fetch } = web({
+      [address]: () => html([...hrefs, ...more].map((h) => `<a href="${h}">to ${h}</a>`).join(" "))
+    })
+    const { links, text } = await run(readLinkedPage(address, 10, fetch))
+    expect(links.map((l) => l.url)).toEqual(["https://a.example/y", "https://b.example/"])
+    expect(text).toHaveLength(10)
+    expect(asked).toEqual(["https://a.example/robots.txt", address])
   })
 
   test("that is huge is read from its start, and says it was cut", async () => {

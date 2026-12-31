@@ -28,6 +28,7 @@ import type * as Runs from "./runs/manager.ts"
 import type { Status } from "./status.ts"
 import type { HandlerKey, RouteSpec } from "./table.ts"
 import type { Tools } from "./tools.ts"
+import type { Research } from "./research.ts"
 import type { WebSearch } from "./websearch.ts"
 
 export interface Parts {
@@ -41,6 +42,7 @@ export interface Parts {
   readonly models: Models.Handler
   readonly tools: Tools
   readonly webSearch: WebSearch
+  readonly research: Research
   readonly runs: Runs.Manager
   readonly audit: AuditHost
   /** Runs a route with the process spawner the gateway was made with. */
@@ -124,6 +126,11 @@ const handlers = (p: Parts): Record<HandlerKey, Route> => {
     webSearch: p.webSearch.setup,
     webSearchQuery: p.webSearch.query,
     webSearchPage: p.webSearch.page,
+    research: p.research.collection,
+    researchOne: p.research.one,
+    researchStart: p.research.start,
+    researchFinish: p.research.finish,
+    researchStop: p.research.stop,
     accessManagement: keys.accessManagement,
     apiKeys: keys.apiKeys,
     hfToken: keys.hfToken,

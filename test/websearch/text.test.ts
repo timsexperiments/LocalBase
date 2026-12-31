@@ -95,3 +95,39 @@ test("nothing hides in fillers, blank braille or variation selectors, and an emo
   expect([visible("a\u2800b"), plainLine("\u2800\u2800", 9)]).toEqual(["a b", ""])
   expect(visible("❤\ufe0f 한국어 ⠓⠊ 日本　語")).toBe("❤ 한국어 ⠓⠊ 日本　語")
 })
+
+describe("what leads on from a page", () => {
+  test("is its links with their words, in order, and what they are relative to", () => {
+    const { links, base } = htmlText(
+      `<base href="/docs/"><p>See <a href="a?x=1&amp;y=2">the <b>first</b></a>, <a href='#here'></a><a name="x">no link</a> and <a href=b>second</a>`
+    )
+    expect(base).toBe("/docs/")
+    expect(links).toEqual([
+      { href: "a?x=1&y=2", words: "the first" },
+      { href: "b", words: "second" }
+    ])
+  })
+
+  test("hidden links aren't among them", () => {
+    expect(htmlText(`<p>${LONG}</p><div hidden><a href="/trap">Trap</a></div>`).links).toEqual([])
+  })
+
+  test("is at most 500 links", () => {
+    expect(htmlText('<a href="/x">x</a> '.repeat(600)).links).toHaveLength(500)
+  })
+})
+
+test.each([
+  ['<meta property="article:published_time" content="2024-03-05T10:00:00Z">', "2024-03-05"],
+  ['<meta name="date" content="2020-01-01"><meta property="article:modified_time" content="2025-02-03">', "2025-02-03"],
+  [
+    '<script type="application/ld+json">{"datePublished": "2023-07-08", "dateModified":"2023-09-10"}</script>',
+    "2023-09-10"
+  ],
+  ['<time datetime="2022-11-12T08:00">last week</time>', "2022-11-12"],
+  ['<meta name="date" content="2024-13-45">', ""],
+  ['<meta name="date" content="last spring">', ""],
+  ["<p>12 May 2021</p>", ""]
+])("the day of a page is what it says of itself: %s", (html, date) => {
+  expect(htmlText(`<head>${html}</head><p>${LONG}</p>`).date).toBe(date)
+})

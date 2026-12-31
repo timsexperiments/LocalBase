@@ -16,6 +16,8 @@
  * - "fake:event <json>" streams one word and then this as the last event.
  * - "fake:stall" streams one word and then nothing until the client leaves.
  *
+ * A research's requests are answered by research.ts.
+ *
  * Embeddings are made from each input's words, so texts that share words point the same way and a
  * page's ranking can be tested. They mean nothing else.
  */
@@ -31,6 +33,7 @@ import {
   str,
   stringify
 } from "./wire.ts"
+import { researchAnswer } from "./research.ts"
 
 const count = (value: string) => (/^[+-]?\d+$/.test(value) ? Number(value) : 0)
 const numbered = (n: number) => Array.from({ length: n }, (_, i) => `w${i + 1} `).join("")
@@ -183,6 +186,14 @@ export const chat =
     if (mode.startsWith("fake:reply ")) content = mode.slice("fake:reply ".length)
     if (mode.startsWith("fake:slow ")) [content, pauseMs] = [numbered(count(mode.slice("fake:slow ".length))), 50]
     if (mode.startsWith("fake:burst ")) [content, pauseMs] = [numbered(count(mode.slice("fake:burst ".length))), 0]
+    const research = researchAnswer(str(messages[0]?.content), mode)
+    if (research !== undefined) {
+      const left = new Promise<void>((done) =>
+        request.signal.addEventListener("abort", () => (noteCancelled(), done()))
+      )
+      await Promise.race([Bun.sleep(research.ms), left])
+      content = research.text
+    }
     const offered = process.env["GGML_FAKE_USES_TOOLS"] ? (req["tools"] as Array<any> | undefined)?.[0] : undefined
     if (req["stream"] === true) {
       if (offered !== undefined) return streamCall(model, [offered.function.name, { number: 5500000000000000 }])

@@ -66,7 +66,7 @@ export const isRunEvents = (target: string): boolean => {
 const USAGE_QUERY = ["range", "from", "to", "scope", "group", "principal", "model", "route"]
 
 /**
- * The query parameters a route reads: `after` on a run's event stream, `wait` on a model unload,
+ * The query parameters a route reads: `after` on a run's event stream and on a research, `wait` on a model unload,
  * `assumeInstalled` on an admission preview, and usage's filters. Forwarding drops every other
  * query. rawQuery is the browser's request's query.
  */
@@ -81,7 +81,7 @@ export const forwardedQuery = (target: string, rawQuery: string): string => {
     return encodeQuery(kept)
   }
   let key = ""
-  if (isRunEvents(target)) key = "after"
+  if (isRunEvents(target) || target.startsWith("/_localbase/research/")) key = "after"
   else if (target.startsWith("/_localbase/models/") && target.endsWith("/unload")) key = "wait"
   else if (target.startsWith("/_localbase/models/") && target.endsWith("/admission")) key = "assumeInstalled"
   const v = q.get(key)?.[0] ?? ""

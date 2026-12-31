@@ -74,6 +74,11 @@ export type HandlerKey =
   | "webSearch"
   | "webSearchQuery"
   | "webSearchPage"
+  | "research"
+  | "researchOne"
+  | "researchStart"
+  | "researchFinish"
+  | "researchStop"
   | "ui"
   | "unmatched"
   | "metrics"
@@ -136,6 +141,14 @@ export const uiTool = (rest: string, method: string): boolean => {
   const [id, part, ...more] = rest.split("/")
   if (id === "" || more.length > 0) return false
   return (part === "tool" && method === "PATCH") || (part === "call" && method === "POST")
+}
+
+/** What the browser may call under /_localbase/research/. */
+export const uiResearch = (rest: string, method: string): boolean => {
+  const [id, action, ...more] = rest.split("/")
+  if (id === "" || more.length > 0) return false
+  if (action === undefined) return method === "GET" || method === "DELETE"
+  return ["start", "finish", "stop"].includes(action) && method === "POST"
 }
 
 /** What the browser may call under /_localbase/runs/. */
@@ -439,6 +452,17 @@ export const API_ROUTES: ReadonlyArray<RouteSpec> = [
     handler: "webSearchPage",
     ui: POST
   },
+  { pattern: "/_localbase/research", methods: GET_POST, access: { require: web }, handler: "research", ui: GET_POST },
+  {
+    pattern: "/_localbase/research/{id}",
+    methods: ["GET", "DELETE"],
+    access: { require: web },
+    handler: "researchOne",
+    uiSub: uiResearch
+  },
+  { pattern: "/_localbase/research/{id}/start", methods: POST, access: { require: web }, handler: "researchStart" },
+  { pattern: "/_localbase/research/{id}/finish", methods: POST, access: { require: web }, handler: "researchFinish" },
+  { pattern: "/_localbase/research/{id}/stop", methods: POST, access: { require: web }, handler: "researchStop" },
   { pattern: "/metrics", methods: GET_HEAD, access: { require: "system:read" }, handler: "metrics" }
 ]
 
