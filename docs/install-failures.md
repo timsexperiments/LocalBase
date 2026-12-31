@@ -16,12 +16,12 @@ A failed install says why. `local-base models install` prints `Reason: …` afte
 
 ## A file that couldn't be checked
 
-The message after `check_failed` says which of these it was:
+The message after `check_failed` says which of these it was. To try again, run `local-base models install <modelId>`.
 
-- **Reading it failed:** try again. If it fails again, check the disk.
+- **Reading it failed:** if it happens again, check the disk.
 - **Two reads gave two different checksums:** this can be a sign of faulty memory, a faulty processor or a faulty disk. Test the computer before you rely on it.
-- **Another LocalBase process is using the record of checked files:** try again when it is done.
-- **The record can't be opened or written:** check that you may write to the model's folder, `models/<kind>` in the data directory. `local-base logs --level error` has the full error. If it says that the file is not a database, delete `.checksums.json.lock.db` in that folder while LocalBase is stopped.
+- **Another LocalBase process is using the record of checked files:** let it finish first.
+- **The record can't be opened or written:** with `ENOSPC` or `EDQUOT` the disk is full, so free up space. Otherwise check that you may write to the model's folder, `models/<kind>` in the data directory. `local-base logs --level error` has the full error. If it says that the file is not a database, delete `.checksums.json.lock.db` in that folder while LocalBase is stopped.
 
 ## Stopping an install
 

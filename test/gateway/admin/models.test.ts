@@ -422,7 +422,7 @@ describe("an install", () => {
     hash = (path) => Effect.fail(new FileSystemError({ path, code: "EIO", message: `EIO: read '${path}'` }))
     expect(await failed()).toMatchObject({
       state: "failed",
-      detail: `Could not check ${weights.filename}: reading it failed (EIO). The file is kept. Try again. If it fails again, check the disk.`,
+      detail: `Could not check ${weights.filename}: reading it failed (EIO). The file is kept. If this happens again, check the disk. To try again, run "local-base models install ${OTHER}".`,
       error: { reason: "check_failed" }
     })
     expect(fs.existsSync(file(g, OTHER))).toBe(true)
@@ -430,7 +430,7 @@ describe("an install", () => {
     hash = () => Effect.succeed("0".repeat(64))
     const { note, error } = await failed()
     expect(error).toEqual({ reason: "not_found" })
-    for (const said of [weights.filename, "downloads it again", weights.sha256, "0".repeat(64)])
+    for (const said of [weights.filename, "had to be downloaded again", weights.sha256, "0".repeat(64)])
       expect(note).toContain(said)
     expect(recorded(g)[OTHER].note).toBe(note)
   })

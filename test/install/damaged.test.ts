@@ -31,6 +31,8 @@ const unreadable: Hash = (path) =>
   Effect.fail(new FileSystemError({ path, code: "EIO", message: `EIO: i/o error, read '${path}'` }))
 
 /** Reads that give these checksums; the next one fails. */
+const fullDisk: Hash = () =>
+  Effect.fail(new FileSystemError({ path: ".checksums.json", code: "ENOSPC", message: "ENOSPC: no space left" }))
 const reads =
   (...sums: Array<string>): Hash =>
   (path) =>
@@ -44,7 +46,7 @@ describe.each(["m.bin", "m.bin.partial"])("a full %s", (name) => {
     expect(f.read("m.bin")).toEqual(BODY)
     expect(f.ranges).toEqual([""])
     expect(f.notes()).toEqual([
-      `m.bin was damaged or an older version, so LocalBase downloads it again: its checksum should be ${sha256(BODY)}, but is ${sha256(DAMAGED)}.`
+      `m.bin was damaged or an older version and had to be downloaded again: its checksum should be ${sha256(BODY)}, but is ${sha256(DAMAGED)}.`
     ])
     expect(f.logged.join()).toContain(sha256(DAMAGED))
   })
@@ -61,6 +63,7 @@ describe.each(["m.bin", "m.bin.partial"])("a full %s", (name) => {
 
   test.each<[string, string, string, (f: ReturnType<typeof newChecked>) => Options]>([
     ["read", "reading it failed (EIO)", "i/o error", () => ({ hash: unreadable })],
+    ["recorded on a full disk", "The disk is full", "no space left", () => ({ hash: fullDisk })],
     ["opened", "Check that you may write", "unable to open database file", (f) => (fs.mkdirSync(f.path(LOCK)), {})],
     ["recorded", "Check that you may write", "not a database", (f) => (f.write(LOCK, NOT_A_DATABASE), {})],
     [
@@ -71,7 +74,7 @@ describe.each(["m.bin", "m.bin.partial"])("a full %s", (name) => {
     ],
     [
       "read a second time",
-      "reading it failed (EIO). The file is kept. Try again.",
+      "reading it failed (EIO). The file is kept. If this happens again, check the disk.",
       WRONG,
       () => ({ hash: reads(WRONG) })
     ]
@@ -82,6 +85,8 @@ describe.each(["m.bin", "m.bin.partial"])("a full %s", (name) => {
     expect(failure?.message).toContain(why)
     expect(failure?.message).not.toContain(f.dir)
     expect(failure?.message).not.toContain("another LocalBase process")
+    const command = 'run "local-base models install test-model"'
+    expect(failure?.message).toContain(name === "m.bin" ? command : "Then install the model again.")
     expect(reason(failure)).toBe("check_failed")
     expect(f.logged.join()).toContain(cause)
     expect([f.read(name), f.ranges]).toEqual([BODY, []])

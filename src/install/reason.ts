@@ -121,11 +121,12 @@ export const reason = (err: unknown): string => {
   const all = chain(err)
   if (all.some((e) => e instanceof InterruptedError)) return REASON_INTERRUPTED
   if (all.some((e) => Cause.isTimeoutError(e))) return REASON_TIMEOUT
+  // Before what caused it: its message says what to do, also when that is a full disk.
+  if (all.some((e) => e instanceof CheckError)) return REASON_CHECK_FAILED
   if (all.some(isDiskFull)) return REASON_DISK_FULL
   const status = all.find((e) => e instanceof HTTPStatusError)
   if (status !== undefined) return statusReason(status.code)
   if (all.some((e) => e instanceof IntegrityError)) return REASON_CHECKSUM_MISMATCH
-  if (all.some((e) => e instanceof CheckError)) return REASON_CHECK_FAILED
   // A local file error is this machine's, whatever its errno says.
   if (all.some((e) => e instanceof FileSystemError)) return REASON_UNKNOWN
   if (all.some(isTimeout)) return REASON_TIMEOUT

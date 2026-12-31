@@ -5,6 +5,8 @@ import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import type { LLMPlan } from "../../src/runtime/plan.ts"
 import type { LLMView } from "../../src/web/core.ts"
+import { join } from "node:path"
+import { verifyWith } from "../../src/install/checksums.ts"
 import { WEB_SEARCH_KEY } from "../../src/store/settings.ts"
 import { applyPolicy } from "../../src/auth/policyStore.ts"
 import { byEmail, policy, role } from "../auth/helpers.ts"
@@ -189,7 +191,7 @@ const installState = (state: string) => ({
   ]
 })
 const INSTALLING = installState("running")
-const NOTE = "m.gguf is damaged or an older version, so LocalBase downloads it again."
+const NOTE = "m.gguf was damaged or an older version and had to be downloaded again."
 const finished = (operation: object) => ({
   models: [{ id: CHAT_MODEL, operation: { action: "install", downloadedBytes: 0, totalBytes: 0, ...operation } }]
 })
@@ -212,6 +214,10 @@ const withChat = await computer({
   selected: { llm: [CHAT_MODEL] },
   active: { llm: CHAT_MODEL }
 })
+const checked = await computer({ installed: [CHAT_MODEL], selected: { llm: [CHAT_MODEL] } })
+const [weights] = checked.catalog.byId(CHAT_MODEL)!.artifacts
+const chatDir = join(checked.rootDir, "models", "llm")
+await run(verifyWith(join(chatDir, weights!.filename), weights!, chatDir, () => Effect.succeed(weights!.sha256)))
 const halfway = await computer({ partial: [CHAT_MODEL] })
 const OTHER_IMAGE = "sdxl-turbo"
 const twoPictures = await computer({
@@ -405,6 +411,22 @@ describe("models", () => {
       { ...withChat, api: { "/_localbase/model-management": finished(UNCHECKED) } },
       `/app/models/m/${CHAT_MODEL}`,
       [`Last install: ${UNCHECKED.detail}`]
+    ],
+    [
+      "leaves out that a file could not be checked once it has been",
+      { ...checked, api: { "/_localbase/model-management": finished(UNCHECKED) } },
+      `/app/models/m/${CHAT_MODEL}`,
+      ["Remove, frees "],
+      ["Last install", UNCHECKED.detail]
+    ],
+    [
+      "says why a file is gone when its new download failed before it began",
+      {
+        ...bare,
+        api: { "/_localbase/model-management": finished({ state: "failed", detail: "Failed.", note: NOTE }) }
+      },
+      `/app/models/m/${CHAT_MODEL}`,
+      [`Last install: ${NOTE} The download stopped.`, "/app/models/get/install"]
     ],
     [
       "says once that a file that could not be checked is kept",

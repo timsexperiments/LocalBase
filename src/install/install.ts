@@ -193,6 +193,7 @@ const eventFields = (run: Run, a: Artifact, index: number) => ({
   artifactCount: run.spec.artifacts.length
 })
 
+const FULL_DISK = ["ENOSPC", "EDQUOT"]
 const UNOPENED =
   'Check that you may write to the folder the model is in. "local-base logs --level error" has the full error.'
 
@@ -200,14 +201,21 @@ const UNOPENED =
 const checkError = (a: Artifact, path: string, cause: FileSystemError | LockTimeoutError | InstallError) => {
   const say = (why: string, next: string) => CheckError.of(a.filename, why, next, cause)
   if (cause instanceof LockTimeoutError) {
-    return say("another LocalBase process is using the record of checked files", "Try again when it is done.")
+    return say("another LocalBase process is using the record of checked files", "Let it finish first.")
   }
   if (cause instanceof FileSystemError && cause.path === path) {
-    return say(`reading it failed (${cause.code})`, "Try again. If it fails again, check the disk.")
+    return say(`reading it failed (${cause.code})`, "If this happens again, check the disk.")
   }
-  const code = cause instanceof FileSystemError ? ` (${cause.code})` : ""
-  return say(`the record of checked files can't be opened or written${code}`, UNOPENED)
+  const code = cause instanceof FileSystemError ? cause.code : ""
+  const why = "the record of checked files can't be opened or written" + (code && ` (${code})`)
+  return say(why, FULL_DISK.includes(code) ? "The disk is full, so free up some space." : UNOPENED)
 }
+
+/** How to repeat a check that didn't finish. A full-size file counts as installed, so no page offers it. */
+const retry = (run: Run, path: string) =>
+  path.endsWith(".partial")
+    ? "Then install the model again."
+    : `To try again, run "local-base models install ${run.spec.modelId}".`
 
 /** Fails with an IntegrityError for a damaged file, and anything else for one that couldn't be checked. */
 const verifyArtifact = Effect.fnUntraced(function* (run: Run, a: Artifact, index: number, path: string) {
@@ -215,11 +223,11 @@ const verifyArtifact = Effect.fnUntraced(function* (run: Run, a: Artifact, index
   const fields = eventFields(run, a, index)
   run.report(event({ ...fields, kind: "verification-started" }))
   const verification = yield* verifyWith(path, a, run.dir, run.options.hash).pipe(
-    Effect.mapError((e) =>
-      e instanceof IntegrityError || e instanceof UnsafeFileError || e instanceof CheckError
-        ? e
-        : checkError(a, path, e)
-    ),
+    Effect.mapError((e) => {
+      if (e instanceof IntegrityError || e instanceof UnsafeFileError) return e
+      const { message, cause } = e instanceof CheckError ? e : checkError(a, path, e)
+      return new CheckError({ message: `${message} ${retry(run, path)}`, cause })
+    }),
     Effect.tapError((e) => {
       const [log, error] =
         e instanceof IntegrityError
@@ -261,7 +269,7 @@ const discard = Effect.fnUntraced(function* (
   }
   run.phase = "preparing"
   removeQuietly(path)
-  const note = `${printable(a.filename)} was damaged or an older version, so LocalBase downloads it again: ${damage.why}.`
+  const note = `${printable(a.filename)} was damaged or an older version and had to be downloaded again: ${damage.why}.`
   run.report(event({ ...eventFields(run, a, index), kind: "note", note }))
 })
 

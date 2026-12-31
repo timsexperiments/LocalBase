@@ -255,7 +255,7 @@ test("installing over a damaged file says why it is downloaded again, and logs i
   writeFileSync(await tinyChat(cli.dir, "tiny"), "BAD!")
   box.env({ HTTPS_PROXY: "http://127.0.0.1:9", NO_PROXY: "" }) // no download gets out
   const ran = await cli.run("--json models install tiny")
-  expect(ran.stderr).toContain("so LocalBase downloads it again: its checksum should be ")
+  expect(ran.stderr).toContain("had to be downloaded again: its checksum should be ")
   expect(JSON.parse(ran.stdout)).toMatchObject({ ok: false, error: { reason: "network" } })
   expect(readFileSync(join(cli.dir, "logs", "events.jsonl"), "utf8")).toContain("A model file failed its check.")
 })

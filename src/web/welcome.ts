@@ -5,6 +5,7 @@
  * download, to a first chat. Sizes and fit are the catalog's and this machine's.
  */
 import { Effect, Result } from "effect"
+import { join } from "node:path"
 import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
 import type { Data, UI } from "./core.ts"
@@ -12,6 +13,7 @@ import * as F from "./funcs.ts"
 import { hostName } from "./host.ts"
 import { type Req, type Res, goTo, notFound, redirect } from "./http.ts"
 import { num, optionalNumber, record, records, str } from "./json.ts"
+import { isVerified } from "../install/checksums.ts"
 import { REASON_CHECK_FAILED } from "../install/reason.ts"
 import { isObject } from "../shared/guards.ts"
 import { removalOf } from "./removal.ts"
@@ -396,9 +398,15 @@ export const installOf = (u: UI, models: ReadonlyArray<Record<string, unknown>>,
   return v
 }
 
-/** What the last install of a model that is here found wrong with its files ("" for nothing). */
-export const installRemarks = (u: UI, r: Req, id: string) =>
-  Effect.map(readInstall(u, r, id), ({ v }) => [v.Unchecked ? v.Reason : "", v.Note].filter(Boolean).join(" "))
+/** What the last install of a model without a download card found wrong with its files ("" for nothing). */
+export const installRemarks = (u: UI, r: Req, spec: CatalogSpec.Spec) =>
+  Effect.map(readInstall(u, r, spec.modelId), ({ v }) => {
+    const dir = join(u.rootDir, "models", spec.kind)
+    // An install in a terminal can have checked the files since.
+    const verified = spec.artifacts.every((a) => isVerified(join(dir, a.filename), a, dir))
+    const failure = v.Unchecked ? !verified : v.Failed && v.Note !== "" && !v.Installed
+    return [v.Note, failure ? v.Reason : ""].filter(Boolean).join(" ")
+  })
 
 /** Makes the finished model the one new chats use, and says where to go. */
 const finishInstall = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {

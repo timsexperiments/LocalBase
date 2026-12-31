@@ -632,7 +632,7 @@ export const details = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   let card: DownloadCard | undefined
   yield* withLiveState(u, r, [row])
   if (!row.Installed) card = yield* downloadCard(u, r, id)
-  const remarks = row.Installed ? yield* installRemarks(u, r, id) : ""
+  const remarks = card === undefined ? yield* installRemarks(u, r, s) : ""
   const canManage = Auth.can(u.caller(r), "models:manage")
   const cfg = u.d.llm?.config() ?? emptyConfig
   const on = (cfg.selected[s.kind] ?? []).includes(id) || cfg.active[s.kind] === id
