@@ -50,6 +50,16 @@ When `--list-devices` doesn't show the planned GPU, NVIDIA's Vulkan driver is mi
 
 On Vulkan this has run on one computer with one NVIDIA GPU, and not with two of the same model. On CUDA it has run on none.
 
+## Card memory on NVIDIA and Linux
+
+With a large BAR1 window (resizable BAR), ggml maps a card's memory so that the processor can write to it directly. On an RTX 4070 SUPER with driver 615.78.08, the driver refused some of those mappings when sd-server loaded a model, and wrote hundreds of kernel log lines with `NV_ERR_NO_MEMORY`. The pictures were still right. Others have reported similar lines before a lockup, for example in [open-gpu-kernel-modules#1396](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1396).
+
+`src/runtime/gpuPin.ts` therefore sets `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1` for every Vulkan backend of a model planned for an NVIDIA GPU on Linux. ggml then uses memory that only the card sees, and uploads through a buffer in system memory. Nobody has yet checked on a card that the kernel lines stop, or measured the speed.
+
+- **Your own value wins.** Set it where the gateway starts. ggml takes any value as on, even `0`, so for `0` or an empty value LocalBase starts the backend without the variable.
+- **Several makes of GPU:** it applies to the backend's whole process, not to one card. That is harmless where the backend is held to the NVIDIA GPU. One that can't be held to it, such as CrispASR, may upload more slowly to an AMD or Intel card.
+- **Without `nvidia-smi`,** LocalBase doesn't know about the card and sets nothing.
+
 ## Release a runtime
 
 A change that needs a new runtime can merge first if its backend definition has `runtime.since`, the first release that can run it. Until the pin reaches that release, LocalBase doesn't offer the backend.

@@ -100,8 +100,8 @@ export interface LaunchCommand {
   readonly bin: string
   readonly args: ReadonlyArray<string>
   readonly cwd?: string | undefined
-  /** Added to what the backend inherits. */
-  readonly env?: Readonly<Record<string, string>> | undefined
+  /** Added to what the backend inherits; undefined takes a variable out. */
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly access: Access
   readonly host: string
   readonly port: number

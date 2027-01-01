@@ -39,8 +39,8 @@ export const LOAD_STOP_GRACE_MS = 2_000
 export interface ProcessOptions {
   /** The working directory ("" or undefined: inherit). */
   readonly cwd?: string | undefined
-  /** Added to what the child inherits. */
-  readonly env?: Readonly<Record<string, string>> | undefined
+  /** Added to what the child inherits; undefined takes a variable out. */
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
   /** Replace OUTPUT_DRAIN_LIMIT_MS and OUTPUT_DRAIN_CAP_MS (tests). */
   readonly drainLimitMs?: number | undefined
   readonly drainCapMs?: number | undefined
