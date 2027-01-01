@@ -434,15 +434,18 @@ const modes = process.platform !== "win32" && process.getuid?.() !== 0
 
 test.if(modes)("a file that can't be read now is kept until it is a day old", async () => {
   const dir = tempDir("lb-research-")
-  for (const id of ["research_new", "research_old"]) {
+  for (const id of ["research_new", "research_old", "research_later"]) {
     put(dir, record(id))
     chmodSync(join(dir, id + ".json"), 0)
   }
   const old = new Date(Date.now() - 2 * DAY)
   utimesSync(join(dir, "research_old.json"), old, old)
+  // A clock that was set back doesn't keep one for longer.
+  const later = new Date(Date.now() + 90 * DAY)
+  utimesSync(join(dir, "research_later.json"), later, later)
   let now = Date.now()
   const t = await make({ dir, now: () => now })
-  expect(readdirSync(dir)).toEqual(["research_new.json"])
+  expect(readdirSync(dir).sort()).toEqual(["research_later.json", "research_new.json"])
   expect(t.logs.flat()).toContain("Some of the kept research can't be read.")
   now += DAY + 60_000
   await t.as("me").list()

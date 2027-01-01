@@ -204,7 +204,7 @@ export class Research {
           // It may be readable the next time.
           if (isNotExist(bytes.failure)) continue
           codes.add(bytes.failure.code)
-          this.unread.set(path, writtenAt(path) ?? now)
+          this.unread.set(path, Math.min(writtenAt(path) ?? now, now))
           continue
         }
         const read = bytes._tag === "Success" ? Result.getOrUndefined(readRecord(bytes.success)) : undefined
