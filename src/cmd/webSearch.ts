@@ -97,7 +97,7 @@ const tried = (c: Ctx, e: Env) =>
     given["per_day"] = yield* intOpt(c, "per-day", 0, MOST_PER_DAY)
     const store = storeOf(e)
     const kept = yield* chosenService(store)
-    const back = given["address"] && !given["service"] ? GOING_BACK : ""
+    const back = given["address"] && !given["service"] && !given["key"] && kept?.shape !== undefined ? GOING_BACK : ""
     const wanted = yield* Effect.fromResult(meant(given, kept)).pipe(
       Effect.mapError((w) => inputf(w.field === "key" ? w.message + back : w.message))
     )

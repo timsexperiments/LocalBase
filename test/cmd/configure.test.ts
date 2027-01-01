@@ -178,6 +178,8 @@ test("another search service is tried, saved, changed and shown from a terminal,
   await cli.ok("configure --no-create-key --web-search http://192.168.1.20:8080")
   expect(await cli.json("web-search show")).toMatchObject({ service: "searxng", address: "http://192.168.1.20:8080" })
   expect(await setting(cli, WEB_SEARCH_SECRET_KEY)).toBeUndefined()
+  const keyed = await cli.refused("SearXNG takes no key", "web-search set --key-env SEARCH_KEY --address", kept.address)
+  expect(keyed.out).not.toContain("add --service searxng")
   await cli.ok("web-search off")
   expect(await cli.json("web-search show")).toMatchObject({ address: null })
   const actions = cli

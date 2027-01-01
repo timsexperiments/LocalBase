@@ -158,6 +158,8 @@ describe("an answer", () => {
     // It is a secret of any other service, and at any other address.
     for (const [address, service, key] of [
       [marginalia, "other", "public"],
+      [marginalia.replace("https:", "http:"), "marginalia", "public"],
+      [marginalia.replace(".com/", ".com:8443/"), "marginalia", "public"],
       ["https://search.example/", "marginalia", "public"],
       [marginalia, "marginalia", "republic"]
     ] as const)
