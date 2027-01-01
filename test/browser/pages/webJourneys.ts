@@ -67,7 +67,7 @@ const seen = async (tab: Tab, use: () => Promise<unknown>) => {
   return requests
 }
 
-export const inEachTheme = async (tab: Tab, name: string) => {
+export const inEachTheme = async (tab: Tab, name: string, whole = false) => {
   for (const [width, theme] of [
     [390, "light"],
     [390, "dark"],
@@ -80,7 +80,8 @@ export const inEachTheme = async (tab: Tab, name: string) => {
       await tab.evaluate(`document.documentElement.scrollWidth <= innerWidth`),
       `${name} is wider than a screen of ${width}`
     )
-    await tab.capture(`${name}-${width}-${theme}`)
+    const file = `${name}-${width}-${theme}`
+    await (whole ? tab.captureWhole(file) : tab.capture(file))
   }
   await tab.setScreen(390)
 }
@@ -195,7 +196,7 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       await choose("other", "Address it takes searches at")
       await checks.noteViolations("another search service", 390)
       await tab.evaluate(`${section}.querySelector("details").open = true`)
-      await inEachTheme(tab, "web-other")
+      await inEachTheme(tab, "web-other", true)
 
       await tab.evaluate(
         `${fill("#web-search-address", web.other)}; ${fill("#web-search-key", web.serviceKey)}; ${click("#web-search button[value=test]")}`
@@ -208,7 +209,7 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       const places = [await value("results_at"), await value("url_field"), await value("title_field")].join()
       need(places === "web.items,link,title", `the places were worked out as ${places}`)
       need((await value("key")) === web.serviceKey, "the typed key is gone after a test")
-      await inEachTheme(tab, "web-other-tested")
+      await inEachTheme(tab, "web-other-tested", true)
       await tab.evaluate(click("#web-search button[value=save]"))
       await says("Saved.")
       need((await value("key")) === "", "the key is still in the page after it was saved")
