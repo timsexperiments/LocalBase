@@ -5,11 +5,34 @@ import { afterEach, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { saveAccess } from "../../../src/auth/access.ts"
+import { PERMISSIONS, type Principal } from "../../../src/auth/auth.ts"
 import type { Options as ResearchOptions } from "../../../src/gateway/research.ts"
 import { webError } from "../../../src/websearch/errors.ts"
 import { cleanupStack, tempDir } from "../../fixture.ts"
-import { HOST, outcome } from "../admin/admin.ts"
-import { CHAT_MODEL, type Gateway, newGateway, type Options, waitFor } from "../gatewaytest.ts"
+import {
+  ACCESS,
+  applyPolicy,
+  bindEmail,
+  HOST,
+  keyPrincipal,
+  KEYS,
+  outcome,
+  post,
+  revokeKey,
+  role,
+  setScopes
+} from "../admin/admin.ts"
+import {
+  CHAT_MODEL,
+  directAccess,
+  type Gateway,
+  newGateway,
+  type Options,
+  person,
+  PROVIDER,
+  waitFor
+} from "../gatewaytest.ts"
 
 const RESEARCH = "/_localbase/research"
 const SCOPES = ["web:search", "inference:chat"]
@@ -156,14 +179,34 @@ test("one at a time for a person, and an unstarted plan gives way", async () => 
   expect((await me.planned("Third?")).status).toBe("planned")
 })
 
+test("a chat on another model gets its turn, for one change of models there and one back", async () => {
+  const model = "qwen3.5-4b-q4_k_m"
+  const { g } = await gateway({ moreModels: [model] })
+  const me = caller(g, await g.key(...SCOPES))
+  const id = await me.started("fake:pause 500 Why?")
+  expect(await waitFor(15_000, () => g.llm.running().active > 0)).toBe(true)
+  const ran: Array<string> = []
+  const look = setInterval(() => {
+    const { modelId } = g.llm.running()
+    if (modelId !== "" && modelId !== ran.at(-1)) ran.push(modelId)
+  }, 5)
+  undo.add(() => clearInterval(look))
+  expect((await g.chat("hi", { model }, { token: await g.key("inference:chat") })).status).toBe(200)
+  expect((await me.get(id)).status).toBe("looking")
+  await me.until(id, "done")
+  expect(ran).toEqual([CHAT_MODEL, model, CHAT_MODEL])
+})
+
 test("Stop ends the request that runs, and what was found can still be written up", async () => {
   const log = join(tempDir("lb-research-"), "cancelled")
   process.env["GGML_FAKE_CANCEL_LOG"] = log
   undo.add(() => void delete process.env["GGML_FAKE_CANCEL_LOG"])
   const { g } = await gateway()
   const me = caller(g, await g.key(...SCOPES))
-  const id = await me.started("fake:pause 400 Why?")
-  await waitFor(10_000, async () => (await me.get(id)).notes > 0)
+  const id = await me.started("fake:pause 700 Why?")
+  // Something was found, and the model is at work on the next.
+  const working = async () => (await me.get(id)).notes > 0 && g.llm.running().active > 0
+  expect(await waitFor(15_000, working)).toBe(true)
   const stopped = (await me.post(`/${id}/stop`)).json
   expect(stopped).toMatchObject({ status: "stopped", can_write: true, report: "" })
   expect(await waitFor(5000, () => existsSync(log))).toBe(true)
@@ -263,6 +306,51 @@ test("turning web search off ends the searching", async () => {
   await g.as(HOST, "POST", "/_localbase/web-search", JSON.stringify({ action: "clear" }))
   await me.post(`/${id}/start`, { parts })
   expect((await me.until(id, "failed")).error).toBe("Web search was turned off on this LocalBase.")
+})
+
+test("a key that is revoked ends its research, and another's goes on", async () => {
+  const { g } = await gateway()
+  const { id: keyId, raw } = await g.apiKey(SCOPES)
+  const other = caller(g, await g.key(...SCOPES))
+  const id = await caller(g, raw).started("fake:pause 300 Why?")
+  const theirs = await other.started("Why?")
+  await waitFor(15_000, () => g.llm.running().active > 0)
+  await g.as(HOST, "POST", KEYS, JSON.stringify(revokeKey(keyId)))
+  // Nobody can ask for it any more, so its file tells.
+  const kept = () => JSON.parse(readFileSync(join(g.root.dir, "research", id + ".json"), "utf8"))
+  expect(await waitFor(15_000, () => kept().status === "failed")).toBe(true)
+  expect(kept().error).toContain("may no longer do research")
+  await other.until(theirs, "done")
+})
+
+test("who may go on is asked of the key, the role and the account as they are now", async () => {
+  const g = await newGateway({ whole: true, access: directAccess() })
+  await Effect.runPromise(saveAccess(g.root.dir, directAccess()))
+  const still = (p: Principal) => Effect.runPromise(g.server.identity.still(p, SCOPES))
+  const { id } = await g.apiKey(SCOPES)
+  const key = keyPrincipal(id, ...SCOPES)
+  expect(await still(key)).toBe(true)
+  await post(g, KEYS, [HOST, setScopes(id, "web:search"), "200"])
+  expect(await still(key)).toBe(false)
+  await post(g, KEYS, [HOST, setScopes(id, ...SCOPES), "200"], [HOST, revokeKey(id), "200"])
+  expect(await still(key)).toBe(false)
+  expect(await still(keyPrincipal("never-made", ...SCOPES))).toBe(false)
+
+  const sam = person("sam", SCOPES, "sam@example.com")
+  const policy = (...may: Array<string>) =>
+    applyPolicy(
+      [role("reader", ...may), role("admin", ...PERMISSIONS)],
+      [bindEmail("admin", "boss@example.com", PROVIDER), bindEmail("reader", "sam@example.com", PROVIDER)]
+    )
+  await post(g, ACCESS, [HOST, policy(...SCOPES), "200"])
+  expect(await still(sam)).toBe(true)
+  await post(g, ACCESS, [HOST, policy("inference:chat"), "200"])
+  expect(await still(sam)).toBe(false)
+  // A link opened on this computer and --no-auth have no account to lose.
+  expect(await still(person("local", SCOPES))).toBe(true)
+  await Effect.runPromise(g.store.close)
+  expect((await Effect.runPromise(Effect.result(g.server.identity.still(key, SCOPES))))._tag).toBe("Failure")
+  expect((await Effect.runPromise(Effect.result(g.server.identity.still(sam, SCOPES))))._tag).toBe("Failure")
 })
 
 test("searches are apart, whoever they are for", async () => {

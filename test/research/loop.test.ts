@@ -7,6 +7,7 @@ import { citations } from "../../src/research/checks.ts"
 import { type Limits, LIMITS } from "../../src/research/limits.ts"
 import { makePlan, run, type World } from "../../src/research/loop.ts"
 import type { State } from "../../src/research/state.ts"
+import { TestClock } from "effect/testing"
 import { type WebSearchError, webError } from "../../src/websearch/errors.ts"
 import type { LinkedPage } from "../../src/websearch/page.ts"
 
@@ -293,6 +294,41 @@ test("few pages come from one site", async () => {
   expect(t.read.length).toBeLessThanOrEqual(LIMITS.perSite)
 })
 
+test("links are followed two steps from a result, and three from a page", async () => {
+  const to = (...ns: Array<number>) => ns.map((n) => ({ url: site(n), words: `The first part ${n}` }))
+  const t = setup({
+    results: (w) => (w === "one" ? [site(1)] : []),
+    web: {
+      [site(1)]: { ...page(1), links: to(2, 3, 4, 5, 6) },
+      [site(2)]: { ...page(2), links: to(7) },
+      [site(7)]: { ...page(7), links: to(8) },
+      ...Object.fromEntries([3, 4, 5, 6, 8].map((n) => [site(n), page(n)]))
+    },
+    answers: {
+      pick: () => ({ pages: [1, 2, 3, 4, 5] }),
+      notes: (q) => ({ ...(DEFAULTS.notes(q, 0) as object), links: [1, 2, 3, 4, 5] }),
+      next: (_, n) => ({ missing: ["x"], searches: [{ part: 1, words: `again ${n}` }], enough: false })
+    }
+  })
+  await t.all()
+  expect(t.read.toSorted()).toEqual([1, 2, 3, 4, 7].map(site))
+})
+
+test("pages that can't be read are tried only so often", async () => {
+  const t = setup({ ...endless, web: {}, limits: { tried: 7 } })
+  await t.all()
+  expect(t.read).toHaveLength(7)
+})
+
+test("two pages of one site are never asked for at once", async () => {
+  // The world it reads from checks that no site is open twice.
+  const t = setup({
+    results: (w) => (w === "one" ? ["a", "b"].map((p) => `https://site1.example/${p}`) : [])
+  })
+  await t.all()
+  expect(t.read).toHaveLength(2)
+})
+
 test("invented quotes, figures and source numbers never get into the report", async () => {
   const t = setup({
     answers: {
@@ -434,6 +470,38 @@ test("time ends the search, not the report", async () => {
   const stuck: World = { ...t.world, read: () => Effect.never }
   await Effect.runPromise(Effect.andThen(makePlan(t.s, "", stuck), run(t.s, stuck, Effect.never)))
   expect(t.s.report).toStartWith("No answer was found.")
+})
+
+test("time ends the writing too, with what is there", async () => {
+  const t = setup()
+  let writes = 0
+  const slow: World = {
+    ...t.world,
+    model: {
+      ...t.world.model,
+      ask: (q) =>
+        jobOf(q) === "section" && ++writes > 1
+          ? Effect.never
+          : Effect.andThen(Effect.sleep("1 minute"), t.world.model.ask(q))
+    }
+  }
+  let over = false
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* Effect.forkChild(
+        Effect.andThen(makePlan(t.s, "", slow), run(t.s, slow, Effect.never)).pipe(
+          Effect.ensuring(Effect.sync(() => (over = true)))
+        )
+      )
+      // One minute for the plan isn't counted.
+      yield* TestClock.adjust(LIMITS.totalMs)
+      expect(over).toBe(false)
+      yield* TestClock.adjust("1 minute")
+      expect(over).toBe(true)
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer()))
+  )
+  expect(t.s.report).toContain("A summary couldn’t be written")
+  expect(t.s.report).toContain("### Second part?\n\n- Says Fact 2")
 })
 
 const refused = webError("web_search_failed", "No engine answers.", true)
