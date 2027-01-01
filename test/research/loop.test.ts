@@ -26,7 +26,8 @@ const JOBS: ReadonlyArray<[string, Job]> = [
 const jobOf = (q: Question): Job => JOBS.find(([start]) => q.system.startsWith(start))![1]
 
 interface Web {
-  readonly [address: string]: { text: string; links?: LinkedPage["links"]; date?: string; to?: string } | "refuses"
+  readonly [address: string]:
+    { text: string; title?: string; links?: LinkedPage["links"]; date?: string; to?: string } | "refuses"
 }
 
 interface Setup {
@@ -136,7 +137,7 @@ const setup = (o: Setup = {}) => {
           return yield* webError("web_page_failed", "The site doesn’t let this reader have the page (403).")
         return {
           url: p.to ?? url,
-          title: `Page ${n}`,
+          title: p.title ?? `Page ${n}`,
           cut: false,
           text: p.text,
           links: p.links ?? [],
@@ -731,6 +732,220 @@ test("one quote given twice is one note, and a claim has no figure its own quote
   expect(t.s.notes.map((n) => n.claim)).toEqual(["The pump costs £980 a year", "Gas costs £1,030."])
 })
 
+/** Research on one question with one page, whose note makes a claim. */
+const claiming = (given: {
+  question: string
+  text: string
+  quote: string
+  claim: string
+  title?: string
+  date?: string
+  draft?: string
+}) =>
+  setup({
+    results: (w) => (w === "one" ? [site(1)] : []),
+    web: {
+      [site(1)]: {
+        text: given.text,
+        ...(given.title === undefined ? {} : { title: given.title }),
+        ...(given.date === undefined ? {} : { date: given.date })
+      }
+    },
+    answers: {
+      plan: () => ({ question: given.question, parts: [{ question: given.question, searches: ["one"] }] }),
+      notes: () => ({ notes: [{ claim: given.claim, quote: given.quote, when: "" }], links: [] }),
+      section: () => given.draft ?? "It is so [1]."
+    }
+  })
+/** What is asked, the page with its quote in «», the claim, and the page's title. */
+type Claim = readonly [question: string, page: string, claim: string, title?: string]
+const noted = async ([question, page, claim, title]: Claim) => {
+  const quote = /«(.*)»/.exec(page)![1]!
+  const t = claiming({
+    question,
+    text: page.replace(/[«»]/g, ""),
+    quote,
+    claim,
+    ...(title === undefined ? {} : { title })
+  })
+  await t.all()
+  return { quote, got: t.s.notes.map((n) => n.claim), report: t.s.report }
+}
+
+const SWAPPED: ReadonlyArray<Claim> = [
+  // The question's name for the page's own.
+  [
+    "What did COP31 decide?",
+    "«COP30 adopted a decision on money». COP31 is next.",
+    "COP31 adopted a decision on money."
+  ],
+  [
+    "What did COP31 decide?",
+    "«They adopted a decision on money». COP31 is next.",
+    "COP31 adopted a decision on money.",
+    "COP30 in brief"
+  ],
+  [
+    "What did COP31 decide?",
+    "COP30 was long. «They adopted a decision on money».",
+    "COP31 adopted a decision on money."
+  ],
+  ["Is the iPhone17 fast?", "«The iPhone16 is a fast phone». The iPhone17 is new.", "The iPhone17 is a fast phone."],
+  [
+    "Is the iPhone 17 fast?",
+    "«The iPhone 16 is a fast phone». The iPhone 17 is new.",
+    "The iPhone 17 is a fast phone."
+  ],
+  [
+    "What do Over-65s pay?",
+    "«Over-60s pay nothing for the bus». Over-65s do so too.",
+    "Over-65s pay nothing for the bus."
+  ],
+  [
+    "Does Windows 11 need a chip?",
+    "«Windows 10 needs no chip to start». Windows 11 is new.",
+    "Windows 11 needs no chip to start."
+  ],
+  // Its year.
+  [
+    "What is planned for 2026?",
+    "«The plan was agreed in 2025 by all». It starts in 2026.",
+    "The plan was agreed in 2026."
+  ],
+  ["What happens by 2030?", "«A fund was set up for the work». It ends in 2030.", "It is a fund of £2030 million."],
+  ["What happens by 2030?", "«A fund was set up for the work». It ends in 2030.", "It is a fund of 2030 million."],
+  // Its figures, whatever they count.
+  ["Did prices rise 4%?", "«Prices rose in most shops». Wages rose 4%.", "Prices rose 4%."],
+  ["Did prices go up for 4 people?", "«Prices went up in most shops». It has four homes.", "Prices went up 4%."],
+  ["Do 90% of homes have one?", "«About 40% of homes have one now». 90% want one.", "About 90% of homes have one now."],
+  ["Is it £90?", "«The price is £120 for most people». It was £90.", "The price is £90 for most people."],
+  [
+    "Is there a 10 years warranty?",
+    "«It has a warranty of 5 years». The firm is 10 years old.",
+    "It has a 10 years warranty."
+  ],
+  [
+    "Did the 27 firms agree?",
+    "«The 12 firms agreed to the plan». The 27 firms met.",
+    "The 27 firms agreed to the plan."
+  ],
+  ["The 27 firms agreed?", "«Most firms agreed to the plan». The 12 firms met.", "The 27 firms agreed to the plan."],
+  [
+    "Is it cheaper in a 90 m² home?",
+    "«Running costs are lower than with gas». 90 people reviewed this.",
+    "Running costs are 90% lower than with gas."
+  ],
+  [
+    "Is it cheaper in a 90 m² home?",
+    "«Running costs are lower than with gas». It has 90 m².",
+    "In a 90 m² home running costs are lower."
+  ],
+  // What only looks like a name.
+  ["Which plan is cheaper?", "«The first plan is the cheaper one». The other is R500.", "The first plan is R500."],
+  ["Which plan is cheaper?", "«The first plan is the cheaper one». The other is Rs500.", "The first plan is Rs500."],
+  ["What of the A12?", "«The A12 had a rise in traffic».", "A 12% rise in traffic."],
+  ["What of the A320?", "«The A320 was sold in a large deal».", "A 320 million euro deal."],
+  ["What did COP31 cost?", "«COP31 had a cost that nobody gave».", "COP 31 million was the cost."],
+  ["What is new?", "«The first phone is out now». The Z9 is not.", "The Z9 is out now."],
+  ["Did the 27 firms agree?", "«Most firms agreed to the plan». It has 27 pages.", "The 27 firms agreed to the plan."],
+  [
+    "What is planned for 2026?",
+    "«A fund was set up for the work». Nothing more is known.",
+    "A fund was set up in 2026."
+  ],
+  // A year that nobody asked about.
+  ["How was the fund set up?", "«A fund was set up for the work». It ends in 2030.", "A fund was set up in 2030."],
+  // A capital that makes no name.
+  ["The 27 firms agreed?", "«Most firms agreed to the plan». It has 27 pages.", "The 27 firms agreed to the plan."],
+  ["Over 90 people were hurt?", "«Many people were hurt by it». It had 90 rooms.", "Over 90 people were hurt by it."],
+  ["Was it signed on November 20?", "«It was signed on December 3». It has 20 pages.", "It was signed on November 20."],
+  [
+    "Was it signed on November 20?",
+    "«It was signed on 12 November». It has 20 pages.",
+    "It was signed on November 20."
+  ],
+  ["Did Group 12 agree?", "«Most firms agreed to the plan». It has 12 pages.", "A group 12 strong agreed to the plan."]
+]
+for (const given of SWAPPED)
+  test(`the page's words stand in for a claim that may have swapped them: ${given.join(" | ")}`, async () => {
+    const { quote, got, report } = await noted(given)
+    expect(got).toEqual([quote])
+    expect(report).not.toContain(given[2])
+  })
+
+const NAMED: ReadonlyArray<Claim> = [
+  [
+    "What did COP31 decide in November 2026?",
+    "They met in 2026. «They also adopted a decision on money».",
+    "In November 2026 COP31 adopted a decision on money."
+  ],
+  [
+    "What did COP31 decide in November 2026?",
+    "They met in 2026. «They also adopted a decision on money».",
+    "In November 2026 COP 31 adopted a decision on money."
+  ],
+  [
+    "What did COP31 decide?",
+    "«They took the decision COP30 had asked for».",
+    "COP31 took the decision COP30 had asked for."
+  ],
+  [
+    "What did COP31 decide?",
+    "COP30 was long. COP31 was longer. «They adopted a decision on money».",
+    "COP31 adopted a decision on money."
+  ],
+  ["Does Windows 11 need a chip?", "Windows 11 is here. «It needs a chip to start».", "Windows 11 needs a chip."],
+  [
+    "What is planned for 2026?",
+    "«The plan for it was agreed in 2025». It starts in 2026.",
+    "The plan for 2026 was agreed in 2025."
+  ],
+  ["What happens by 2030?", "«A fund was set up for the work». It ends in 2030.", "A fund was set up by 2030."]
+]
+for (const given of NAMED)
+  test(`a claim may say the name or year its question asks about: ${given.join(" | ")}`, async () => {
+    expect((await noted(given)).got).toEqual([given[2]])
+  })
+
+test("a claim may say the year of its page's date", async () => {
+  const claim = "A fund was set up in 2025."
+  const quote = "A fund was set up for the work"
+  const given = { question: "How was the fund set up?", text: `${quote}.`, quote, claim }
+  const dated = claiming({ ...given, date: "2025-11-04" })
+  await dated.all()
+  expect(dated.s.notes.map((n) => n.claim)).toEqual([claim])
+  const undated = claiming(given)
+  await undated.all()
+  expect(undated.s.notes.map((n) => n.claim)).toEqual([quote])
+})
+
+test.each(["COP31", "COP 31"])("what a claim has from the question is no source's in the report: %p", async (name) => {
+  const t = claiming({
+    question: `Was it cheaper in 2019 after ${name}?`,
+    text: "Running costs are lower than with gas. It began in 2019.",
+    quote: "Running costs are lower than with gas",
+    claim: "In 2019 running costs were lower.",
+    draft: "They fell in 2019 [1]. They fell after COP31 [1]. They fell after COP30 [1]."
+  })
+  await t.all()
+  expect(t.s.notes[0]!.claim).toContain("2019")
+  expect(t.s.report).toContain("They fell after COP31 [1].")
+  expect(t.s.report).not.toMatch(/fell in 2019|COP30/)
+})
+
+test("a report doesn't say the question's name where its source has another", async () => {
+  const t = claiming({
+    question: "What did COP31 decide?",
+    text: "COP30 adopted a decision on money. COP31 is next.",
+    quote: "COP30 adopted a decision on money",
+    claim: "COP30 adopted a decision on money.",
+    draft: "COP31 adopted it [1]. COP30 adopted it [1]."
+  })
+  await t.all()
+  expect(t.s.report).toContain("COP30 adopted it [1].")
+  expect(t.s.report).not.toContain("COP31 adopted it")
+})
+
 test("a figure of the question or of today is no source's, but the year is", async () => {
   const t = setup({
     answers: {
@@ -770,17 +985,26 @@ test("a note's figures are looked for once, however many sentences cite it", () 
     source,
     get claim() {
       looked++
-      return `It is ${source}0 km.`
+      return `It is ${source}0 km and 77 kg.`
     },
-    quote: "three",
+    quote: `three, ${source}0 km`,
     when: "2025"
   }))
   const source = (n: number) => ({ n, url: `https://${n}.example/`, title: "", date: "2026-05-04", copyOf: 0 })
-  const known = figuresBySource(notes, new Map([1, 2].map((n) => [n, source(n)])))
+  const titled = { ...source(2), title: "COP31 ended after 12 days" }
+  const known = figuresBySource(
+    notes,
+    new Map([
+      [1, source(1)],
+      [2, titled]
+    ])
+  )
   for (let i = 0; i < 100; i++) known(notes, [1, 2])
   expect(looked).toBe(2)
   expect([...known(notes, [1])].sort()).toEqual(["10", "2025", "2026", "3", "4", "5"])
   expect([...known([notes[1]!], [1])]).toEqual([])
+  // A page's title gives the name it is about, and no figure.
+  expect([...known(notes, [2])].filter((n) => ["cop 31", "31", "12"].includes(n))).toEqual(["cop 31"])
 })
 
 test.each([
