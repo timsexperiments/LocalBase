@@ -325,7 +325,7 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
         await ended(tab, "channel 12")
       })
       need(
-        sent[2]!.includes("[2] Harbor master: Ida Holm.") && !sent[2]!.includes("sharer"),
+        sent[2]!.includes("[2] Ida Holm: Harbor master: ….") && !sent[2]!.includes("sharer"),
         `the page came with ${sent[2]!.slice(-800)}`
       )
       const urls = web.visits.slice(visited).map(({ url }) => url)

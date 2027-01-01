@@ -21,7 +21,7 @@ const COMMON = new Set(
 
 /** Places that take something from a reader, and never tell. */
 const TAKES =
-  /\/\/(?:[\w-]+\.)*(?:doubleclick\.net|googleadservices\.com|googlesyndication\.com|taboola\.com|outbrain\.com)\/|\/(?:sharer|intent|share|shareArticle|submit|dialog\/share|pin\/create)(?:[/.?]|$)|[?&]action=(?:edit|history|info|raw)\b|[?&](?:oldid|redlink|replytocom)=|\/issues\/new\b|\/(?:Special|User|User_talk|Talk|Help|Category|Template|Portal):/i
+  /\/\/(?:[\w-]+\.)*(?:doubleclick\.net|googleadservices\.com|googlesyndication\.com|taboola\.com|outbrain\.com)\/|\/(?:sharer|intent|share|shareArticle|submit|dialog\/share|pin\/create)(?:[/.?]|$)|[?&]action=(?:edit|history|info|raw)\b|[?&](?:oldid|redlink|replytocom)=|\/issues\/new\b|\/(?:Special|User|User_talk|Talk|Help|Category|Template|Portal|Wikipedia):/i
 /** Files that are no page of text. */
 const FILE =
   /\.(?:pdf|docx?|xlsx?|pptx?|zip|gz|tgz|dmg|exe|pkg|deb|rpm|iso|jpe?g|png|gif|svg|webp|mp[34]|m4[av]|mov|webm|ics|csv|epub)$/i
@@ -34,6 +34,12 @@ const SAYS_NOTHING =
 
 const MAX_LABEL = 80
 
+/** A line this short names a thing and its value, such as "Architect | Jane Doe". */
+const SHORT_LINE = 80
+
+/** The last part of a path, which a page's translations and versions share. Not one that every folder has. */
+const nameOf = (path: string) => /\/(?!index\b)([^/?#]{4,})\/?(?:[?#]|$)/i.exec(path)?.[1]
+
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]*/, "")
 
 /** Whether a text, as `plain` gives it, has a word that starts as w does, or the number w. */
@@ -44,14 +50,16 @@ const has = (text: string, w: string): boolean =>
       ? text.includes(w)
       : ` ${text}`.includes(` ${w}`)
 
-/** What to call a link: its own words, or some of its line around them when those don't say enough. */
+/** What to call a link: its own words, and some of its line around them when those don't say why it is here. */
 const label = ({ words, near = "" }: Link, clear: boolean): string => {
-  if (clear && !SAYS_NOTHING.test(words)) return plainLine(words, MAX_LABEL)
-  const at = near.indexOf(words)
-  const from = near.length <= MAX_LABEL ? 0 : Math.max(0, at - Math.max(20, (MAX_LABEL - words.length) / 2))
+  const empty = SAYS_NOTHING.test(words)
+  const line = near.split(" … ")[0]!
+  if ((clear && !empty) || line === "" || line === words) return plainLine(words, MAX_LABEL)
+  const room = empty ? MAX_LABEL : MAX_LABEL - words.length
+  const from = line.length <= room ? 0 : Math.max(0, line.indexOf(words) - Math.max(20, room / 2))
   // From the start of a word, without a list's mark.
-  const around = (from === 0 ? near : near.slice(from).replace(/^\S*\s/, "")).replace(/^(?:- |#+ )+/, "")
-  return plainLine(around || words, MAX_LABEL)
+  const around = (from === 0 ? line : line.slice(from).replace(/^\S*\s/, "")).replace(/^(?:- |#+ )+/, "")
+  return plainLine(empty ? around : `${words}: ${around.replace(words, "…")}`, MAX_LABEL)
 }
 
 export interface Related {
@@ -62,9 +70,10 @@ export interface Related {
 
 /**
  * The links of a page that may lead on to an answer, best first: up to `most`, or `mostOfList` of a page that is
- * mostly links. Each is measured by how much of what is asked about is in its words and address, and less so in
- * its line: a page names its film's director without that word in the link. Words that many of its links share say
- * little, and so do those in the page's own title. A list's other links fill up its room, in its order.
+ * mostly links. Each is measured by how much of what is asked about is in its words and address or in a short line
+ * around it, and less so in a long one: a page names its film's director without that word in the link. Words that
+ * many of its links share say little, and so do those in the page's own title. A list's other links fill up its
+ * room, in its order.
  */
 export const relatedLinks = (
   page: {
@@ -80,21 +89,32 @@ export const relatedLinks = (
   const wanted = terms(about).filter((w) => !COMMON.has(w))
   const title = plain(page.title).text
   const [site, itsPath] = [siteOf(page.url), pathOf(page.url)]
+  const itsName = nameOf(itsPath)
   const seen = new Set([pageKey(page.url)])
   const links = page.links.flatMap((link, at) => {
     const key = pageKey(link.url)
     const path = pathOf(link.url)
     if (seen.has(key) || TAKES.test(link.url) || FILE.test(path.replace(/[?#].*/, ""))) return []
-    // The front page, or this page in another language.
-    if (siteOf(link.url) === site && (path.length <= 1 || path === itsPath)) return []
+    // The front page, or this page in another language or version.
+    if (
+      siteOf(link.url) === site &&
+      (path.length <= 1 || path === itsPath || (itsName !== undefined && nameOf(path) === itsName))
+    )
+      return []
     seen.add(key)
     const own = plain(`${link.words} ${path.slice(0, 300)}`).text
-    const near = plain(link.near ?? "").text
-    const hits = wanted.map((w) => (has(own, w) ? 2 : has(near, w) ? 1 : 0) as number)
+    // The lines it is in, if there are several.
+    const lines = (link.near ?? "")
+      .split(" … ")
+      .map((s) => ({ text: plain(s).text, worth: s.length <= SHORT_LINE ? 2 : 1 }))
+    const inOwn = wanted.map((w) => has(own, w))
+    const hits = wanted.map((w, i) =>
+      inOwn[i] ? 2 : Math.max(0, ...lines.map((line) => (has(line.text, w) ? line.worth : 0)))
+    )
     // Its own words say why it is here, or they are all there is to say.
     const words = plain(link.words).text
     const clear = hits.every((n) => n === 0) || wanted.some((w) => has(words, w))
-    return { at, link, hits, clear, aside: path.length <= 1 || AROUND.test(path) }
+    return { at, link, hits, clear, direct: inOwn.includes(true), aside: path.length <= 1 || AROUND.test(path) }
   })
   const weights = wanted.map((w, i) => {
     const shared = links.filter(({ hits }) => hits[i] !== 0).length
@@ -103,7 +123,7 @@ export const relatedLinks = (
   const list = page.links.reduce((n, { words }) => n + words.length, 0) > page.text.length / 2
   const ranked = links
     .map((l) => ({ ...l, score: l.hits.reduce((sum, n, i) => sum + n * weights[i]!, 0) }))
-    .filter(({ score, aside, hits }) => (aside ? hits.includes(2) : score > 0 || list))
+    .filter(({ score, aside, direct }) => (aside ? direct : score > 0 || list))
     .sort((a, b) => b.score - a.score || a.at - b.at)
     .map(({ link, clear }) => ({ url: link.url, words: label(link, clear) }))
     .filter(({ words }) => /[\p{L}\p{N}]/u.test(words))

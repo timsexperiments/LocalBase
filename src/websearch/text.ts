@@ -14,7 +14,7 @@ export interface PageLink {
   /** As the page wrote it: it may be relative, or no address at all. */
   readonly href: string
   readonly words: string
-  /** The line it is in, such as "Director | Jane Doe". */
+  /** The line it is in, such as "Director | Jane Doe". Empty for a row of links, which says nothing of each. */
   readonly near: string
 }
 
@@ -186,10 +186,22 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
     }
     link = undefined
   }
+  /** Characters said since a place in out, as far as it matters. */
+  const lengthFrom = (from: number) => {
+    let size = 0
+    for (let i = from; i < out.length; i++) size += out[i]!.trim().length
+    return size
+  }
   const endLine = () => {
+    // In a table each link's cells say what it is.
+    const isRow =
+      waiting.length > 2 &&
+      !out.includes(" | ", line) &&
+      waiting.reduce((n, { at }) => n + links[at]!.words.length, 0) > lengthFrom(line) / 2
     for (const { at, before, to } of waiting) {
       let after = ""
       for (let i = to; i < out.length && after.length < MAX_NEAR; i++) after += out[i]!.slice(0, MAX_NEAR)
+      if (isRow) break
       const { href, words } = links[at]!
       const [start, end] = [before.slice(-MAX_NEAR), after.slice(0, MAX_NEAR)].map(decodeEntities)
       links[at] = { href, words, near: plainLine(`${start}${words}${end}`, 2 * MAX_NEAR + MAX_LINK_WORDS) }

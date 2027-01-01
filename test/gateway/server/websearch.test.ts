@@ -148,7 +148,7 @@ test("a page comes with its related links, which whoever read it can read too, a
   expect(first.list).toBe(false)
   expect(outcome(await g.post(PAGE, { ref: first.links[0].ref }, other))).toBe("400 web_page_not_a_result")
   const second = await read(first.links[0].ref)
-  expect(second.links).toEqual([{ url: last, words: "Captain: Jane", ref: expect.any(String) }])
+  expect(second.links).toEqual([{ url: last, words: "Jane: Captain: …", ref: expect.any(String) }])
   expect((await read(second.links[0].ref)).links).toEqual([])
   expect(visited).toEqual([FOUND, next, last])
   // What it is for is optional, and none of it is kept.

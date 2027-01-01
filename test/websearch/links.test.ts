@@ -21,16 +21,18 @@ const link = (words: string, path = "/" + words.toLowerCase().replaceAll(" ", "-
 const offered = (links: ReadonlyArray<Link>, about: string, more = {}) =>
   relatedLinks(page(links, more), about, 8).links.map(({ words }) => words)
 
-test("what is asked about counts in a link's words most, then in its line, and the page's own subject little", () => {
+test("what is asked about counts in a link's words and a short line around it, less in a long one, and the page's own subject little", () => {
   const links = [
     link("The Ferry in the press"),
     link("Jane Doe", "/wiki/Jane_Doe", "Directed by | Jane Doe"),
     link("Harbors of the north"),
+    link("A town", "/town", `${LONG.slice(0, 90)} The director lived in a town.`),
     link("List of directors")
   ]
   expect(offered(links, "the ferry film Where was the director of The Ferry born?")).toEqual([
+    "Jane Doe: Directed by | …",
     "List of directors",
-    "Directed by | Jane Doe",
+    expect.stringMatching(/^A town: /),
     "The Ferry in the press"
   ])
 })
@@ -42,6 +44,27 @@ test("the line around a link comes from the page, a name beside its value too", 
   ])
   expect(near(`<dl><dt>Director</dt><dd><a href="/j">Jane</a></dd><dt>Music</dt></dl>`)).toEqual(["Director Jane"])
   expect(near(`<p>Before</p><p>By <a href="/j">Jane</a>, in 1999.</p><p>After</p>`)).toEqual(["By Jane, in 1999."])
+})
+
+test("a name beside a label comes before links that only share words with the question", () => {
+  const html = `<table><tr><th>Architect</th><td><a href="/v">Jane Doe</a></td></tr></table>
+    <p>${LONG} The <a href="/o">opera house</a> and its architects are in the same town, as is the school of the arts.</p>`
+  const { text, links } = htmlText(html)
+  const given = links.map(({ href, words, near }) => link(words, href, near))
+  expect(offered(given, "theatre architect born When was the architect of the theatre born?", { text })[0]).toBe(
+    "Jane Doe: Architect | … |"
+  )
+})
+
+test("a row of links says nothing of each, and a page's translations and versions aren't offered", () => {
+  const row = ["English", "Dansk", "Deutsch"].map((w) => `<a href="/${w}">${w}</a>`).join(" ")
+  expect(htmlText(`<p>${LONG}</p><div>${row} ferry</div>`).links.map((l) => l.near)).toEqual(["", "", ""])
+  const cells = ["King", "tenor", "Jane"].map((w) => `<td><a href="/${w}">${w}</a></td>`).join("")
+  const table = htmlText(`<p>${LONG}</p><table><tr>${cells}</tr></table>`).links
+  expect(table.at(-1)!.near).toBe("King | tenor | Jane |")
+  const url = "https://film.example/en/the-ferry"
+  const links = [link("Ferry", "/da/the-ferry"), link("Ferry", "/16/the-ferry/"), link("Ferry crew", "/en/crew")]
+  expect(offered(links, "ferry", { url })).toEqual(["Ferry crew"])
 })
 
 test("a link whose words say nothing is called by its line", () => {
