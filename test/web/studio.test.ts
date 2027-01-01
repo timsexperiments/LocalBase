@@ -12,7 +12,17 @@ import { LabNotes, NOTE_LIMIT, decodeRun, labItem, notesOf } from "../../src/web
 import { TRANSCRIPT_LINES } from "../../src/web/labtranscript.ts"
 import type { Voice } from "../../src/voices/voices.ts"
 import { run } from "../library/helpers.ts"
-import { type APICall, type AppOptions, base64, bytes, computer, expectText, openApp, person } from "./harness.ts"
+import {
+  type APICall,
+  type AppOptions,
+  type Reply,
+  base64,
+  bytes,
+  computer,
+  expectText,
+  openApp,
+  person
+} from "./harness.ts"
 
 interface Run {
   readonly id: string
@@ -164,6 +174,116 @@ describe("a picture", () => {
     expect(studio.api.last.method).not.toBe("DELETE")
     await studio.post("/app/lab/runs/run_1/remove", { picture: "1" })
     expect(studio.api.last.method).toBe("DELETE")
+  })
+
+  /** A picture's own bytes, so that each can be told from the others. */
+  const shot = (n: number) => new Uint8Array([...PNG, n])
+
+  /** Thirteen finished batches of four: more than is kept at once. */
+  const openMany = async (answer: (run: string) => Reply | undefined = () => undefined) => {
+    const asked: Array<string> = []
+    const studio = openStudio({
+      api: {
+        [`GET ${RUNS}/`]: ({ path }) => {
+          const [id = "", result] = path.slice(RUNS.length + 1).split("/")
+          const found = studio.runs.get(id)
+          if (found === undefined) return [404, {}]
+          if (result === undefined) return found
+          asked.push(id)
+          const data = [0, 1, 2, 3].map((i) => ({ b64_json: base64(shot(Number(id.slice(4)) * 4 + i)) }))
+          return answer(id) ?? { data }
+        }
+      }
+    })
+    const show = async (id: string) => (await studio.get(`/app/lab/runs/${id}`)).body
+    const picturesIn = (body: string) => [
+      ...new Set([...body.matchAll(/<img src="(\/app\/lab\/results\/\w+)"/g)].map((m) => m[1]!))
+    ]
+    for (let n = 1; n <= 13; n++) {
+      await studio.post(GENERATE, { prompt: "a boat", count: "4" })
+      studio.runs.get(`run_${n}`)!.status = "completed"
+      await show(`run_${n}`)
+    }
+    return { studio, asked, show, picturesIn }
+  }
+
+  test("pushed out by newer ones is fetched again at its own address, once for its batch", async () => {
+    const { studio, asked, show, picturesIn } = await openMany()
+    const addresses = picturesIn(await show("run_1"))
+    asked.length = 0
+    const got = await Promise.all(addresses.map((a) => studio.get(a)))
+    expect(got.map((g) => [g.status, new Uint8Array(g.raw)])).toEqual([4, 5, 6, 7].map((n) => [200, shot(n)]))
+    expect(asked).toEqual(["run_1"])
+    // Listing the results asks for none of them.
+    await studio.get("/app/studio/image")
+    await studio.get("/app/studio")
+    expect(asked).toEqual(["run_1"])
+  })
+
+  test("that was removed isn't fetched again, nor somebody else's", async () => {
+    const { studio, asked, show, picturesIn } = await openMany()
+    const [removed, other] = picturesIn(await show("run_1")) as [string, string]
+    await studio.post("/app/lab/runs/run_1/remove", { picture: "0" })
+    asked.length = 0
+    expect((await studio.get(removed)).status).toBe(404)
+    expect(asked).toEqual([])
+    expect((await studio.get(other)).status).toBe(200)
+    expect((await studio.get(removed)).status).toBe(404)
+    expect(picturesIn(await show("run_1"))).not.toContain(removed)
+    const { items } = notesOf(studio.ui)
+    items.set("run_2", { ...items.get("run_2")!, owner: "someone-else" })
+    const theirs = items.get("run_2")!.data.pictures[0]!.URL
+    asked.length = 0
+    expect([(await studio.get(theirs)).status, asked]).toEqual([404, []])
+  })
+
+  test("whose run has no result left says that it is gone, and isn't asked for again", async () => {
+    const { studio, asked, show, picturesIn } = await openMany()
+    const [address] = picturesIn(await show("run_1")) as [string]
+    studio.api.replies[`GET ${RUNS}/run_1/result`] = () => {
+      asked.push("run_1")
+      return [409, { error: { code: "run_result_unavailable" } }]
+    }
+    asked.length = 0
+    expect((await studio.get(address)).status).toBe(404)
+    expect((await studio.get(address)).status).toBe(404)
+    expectText(await show("run_1"), ["The result is no longer available."], ["<img", "/app/lab/results/"])
+    expect(asked).toEqual(["run_1"])
+  })
+
+  test("that can't be fetched for a moment is not said to be gone", async () => {
+    let down = false
+    const { studio, asked, show, picturesIn } = await openMany(() => (down ? [503, {}] : undefined))
+    const [address] = picturesIn(await show("run_1")) as [string]
+    down = true
+    asked.length = 0
+    expect((await studio.get(address)).status).toBe(503)
+    expect(asked).toEqual(["run_1"])
+    const edit = { prompt: "a boat", source: address.split("/").pop()! }
+    expectText((await studio.post(GENERATE, edit)).body, ["couldn’t be loaded. Try again."])
+    down = false
+    expect((await studio.get(address)).status).toBe(200)
+  })
+
+  test.each([
+    ["/v1/images/generations", "run-run_1"],
+    ["/v1/audio/transcriptions", "run-run_1"]
+  ])("or words that can't be fetched at first can be tried again: %s", async (target, item) => {
+    let status = 503
+    const studio = openStudio({
+      api: {
+        [`GET ${RUNS}/run_1/result`]: () =>
+          status === 200 ? { text: "Hello there", data: [{ b64_json: base64(PNG) }] } : [status, {}]
+      }
+    })
+    studio.add({ target, status: "completed" })
+    const page = "/app/lab/runs/run_1"
+    const button = `hx-get="${page}" hx-target="#${item}"`
+    expectText((await studio.get(page)).body, ["couldn’t be loaded", button], ["no longer", "every 2s", "<img"])
+    status = 404
+    expectText((await studio.get(page)).body, ["no longer available"], [button])
+    status = 200
+    expectText((await studio.get(page)).body, [], ["couldn’t be loaded", "no longer available"])
   })
 
   test("on the Studio's first page comes before runs that came to nothing", async () => {

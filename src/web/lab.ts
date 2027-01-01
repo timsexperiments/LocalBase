@@ -15,7 +15,7 @@ import { isDefault } from "../store/config.ts"
 import { apiErrorMessage } from "./api.ts"
 import type { Data, UI } from "./core.ts"
 import { words } from "./funcs.ts"
-import { type Req, type Res, formFile, multipartValue, notFound, serveContent } from "./http.ts"
+import { type Req, type Res, formFile, httpError, multipartValue, notFound, serveContent } from "./http.ts"
 import { field, parseJSON, str } from "./json.ts"
 import {
   IMAGE_CHANGES,
@@ -27,7 +27,7 @@ import {
   randomSeed,
   startImages
 } from "./labimage.ts"
-import { type LabItemView, labRuns, labStart, notesOf, splitLost } from "./labruns.ts"
+import { type LabItemView, keptResult, labRuns, labStart, notesOf, splitLost } from "./labruns.ts"
 import { voiceChoices, voiceClones } from "./labspeech.ts"
 import {
   CANTONESE,
@@ -231,11 +231,15 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
       if (asked !== "" && models.length > 0) {
         const able = models.findIndex((m) => m.Image)
         if (able < 0) data.Notice = "No video model here can start from a picture."
-        else if (results(u).get(ownerOf(u, r), asked)?.ctype !== "image/png") {
-          data.Notice = "That picture is no longer here. Choose another, or describe the video."
-        } else {
-          data.StartFrom = "/app/lab/results/" + asked
-          models.unshift(...models.splice(able, 1))
+        else {
+          const kept = yield* keptResult(u, r, asked)
+          if (kept === "later") data.Notice = "That picture couldn’t be loaded. Reload to try again."
+          else if (kept === "gone" || kept.ctype !== "image/png") {
+            data.Notice = "That picture is no longer here. Choose another, or describe the video."
+          } else {
+            data.StartFrom = "/app/lab/results/" + asked
+            models.unshift(...models.splice(able, 1))
+          }
         }
       }
       data.Models = models
@@ -406,14 +410,11 @@ export interface MultipartField {
   readonly ctype?: string
 }
 
-export const labResult = (u: UI, r: Req, w: Res) => {
-  const res = results(u).get(ownerOf(u, r), r.pathValue("id"))
-  if (res === undefined) {
-    notFound(w)
-    return Effect.void
-  }
+export const labResult = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const res = yield* keptResult(u, r, r.pathValue("id"))
+  if (res === "gone") return notFound(w)
+  if (res === "later") return httpError(w, "This couldn’t be loaded. Try again.", 503)
   w.headers.set("Content-Type", res.ctype)
   w.headers.set("Cache-Control", "private, no-store")
   serveContent(r, w, res.body, res.at)
-  return Effect.void
-}
+})

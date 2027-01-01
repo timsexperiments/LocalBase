@@ -15,7 +15,7 @@ import { fileName, words } from "./funcs.ts"
 import type { Req, Res } from "./http.ts"
 import { field, optionalNumber, parseJSON, records, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
-import { RESULT_TTL, decodeBase64, labOutcome, ownerOf, results } from "./lab.ts"
+import { type LabResult, RESULT_TTL, decodeBase64, labOutcome, ownerOf, results } from "./lab.ts"
 import { type ImageRequest, IMAGE_SHAPES, changeByID, lookByID, nearestShape } from "./labimage.ts"
 import { type SpeechJob, type WaveBar, speechItems } from "./labspeech.ts"
 import { type LabSegment, type TranscriptRequest, languageName, noSpeech, segment } from "./labtranscript.ts"
@@ -85,6 +85,8 @@ export interface NoteData {
   /** The recording had no words, so `text` stays empty. */
   silent: boolean
   pictures: Array<LabPicture>
+  /** The run no longer has its result, so a picture that isn't kept any more can't be fetched again. */
+  gone: boolean
 }
 
 /** What the tray remembers about a run, bound to its owner: the prompt as a caption, and its result. */
@@ -147,7 +149,8 @@ export class LabNotes {
         language: "",
         segments: [],
         silent: false,
-        pictures: []
+        pictures: [],
+        gone: false
       },
       collecting: Semaphore.makeUnsafe(1)
     })
@@ -179,6 +182,13 @@ export class LabNotes {
 
   drop(owner: string, id: string): void {
     if (this.items.get(id)?.owner === owner) this.items.delete(id)
+  }
+
+  /** The run that made one of a person's pictures, unless they removed it. */
+  holding(owner: string, picture: string): readonly [id: string, note: LabNote] | undefined {
+    for (const [id, v] of this.items)
+      if (v.data.pictures.some((p) => p.ID === picture && !p.Removed) && this.get(owner, id) === v) return [id, v]
+    return undefined
   }
 
   /** The ids of a person's video jobs. */
@@ -292,6 +302,8 @@ export interface LabItemView {
   Thumb: string
   Announce: string
   Again: boolean
+  /** Made, but it couldn't be fetched this time. */
+  Reload: boolean
   Slow: boolean
   NeedsMemory: boolean
   Elapsed: string
@@ -342,6 +354,7 @@ export const itemView = (v: Partial<LabItemView>): LabItemView => ({
   Thumb: "",
   Announce: "",
   Again: false,
+  Reload: false,
   Slow: false,
   NeedsMemory: false,
   Elapsed: "",
@@ -447,19 +460,23 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
         note = notes.get(owner, run.ID) as LabNote
       }
       const held = note
+      let missing: Missing | undefined
       // Two tabs may poll the same run: collect once. Only this note waits for it.
       yield* held.collecting.withPermit(
         Effect.gen(function* () {
           const d = held.data
           if (d.result === "" && d.text === "" && !d.silent && d.pictures.length === 0)
-            yield* collect(u, r, run, tool, held)
+            missing = yield* collect(u, r, run, tool, held)
         })
       )
       const d = held.data
-      const pictures = d.pictures.filter((p) => !p.Removed)
+      const left = d.pictures.filter((p) => !p.Removed)
+      // One that is only pushed out is fetched again when the page asks for it.
+      const pictures = d.gone ? left.filter((p) => results(u).get(owner, p.ID) !== undefined) : left
       v.Pictures = pictures
       if (tool === "image" && pictures.length > 0) {
         v.Image = (pictures[0] as LabPicture).URL
+        if (pictures.length < left.length) v.Message = "Some of these pictures are no longer available."
         v.Animate = Auth.can(u.caller(r), "inference:video") && readyVideoModels(u).some((m) => m.Image)
       } else if (d.silent) v.Message = noSpeech(v.Caption)
       else if (d.text !== "") {
@@ -470,7 +487,8 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
       else if (d.result !== "") v.Audio = "/app/lab/results/" + d.result
       else {
         v.Status = "failed"
-        v.Message = "The result is no longer available."
+        v.Reload = missing === "later"
+        v.Message = v.Reload ? "The result couldn’t be loaded." : "The result is no longer available."
       }
     }
   }
@@ -480,10 +498,55 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
   return v
 })
 
-/** Reads a completed run's result into the result store. */
+/** Why a finished run's result didn't come: the run has none any more, or it may come the next time. */
+type Missing = "gone" | "later"
+
+const resultOf = (u: UI, r: Req, id: string) =>
+  Effect.map(u.call(r, "GET", "/_localbase/runs/" + id + "/result", "", undefined), (res): APIResult | Missing =>
+    res.status === 200 ? res : [404, 409, 410].includes(res.status) ? "gone" : "later"
+  )
+
+/**
+ * A kept result. A person's newer results push out older ones, so a picture that isn't kept any more is fetched
+ * again from its run, once for each request, unless the person removed it.
+ */
+export const keptResult = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
+  const owner = ownerOf(u, r)
+  const store = results(u)
+  const kept = store.get(owner, id)
+  if (kept !== undefined) return kept
+  const [run, note] = notesOf(u).holding(owner, id) ?? []
+  if (run === undefined || note === undefined) return "gone"
+  return yield* note.collecting.withPermit(
+    Effect.gen(function* () {
+      const d = note.data
+      // Another request may have brought it back, or found that it is gone.
+      const back = store.get(owner, id)
+      if (back !== undefined) return back
+      if (d.gone) return "gone"
+      const res = yield* resultOf(u, r, run)
+      if (res === "later") return res
+      d.gone = res === "gone"
+      if (res === "gone") return res
+      const made = records(field(parseJSON(res.body), "data"))
+      let found: LabResult | Missing = "gone"
+      for (const p of d.pictures) {
+        const body = p.Removed ? undefined : decodeBase64(str(made[Number(p.Index)]?.b64_json))
+        if (body === undefined) continue
+        if (store.get(owner, p.ID) === undefined) store.putAs(p.ID, owner, PNG, body)
+        if (p.ID === id) found = { owner, ctype: PNG, body, at: Date.now() }
+      }
+      return found
+    })
+  )
+})
+
+const PNG = "image/png"
+
+/** Reads a completed run's result into the result store, or says why it didn't come. */
 const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: string, note: LabNote) {
-  const res = yield* u.call(r, "GET", "/_localbase/runs/" + run.ID + "/result", "", undefined)
-  if (res.status !== 200) return
+  const res = yield* resultOf(u, r, run.ID)
+  if (typeof res === "string") return res
   const owner = ownerOf(u, r)
   const seed = note.data.image
   const out = parseJSON(res.body)
@@ -493,7 +556,7 @@ const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: s
       made.forEach((d, i) => {
         const img = decodeBase64(str(d.b64_json))
         if (img === undefined) return
-        const id = results(u).put(owner, "image/png", img)
+        const id = results(u).put(owner, PNG, img)
         const pic: LabPicture = {
           Index: String(i),
           ID: id,
@@ -504,7 +567,7 @@ const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: s
         }
         note.data.pictures.push(pic)
       })
-      return
+      return undefined
     }
     case "transcribe": {
       const text = str(field(out, "text")).trim()
@@ -519,6 +582,7 @@ const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: s
       note.data.segments.push(...segments)
     }
   }
+  return undefined
 })
 
 export const labRuns = Effect.fnUntraced(function* (u: UI, r: Req) {
