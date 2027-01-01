@@ -2188,7 +2188,7 @@ The service is a SearXNG of your own with its JSON format on, or another that an
 - `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
-- `409`: Nothing was saved: the key can't be encrypted (`secrets_key_unavailable`), or the saved service was changed or turned off during the test (`web_search_changed`).
+- `409`: Nothing was saved: the key can't be encrypted (`secrets_key_unavailable`), or the saved service was changed or turned off during the test (`web_search_changed`): read the settings again, then save again.
 - `502`: The search service failed: `web_search_unreachable`, `web_search_no_json` (a SearXNG's JSON format is off), `web_search_key` (the key is refused or missing) or `web_search_failed`.
 - `503`: The search service refuses more searches for now (`web_search_busy`), or the settings can't be read (`service_unavailable`).
 
@@ -2571,6 +2571,7 @@ Every code this gateway's own routes answer with. `error.code` can also hold a c
 - `web_page_not_a_result`
 - `web_page_not_text`
 - `web_search_busy`
+- `web_search_changed`
 - `web_search_failed`
 - `web_search_key`
 - `web_search_limit`

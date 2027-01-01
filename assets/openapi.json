@@ -4160,7 +4160,7 @@
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/MethodNotAllowed"},
           "409": {
-            "description": "Nothing was saved: the key can't be encrypted (`secrets_key_unavailable`), or the saved service was changed or turned off during the test (`web_search_changed`).",
+            "description": "Nothing was saved: the key can't be encrypted (`secrets_key_unavailable`), or the saved service was changed or turned off during the test (`web_search_changed`): read the settings again, then save again.",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "502": {
@@ -6821,6 +6821,7 @@
           "web_page_not_a_result",
           "web_page_not_text",
           "web_search_busy",
+          "web_search_changed",
           "web_search_failed",
           "web_search_key",
           "web_search_limit",
