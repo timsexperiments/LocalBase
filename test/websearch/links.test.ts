@@ -57,6 +57,7 @@ test("menus, adverts, sign-in, sharing, files, other languages and pages given t
     "https://www.social.example/sharer/sharer.php?u=a",
     "https://ad.doubleclick.net/a",
     "/index.php?title=Ferry&action=edit",
+    "/wiki/Category:Ferries",
     "/report.pdf",
     "https://da.film.example/wiki/The_Ferry",
     "/",

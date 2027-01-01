@@ -21,7 +21,7 @@ const COMMON = new Set(
 
 /** Places that take something from a reader, and never tell. */
 const TAKES =
-  /\/\/(?:[\w-]+\.)*(?:doubleclick\.net|googleadservices\.com|googlesyndication\.com|taboola\.com|outbrain\.com)\/|\/(?:sharer|intent|share|shareArticle|submit|dialog\/share|pin\/create)(?:[/.?]|$)|[?&]action=(?:edit|history|info|raw)\b|[?&](?:oldid|redlink|replytocom)=|\/(?:Special|User|User_talk|Talk):/i
+  /\/\/(?:[\w-]+\.)*(?:doubleclick\.net|googleadservices\.com|googlesyndication\.com|taboola\.com|outbrain\.com)\/|\/(?:sharer|intent|share|shareArticle|submit|dialog\/share|pin\/create)(?:[/.?]|$)|[?&]action=(?:edit|history|info|raw)\b|[?&](?:oldid|redlink|replytocom)=|\/issues\/new\b|\/(?:Special|User|User_talk|Talk|Help|Category|Template|Portal):/i
 /** Files that are no page of text. */
 const FILE =
   /\.(?:pdf|docx?|xlsx?|pptx?|zip|gz|tgz|dmg|exe|pkg|deb|rpm|iso|jpe?g|png|gif|svg|webp|mp[34]|m4[av]|mov|webm|ics|csv|epub)$/i
