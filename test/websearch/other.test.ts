@@ -147,12 +147,21 @@ describe("an answer", () => {
 
   test("keeps what only looks like the key: one that everybody is given, or a very short one", async () => {
     const hit = { url: "https://a.example/republic/abc", title: "The Republic, in public", snippet: "abc" }
-    const { address } = serve(() => Response.json({ results: [hit] }))
-    expect(await found(address, { service: "marginalia" }, "public")).toEqual([hit])
-    expect(await found(address, {}, "abc")).toEqual([hit])
-    // It is a secret of any other service.
-    expect(await found(address, {}, "public")).toEqual([])
-    expect(await found(address, { service: "marginalia" }, "republic")).toEqual([])
+    const from = async (address: string, service: string, key: string) => {
+      const shape = { ...PLAIN, ...READ, service }
+      const answer = () => Promise.resolve(Response.json({ results: [hit] }))
+      return (await Effect.runPromise(ask({ address, key, shape }, "tides", 8, false, answer))).found
+    }
+    const marginalia = KNOWN.find((k) => k.id === "marginalia")!.address
+    expect(await from(marginalia, "marginalia", "public")).toEqual([hit])
+    expect(await from("https://search.example/", "other", "abc")).toEqual([hit])
+    // It is a secret of any other service, and at any other address.
+    for (const [address, service, key] of [
+      [marginalia, "other", "public"],
+      ["https://search.example/", "marginalia", "public"],
+      [marginalia, "marginalia", "republic"]
+    ] as const)
+      expect([address, service, await from(address, service, key)]).toEqual([address, service, []])
   })
 
   test("has the forms of the key worked out once, however many results it has", async () => {

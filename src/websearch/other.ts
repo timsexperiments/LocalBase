@@ -238,6 +238,12 @@ const secretFinder = (secret: string): ((address: string) => boolean) => {
   return (address) => forms.some((f) => address.includes(f))
 }
 
+/** Whether a service's key is the one its documents give to everyone, sent to where they say. Anywhere else it is a secret. */
+const isOpen = ({ address, shape, key }: Other) => {
+  const known = knownService(shape.service)
+  return known !== undefined && key === known.openKey && URL.parse(address)?.origin === new URL(known.address).origin
+}
+
 /** Refuses a service whose key is missing, which needn't be asked. */
 export const needsKey = ({ shape, key }: Other) =>
   shape.key_in === "none" || key !== ""
@@ -281,7 +287,7 @@ export const ask = (
       const answer = Result.getOrUndefined(parse(bytes))
       if (!isObject(answer) && !Array.isArray(answer))
         return yield* failed("The search service didn’t answer in JSON. Check its address.")
-      const secret = o.key === knownService(o.shape.service)?.openKey ? "" : o.key
+      const secret = isOpen(o) ? "" : o.key
       const clean = withoutSecret(secret)
       const holdsSecret = secretFinder(secret)
       let { shape } = o

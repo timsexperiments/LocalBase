@@ -217,7 +217,7 @@ Searches aren't logged or exported, and aren't in the usage figures. With a limi
 | It refuses the key | Check the key, and under **How it asks and answers** where it goes |
 | No list of web addresses was found | Look at the address first. Then say where the results are |
 | The saved settings can't be read | Enter the service again, with its key, and save |
-| The service was changed or turned off meanwhile | Someone else saved it during your test. Look at what is saved now, then save again |
+| The service was changed or turned off meanwhile | Someone else saved it during your test. Reload the page to see what is saved now, or run `local-base web-search show`. Then save again |
 | It works, but titles or texts are missing | Under **How it asks and answers**, say which fields hold them |
 | No public web page was found | Look at where the results and their addresses are |
 | As many searches as it may today | Wait until midnight UTC, or raise the limit in Settings |

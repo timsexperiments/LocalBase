@@ -442,7 +442,9 @@ describe("another search service", () => {
     await reached.promise
     expect(outcome(await setup({ action: "clear" }))).toBe("200")
     go.resolve()
-    expect(outcome(await first)).toBe("409 web_search_changed")
+    const refused = await first
+    expect(outcome(refused)).toBe("409 web_search_changed")
+    expect(refused.error.message).toContain("Reload to see it")
     expect(await get()).toEqual({ address: null })
     expect(await Effect.runPromise(g.store.setting(WEB_SEARCH_SECRET_KEY))).toBeUndefined()
     // Saving the same twice is no change.

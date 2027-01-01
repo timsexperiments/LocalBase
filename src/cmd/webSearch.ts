@@ -21,6 +21,9 @@ import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
 import { intOpt, secretFromEnv } from "./options.ts"
 
+const CHANGED =
+  "The search service was changed or turned off meanwhile, so nothing was saved. Run local-base web-search show to see it, then try again."
+
 /**
  * Keeps a search service, or turns web search off without one, and says who may search then. `read` is what it was
  * made from, if anything.
@@ -34,7 +37,7 @@ export const keepWebSearch = (
   Effect.gen(function* () {
     const signIn = chosen === undefined ? undefined : yield* loadAccess(e.root.dir)
     const { roles, nobody, command } = yield* setWebSearch(storeOf(e), chosen, true, signIn, read).pipe(
-      Effect.catchTag("ChangedMeanwhile", (w) => Effect.fail(commandError(w.message)))
+      Effect.catchTag("ChangedMeanwhile", () => Effect.fail(commandError(CHANGED)))
     )
     for (const { id, name } of roles) {
       yield* e.audit.change(ALLOWED.area, ALLOWED.action, ALLOWED.targetKind, id)
@@ -50,6 +53,8 @@ export const keepWebSearch = (
   })
 
 const SHOWN = 3
+/** An address alone is for the kind of service that is saved. */
+const GOING_BACK = " For a SearXNG, which needs none, add --service searxng."
 
 const opt = (name: string, value: string, help: string): Option => ({ name, value, help })
 const SERVICES = [SEARXNG, ...KNOWN.map((k) => k.id), OTHER]
@@ -92,7 +97,10 @@ const tried = (c: Ctx, e: Env) =>
     given["per_day"] = yield* intOpt(c, "per-day", 0, MOST_PER_DAY)
     const store = storeOf(e)
     const kept = yield* chosenService(store)
-    const wanted = yield* Effect.fromResult(meant(given, kept)).pipe(Effect.mapError((w) => inputf(w.message)))
+    const back = given["address"] && !given["service"] ? GOING_BACK : ""
+    const wanted = yield* Effect.fromResult(meant(given, kept)).pipe(
+      Effect.mapError((w) => inputf(w.field === "key" ? w.message + back : w.message))
+    )
     c.info`Searching once for the word “wikipedia”.`
     const { chosen, found } = yield* tryService(store.sql, wanted).pipe(Effect.mapError((w) => commandError(w.message)))
     c.info`${triedSays(found.length, publicService(chosen).service)}`
