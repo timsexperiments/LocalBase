@@ -325,6 +325,132 @@ test("Stop before anything was found ends it", async () => {
   await until(() => t.asked.at(-1) === `DELETE /research/${ID}`)
 })
 
+const answering = (given: { now: () => object; post?: (action: string) => object | undefined }) =>
+  withCard([], (path, method) =>
+    method === "GET"
+      ? given.now()
+      : ((method === "POST" ? given.post?.(path.slice(path.lastIndexOf("/") + 1)) : undefined) ??
+        new Response(null, { status: 204 }))
+  )
+const stops = (asked: ReadonlyArray<string>) => asked.filter((a) => a === `POST /research/${ID}/stop`).length
+
+test.each(["card", "message box"])(
+  "Stop in the %s before the gateway says how far it is keeps what there is",
+  async (where) => {
+    let now: () => object = () => failing(502)
+    const t = answering({ now: () => now(), post: (action) => void (action === "stop" && (now = () => STOPPED)) })
+    await until(() => t.asked.length > 2)
+    expect(t.says()).toContain("Looking how far it is")
+    expect(t.says()).not.toContain("Making a plan")
+    if (where === "card") t.press("Stop")
+    else (t.f.controller as any).halt()
+    expect(t.says()).toContain("It stops as soon as LocalBase answers.")
+    const before = t.asked.length
+    await until(() => t.asked.length > before + 3)
+    expect(t.asked.every((a) => a.startsWith("GET"))).toBe(true)
+    now = () => LOOKING
+    await until(() => t.says().includes("It had read 4 pages."))
+    expect([stops(t.asked), t.f.controller.signal.aborted]).toEqual([1, false])
+    expect(t.asked.join()).not.toContain("DELETE")
+    t.press("Delete it")
+    await t.over
+  }
+)
+
+test("Stop before the first answer leaves a report that was finished", async () => {
+  let now: () => object = () => failing(429)
+  const t = answering({ now: () => now() })
+  await until(() => t.asked.length > 1)
+  t.press("Stop")
+  now = () => DONE
+  expect(await t.over).toEqual({ said: "Reply finished" })
+  expect(t.answer.text).toBe("At noon [3].")
+  expect(t.asked.join()).not.toMatch(/DELETE|stop/)
+})
+
+test("Stop before the first answer calls off what is only a plan", async () => {
+  let now: () => object = () => failing(429)
+  const t = answering({ now: () => now() })
+  await until(() => t.asked.length > 1)
+  t.press("Stop")
+  now = () => ({ ...LOOKING, status: "planned" })
+  expect(await t.over).toEqual({ said: "Stopped" })
+})
+
+test("a Stop that doesn't reach the gateway is sent again when it answers", async () => {
+  let now: () => object = () => LOOKING
+  let stop: () => object | undefined = () => failing(503)
+  const t = answering({ now: () => now(), post: () => stop() })
+  await until(() => t.says().includes("Reading pages"))
+  now = () => failing(502)
+  await until(() => t.says().includes("can’t be reached"))
+  t.press("Stop")
+  await until(() => stops(t.asked) === 1)
+  const before = t.asked.length
+  await until(() => t.asked.length > before + 3)
+  expect(t.says()).toContain("It stops as soon as LocalBase answers.")
+  expect(t.says()).not.toContain("no 503")
+  stop = () => void (now = () => STOPPED)
+  // Nothing new is still an answer.
+  now = unchanged
+  await until(() => t.says().includes("It had read 4 pages."))
+  expect(t.says()).not.toContain("It stops as soon")
+  t.press("Delete it")
+  await t.over
+})
+
+test("a Stop that is refused says why, and isn't sent again", async () => {
+  const t = answering({ now: () => LOOKING, post: () => failing(409) })
+  await until(() => t.says().includes("Reading pages"))
+  t.press("Stop")
+  await until(() => t.says().includes("no 409"))
+  const before = t.asked.length
+  await until(() => t.asked.length > before + 4)
+  expect(stops(t.asked)).toBe(1)
+  t.f.controller.abort()
+  await t.over
+})
+
+test("a Stop while another press is under way is sent after it", async () => {
+  let now: object = { ...LOOKING, notes: 2 }
+  let finished = () => {}
+  const finishing = new Promise<void>((resolve) => (finished = resolve))
+  const t = answering({ now: () => now, post: (action) => void (action === "stop" && (now = STOPPED)) })
+  const { fetch } = globalThis as any
+  globals({
+    fetch: async (path: string, init?: RequestInit) => {
+      const answer = await fetch(path, init)
+      if (path.endsWith("/finish")) await finishing
+      return answer
+    }
+  })
+  await until(() => t.says().includes("Reading pages"))
+  t.press("Finish now")
+  t.press("Stop")
+  expect(t.says()).toContain("It stops as soon as LocalBase answers.")
+  await until(() => t.asked.includes(`POST /research/${ID}/finish`))
+  expect(stops(t.asked)).toBe(0)
+  finished()
+  await until(() => t.says().includes("It had read 4 pages."))
+  expect(stops(t.asked)).toBe(1)
+  t.press("Delete it")
+  await t.over
+})
+
+test("a write-up that fails at once shows its own reason", async () => {
+  let now: object = { ...STOPPED, error: "LocalBase restarted while this was going." }
+  const t = answering({
+    now: () => now,
+    post: () => void (now = { ...STOPPED, version: 8, error: "The model isn’t here any more." })
+  })
+  await until(() => t.says().includes("LocalBase restarted"))
+  t.press("Write up what was found")
+  await until(() => t.says().includes("The model isn’t here any more."))
+  expect(t.says()).not.toContain("LocalBase restarted")
+  t.press("Delete it")
+  await t.over
+})
+
 test("a research that ended can still be written up by a page that comes back", async () => {
   const t = withCard(
     [],

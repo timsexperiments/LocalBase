@@ -63,29 +63,44 @@ function cardOf({ id, stop, look }) {
   card.addEventListener("submit", (e) => e.preventDefault());
   const problem = make("p", "text-sm font-semibold text-danger empty:hidden");
   problem.setAttribute("role", "alert");
-  let phase, tick, busy, away;
+  let phase, tick, busy, away, wanted; // wanted: a Stop the gateway doesn't have yet
+  const sayState = () => {
+    problem.textContent = wanted ? "It stops as soon as LocalBase answers." : away ? "LocalBase can’t be reached. Trying again…" : "";
+  };
 
   /** Sends what a button says, once. The buttons aren't disabled meanwhile: the one with the focus would lose it. */
   const act = async (action, body) => {
     if (busy) return;
     busy = true;
     card.setAttribute("aria-busy", "true");
-    problem.textContent = "";
+    if (!wanted) problem.textContent = "";
+    const stopping = action === "stop";
     try {
       await post(id(), action, body);
+      if (stopping) wanted = false;
       look();
     } catch (e) {
+      if (stopping && isAway(e)) return sayState();
+      if (stopping) wanted = false;
       problem.textContent = e.message;
     } finally {
       busy = false;
       card.removeAttribute("aria-busy");
     }
   };
+  /** Does what a Stop asked for, once it is known how far the research is and nothing else is being sent. */
+  const settle = () => {
+    if (!wanted || busy || phase === "asked") return;
+    if (phase === "going") return act("stop");
+    wanted = false;
+    sayState();
+    if (phase !== "ended") stop();
+  };
   const show = (name, ...content) => {
     const had = card.contains(document.activeElement);
     phase = name;
     clearInterval(tick);
-    problem.textContent = "";
+    sayState();
     card.replaceChildren(...content, problem);
     if (had) focusLog();
   };
@@ -97,10 +112,15 @@ function cardOf({ id, stop, look }) {
 
   /** Ends the work and keeps what was found, which the card then offers. What holds nothing yet is called off. */
   const halt = () => {
-    if (phase === "going") return act("stop");
-    if (phase === "ended") card.querySelector("button").focus();
-    else stop();
+    if (phase === "ended") return card.querySelector("button").focus();
+    if (phase !== "going" && phase !== "asked") return stop();
+    wanted = true;
+    if (busy || away || phase === "asked") sayState();
+    settle();
   };
+
+  /** Before the gateway first says how far it is: it may be long past its plan. */
+  const asked = () => show("asked", make("p", "font-semibold", "Looking how far it is…"), make("div", "flex", does("Stop", halt)));
 
   const planning = () => show("planning", make("p", "font-semibold", "Making a plan…"), make("div", "flex", does("Cancel", stop)));
 
@@ -193,7 +213,9 @@ function cardOf({ id, stop, look }) {
     finish.disabled = !r.notes;
   };
 
-  const ended = ({ error, pages }) => {
+  let drawn;
+  const ended = ({ error, pages, version }) => {
+    drawn = version;
     show("ended", make("p", "wrap-anywhere", `${error || "This research was stopped."} It had read ${count(pages, "page")}.`),
       make("div", "flex flex-wrap gap-2", does("Write up what was found", () => act("finish"), "primary"), does("Delete it", stop)));
   };
@@ -201,18 +223,19 @@ function cardOf({ id, stop, look }) {
   return {
     card,
     close: () => clearInterval(tick),
-    halt,
+    halt, settle,
     /** Says once that LocalBase can't be reached, and takes it back. */
     reached(yes) {
       if (yes === !away) return;
       away = !yes;
-      problem.textContent = yes ? "" : "LocalBase can’t be reached. Trying again…";
+      sayState();
     },
     paint(r) {
       if (["looking", "writing"].includes(r.status)) return progress(r);
+      if (r.status === "asked") return asked();
       if (r.status === "planning") return phase !== "planning" && planning();
       if (r.status === "planned") return phase !== "planned" && planned(r);
-      if (phase !== "ended") ended(r);
+      if (phase !== "ended" || r.version !== drawn) ended(r);
     },
   };
 }
@@ -241,7 +264,7 @@ async function follow({ answer, controller, stop, begin, changed, save, announce
   });
   stopped.catch(() => {});
   controller.halt = ui.halt; // for the message box's Stop
-  ui.paint({ status: "planning" });
+  ui.paint({ status: id ? "asked" : "planning" });
   changed();
   try {
     if (!id) {
@@ -251,11 +274,11 @@ async function follow({ answer, controller, stop, begin, changed, save, announce
       await save();
     }
     for (;;) {
-      let r;
+      let r, answered;
       try {
         const response = await api(`${at(id)}?after=${version}`, { signal });
         r = response.status === 204 ? undefined : await response.json();
-        ui.reached(true);
+        ui.reached(answered = true);
       } catch (e) {
         if (signal.aborted || !isAway(e)) throw e;
         ui.reached(false);
@@ -277,6 +300,7 @@ async function follow({ answer, controller, stop, begin, changed, save, announce
         }
         ui.paint(r);
       }
+      if (answered) ui.settle();
       await Promise.race([pause(signal), new Promise((resolve) => (wake = resolve))]);
     }
     // A chat that couldn't be kept goes with this page, and then the report is offered again.
