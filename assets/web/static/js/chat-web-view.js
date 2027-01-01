@@ -22,7 +22,7 @@ function buildSheet() {
 
 const modes = [
   ["auto", "Search by itself", "The model searches when it needs to. You see the words it used."],
-  ["ask", "Ask me first", "You see the words before they leave, and can change them or say no. It then opens results without asking."],
+  ["ask", "Ask me first", "You see the words before they leave, and can change them or say no. It then opens results, and links in them, without asking."],
 ];
 
 function setDefault(mode) {
@@ -151,7 +151,7 @@ export function ask(step, signal) {
     const no = button("btn btn-quiet", "Don’t search");
     const form = make("form", "card mb-2 grid gap-2 px-4 py-3",
       make("label", "grid gap-1 font-semibold", "Search the web for this?", words),
-      make("p", "text-sm text-muted", "These words go to your search service, and you can change them. The model may then open pages it finds."),
+      make("p", "text-sm text-muted", "These words go to your search service, and you can change them. The model may then open pages it finds, and links in them."),
       make("div", "flex flex-wrap gap-2", button("btn btn-primary", "Search", "submit"), no));
     form.dataset.webAsk = "";
     no.addEventListener("click", () => end(null));
@@ -228,7 +228,7 @@ function behind(step, sources) {
 /**
  * Adds to a reply's article what it did on the web, and links its numbers. A chat that has searched may
  * hold a page's instructions, and a link can carry words to whoever wrote them: from there on an address
- * is a link only if a search found it, and leads where the search said, without what the model put after
+ * is a link only if a search found it or the model opened it from a page, and leads exactly there, without what the model put after
  * a "#". Any other is shown as text.
  */
 export function decorate(article, m, messages) {

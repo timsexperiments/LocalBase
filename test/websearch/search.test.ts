@@ -203,7 +203,10 @@ describe("a page of the results", () => {
       url: "https://a.example/x",
       title: "T",
       text: "Words",
-      cut: false
+      cut: false,
+      links: [],
+      list: false,
+      date: ""
     })
     expect(asked).toEqual(["https://a.example/robots.txt", "https://a.example/x"])
     expect(headers.toJSON()).toEqual({

@@ -103,8 +103,8 @@ describe("what leads on from a page", () => {
     )
     expect(base).toBe("/docs/")
     expect(links).toEqual([
-      { href: "a?x=1&y=2", words: "the first" },
-      { href: "b", words: "second" }
+      { href: "a?x=1&y=2", words: "the first", near: "See the first, no link and second" },
+      { href: "b", words: "second", near: "See the first, no link and second" }
     ])
   })
 

@@ -78,7 +78,7 @@ const make = async ({ says, ...o }: Setup = {}) => {
         Effect.sync(() => {
           read.push(url)
           const text = `On ${new URL(url).hostname} it is written that ferries float.`
-          return { url, title: "Page", text, cut: false, links: [], date: "" }
+          return { url, title: "Page", text, cut: false, links: [], list: false, date: "" }
         }),
       ...o,
       dir

@@ -104,6 +104,74 @@ test("only what was found can be read, by whoever searched", async () => {
     expect(await read(ref, token)).toBe("400 web_page_not_a_result")
 })
 
+/** Every site but this computer's own, as a proxy gives it. */
+const sites = (pages: Readonly<Record<string, string>>) => {
+  const visited: Array<string> = []
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (r) => {
+      const body = pages[r.url]
+      if (body !== undefined) visited.push(r.url)
+      return new Response(body ?? "", {
+        status: body === undefined ? 404 : 200,
+        headers: { "content-type": "text/html" }
+      })
+    }
+  })
+  undo.add(() => server.stop(true))
+  for (const name of ["HTTP_PROXY", "http_proxy"]) {
+    const was = process.env[name]
+    process.env[name] = `http://127.0.0.1:${server.port}`
+    undo.add(() => void (was === undefined ? delete process.env[name] : (process.env[name] = was)))
+  }
+  return visited
+}
+
+test("a page comes with its related links, which whoever read it can read too, and so on", async () => {
+  const g = await newGateway()
+  await setUp(g)
+  const [one, other] = [await g.key("web:search"), await g.key("web:search")]
+  const text = `<p>${"The ferry left late that year. ".repeat(20)}</p>`
+  const next = "http://planted-site.invalid/planted-crew"
+  const last = "http://elsewhere.invalid/planted-captain"
+  const visited = sites({
+    [FOUND]: `${text}<a href="/planted-crew">The crew</a> <a href="http://127.0.0.1/crew">crew</a><p><a href="/x">Shop</a></p>`,
+    [next]: `${text}<p>Captain: <a href="${last}">Jane</a></p>`,
+    [last]: text
+  })
+  const about = "planted-question Who was captain of the crew?"
+  const { results } = (await g.post(QUERY, { query: WORDS }, one)).json
+  const read = async (ref: string) => (await g.post(PAGE, { ref, about }, one)).json
+  const first = await read(results[0].ref)
+  expect(first.links).toEqual([{ url: next, words: "The crew", ref: expect.any(String) }])
+  expect(first.list).toBe(false)
+  expect(outcome(await g.post(PAGE, { ref: first.links[0].ref }, other))).toBe("400 web_page_not_a_result")
+  const second = await read(first.links[0].ref)
+  expect(second.links).toEqual([{ url: last, words: "Jane: Captain: …", ref: expect.any(String) }])
+  expect((await read(second.links[0].ref)).links).toEqual([])
+  expect(visited).toEqual([FOUND, next, last])
+  // What it is for is optional, and none of it is kept.
+  expect((await g.post(PAGE, { ref: results[0].ref }, one)).json.links).toEqual([])
+  expect(g.logged()).not.toContain("planted")
+})
+
+test("a page comes with at most 10 links, and one that is mostly links with at most 60", async () => {
+  const g = await newGateway()
+  await setUp(g)
+  const token = await g.key("web:search")
+  const links = Array.from({ length: 70 }, (_, i) => `<p><a href="/crew-${i}">Crew ${i}</a></p>`).join("")
+  const pages: Record<string, string> = { [FOUND]: links }
+  sites(pages)
+  const { results } = (await g.post(QUERY, { query: WORDS }, token)).json
+  const read = async () => (await g.post(PAGE, { ref: results[0].ref, about: "crew" }, token)).json
+  const list = await read()
+  expect([list.list, list.links.length]).toEqual([true, 60])
+  pages[FOUND] = `<p>${"The ferry left late that year. ".repeat(200)}</p>${links}`
+  const text = await read()
+  expect([text.list, text.links.length]).toEqual([false, 10])
+})
+
 test("a search is 1 to 200 characters, on one line", async () => {
   const g = await newGateway()
   const service = searxng()
@@ -149,8 +217,8 @@ test("neither the words, what they found nor the address is logged, audited, tra
   const token = await g.key("web:search", "system:manage")
   await g.post(SETUP, { action: "save", address: service.address }, token)
   const { results } = (await g.post(QUERY, { query: WORDS }, token)).json
-  await g.post(PAGE, { ref: results[0].ref }, token)
-  await g.post(PAGE, { ref: WORDS }, token)
+  await g.post(PAGE, { ref: results[0].ref, about: WORDS }, token)
+  await g.post(PAGE, { ref: WORDS, about: WORDS }, token)
   await g.post(QUERY, { query: WORDS.padEnd(300, "x") }, token)
   const usage = JSON.stringify(await Effect.runPromise(g.store.sql`SELECT * FROM usage_hourly`))
   expect(spans.length).toBeGreaterThan(0)

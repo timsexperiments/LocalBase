@@ -2182,9 +2182,9 @@ The service is a SearXNG of your own with its JSON format on. `save` and `test` 
 
 ### `POST /_localbase/web-search/page`
 
-Read a page of the search results.
+Read a page that a search found or a page links to.
 
-As text, up to 20,000 characters. An address can't be given, only a result's `ref`. The site sees this computer's address. Redirects to private addresses are refused, and robots.txt is respected.
+As text, up to 20,000 characters, with its links that have to do with what it is read for. An address can't be given, only the `ref` of a result or of a link in a page you read, from the last hour. The site sees this computer's address. Redirects to private addresses are refused, and robots.txt is respected.
 
 **Needs:** `web:search`.
 
@@ -2192,12 +2192,13 @@ As text, up to 20,000 characters. An address can't be given, only a result's `re
 
 | Field | Type | Required | About |
 |---|---|---|---|
+| `about` | string |  | What the page is read for, such as the search words. Its links are chosen by the first 500 characters. It isn't logged or passed on. Without it, only a page that is mostly links comes with any. |
 | `ref` | string | yes |  |
 
 **Responses:**
 
 - `200`: The page.
-- `400`: The reference isn't one of your recent results (`web_page_not_a_result`).
+- `400`: The reference isn't of one of your recent results, or of a link in one (`web_page_not_a_result`).
 - `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.

@@ -9,6 +9,7 @@ import { constants, createGunzip } from "node:zlib"
 import * as netguard from "../netguard/netguard.ts"
 import { webError } from "./errors.ts"
 import { AGENT, drop, type Fetch, firstBytes, send } from "./request.ts"
+import type { Link } from "./links.ts"
 import { allows } from "./robots.ts"
 import { MAX_URL } from "./searxng.ts"
 import { htmlText, type PageText, start, tidy, type WholePage } from "./text.ts"
@@ -23,7 +24,9 @@ export interface Page extends PageText {
 /** A page with what leads on from it. */
 export interface LinkedPage extends Page {
   /** Public web pages it links to, each once and not itself. */
-  readonly links: ReadonlyArray<{ readonly url: string; readonly words: string }>
+  readonly links: ReadonlyArray<Link>
+  /** Whether the whole page, not only the text here, is mostly links: a list to choose from. */
+  readonly list: boolean
   /** The day it says it was published or changed, as YYYY-MM-DD, or "". */
   readonly date: string
 }
@@ -33,6 +36,8 @@ const MAX_PAGE = 2 << 20
 const MAX_ROBOTS = 500 << 10
 export const MAX_TEXT = 20_000
 const PAGE_TIMEOUT_MS = 15_000
+/** Of the lines around a link that a page has several times, what is enough. */
+const MAX_NEAR = 400
 
 const publicFetch = netguard.makeFetch({})
 
@@ -135,19 +140,22 @@ const permitted = (fetch: Fetch, asked: Map<string, string | undefined>) => (url
 /** Where a page's links lead, without what no search result could be. */
 const leads = ({ links, base }: WholePage, at: URL): LinkedPage["links"] => {
   const from = URL.parse(base, at.href) ?? at
-  const seen = new Set([at.origin + at.pathname + at.search])
-  return links.flatMap(({ href, words }) => {
+  const itself = at.origin + at.pathname + at.search
+  const found = new Map<string, { url: string; words: string; near: string }>()
+  for (const { href, words, near } of links) {
     const u = URL.parse(href, from.href)
-    if (u === null) return []
+    if (u === null) continue
     u.hash = ""
-    if (u.username !== "" || u.password !== "" || u.href.length > MAX_URL || seen.has(u.href)) return []
-    if (netguard.checkUrl({}, u) !== undefined) return []
-    seen.add(u.href)
-    return { url: u.href, words }
-  })
+    const known = found.get(u.href)
+    if (known !== undefined && known.near.length < MAX_NEAR) known.near += ` … ${near}`
+    if (known !== undefined || u.href === itself || u.href.length > MAX_URL) continue
+    if (u.username !== "" || u.password !== "" || netguard.checkUrl({}, u) !== undefined) continue
+    found.set(u.href, { url: u.href, words, near })
+  }
+  return [...found.values()]
 }
 
-const PLAIN = { title: "", links: [], base: "", date: "" }
+const PLAIN = { title: "", links: [], list: false, base: "", date: "" }
 
 /** A page with its links and date, and up to maxText characters of its text. */
 export const readLinkedPage = (
@@ -185,6 +193,7 @@ export const readLinkedPage = (
       text: start(text, maxText),
       cut: cut || text.length > maxText,
       links: leads(whole, at),
+      list: whole.list,
       date
     }
     return page
@@ -203,9 +212,4 @@ export const readLinkedPage = (
   )
 
 export const readPage = (address: string, fetch: Fetch = publicFetch, timeoutMs = PAGE_TIMEOUT_MS) =>
-  Effect.map(readLinkedPage(address, MAX_TEXT, fetch, timeoutMs), ({ url, title, text, cut }): Page => ({
-    url,
-    title,
-    text,
-    cut
-  }))
+  readLinkedPage(address, MAX_TEXT, fetch, timeoutMs)

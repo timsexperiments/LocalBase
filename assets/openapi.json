@@ -4199,9 +4199,9 @@
     "/_localbase/web-search/page": {
       "post": {
         "operationId": "readWebPage",
-        "summary": "Read a page of the search results",
+        "summary": "Read a page that a search found or a page links to",
         "tags": ["Web search"],
-        "description": "As text, up to 20,000 characters. An address can't be given, only a result's `ref`. The site sees this computer's address. Redirects to private addresses are refused, and robots.txt is respected.",
+        "description": "As text, up to 20,000 characters, with its links that have to do with what it is read for. An address can't be given, only the `ref` of a result or of a link in a page you read, from the last hour. The site sees this computer's address. Redirects to private addresses are refused, and robots.txt is respected.",
         "x-localbase-permission": "web:search",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -4211,7 +4211,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "ref": {"type": "string"}
+                  "ref": {"type": "string"},
+                  "about": {
+                    "type": "string",
+                    "description": "What the page is read for, such as the search words. Its links are chosen by the first 500 characters. It isn't logged or passed on. Without it, only a page that is mostly links comes with any."
+                  }
                 },
                 "required": ["ref"]
               }
@@ -4230,9 +4234,23 @@
                     "url": {"type": "string", "description": "Where its redirects ended."},
                     "title": {"type": "string"},
                     "text": {"type": "string"},
-                    "cut": {"type": "boolean", "description": "Only its start is here."}
+                    "cut": {"type": "boolean", "description": "Only its start is here."},
+                    "list": {"type": "boolean", "description": "It is mostly links."},
+                    "links": {
+                      "type": "array",
+                      "description": "Up to 10 related links, best first, or up to 60 of a page that is mostly links.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "url": {"type": "string"},
+                          "words": {"type": "string", "description": "What the page calls it, or the line it is in."},
+                          "ref": {"type": "string"}
+                        },
+                        "required": ["url", "words", "ref"]
+                      }
+                    }
                   },
-                  "required": ["url", "title", "text", "cut"]
+                  "required": ["url", "title", "text", "cut", "list", "links"]
                 }
               }
             }
@@ -4241,7 +4259,7 @@
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/MethodNotAllowed"},
           "400": {
-            "description": "The reference isn't one of your recent results (`web_page_not_a_result`).",
+            "description": "The reference isn't of one of your recent results, or of a link in one (`web_page_not_a_result`).",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "409": {
