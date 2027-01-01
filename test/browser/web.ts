@@ -59,6 +59,9 @@ export interface Web extends Disposable {
   readonly search: string
   /** One whose JSON format is off. */
   readonly withoutJson: string
+  /** Another service, which wants `serviceKey` in the header X-Key. */
+  readonly other: string
+  readonly serviceKey: string
   readonly env: Record<string, string>
   /** The words searched for. */
   readonly searches: Array<string>
@@ -87,6 +90,13 @@ export const startWeb = (): Web => {
     return words.includes("slow") ? never() : Response.json({ results: found(words) })
   })
   const withoutJson = listen(() => new Response("Forbidden", { status: 403 }))
+  const serviceKey = "a-key-for-the-other-service"
+  const other = listen((r) => {
+    if (r.headers.get("x-key") !== serviceKey) return new Response("", { status: 401 })
+    const words = new URL(r.url).searchParams.get("q") ?? ""
+    searches.push(words)
+    return Response.json({ web: { items: found(words).map(({ url, title }) => ({ link: url, title })) } })
+  })
   const endless = () =>
     new Response(
       new ReadableStream<Uint8Array>({
@@ -121,13 +131,15 @@ export const startWeb = (): Web => {
   return {
     search: address(searxng),
     withoutJson: address(withoutJson),
+    other: address(other) + "/",
+    serviceKey,
     env: { HTTP_PROXY: address(proxy), http_proxy: address(proxy) },
     searches,
     visits,
     trapped,
     hugeMiB: () => sentMiB,
     [Symbol.dispose]: () => {
-      for (const server of [searxng, withoutJson, proxy]) void server.stop(true)
+      for (const server of [searxng, withoutJson, other, proxy]) void server.stop(true)
     }
   }
 }
