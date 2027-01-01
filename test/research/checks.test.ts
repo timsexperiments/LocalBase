@@ -70,6 +70,13 @@ test("a figure stands only beside a source that has it", () => {
   expect(given("It is £980. So it is cheaper [2].\nIt is £980.")).toBe("It is £980. So it is cheaper [2].")
 })
 
+test("a name's initials don't end a sentence", () => {
+  expect(sentences("It is N.V. Texels Eigen [1]. J. Smith led it [2].").map((x) => x.text)).toEqual([
+    "It is N.V. Texels Eigen [1].",
+    "J. Smith led it [2]."
+  ])
+})
+
 test("a text's sentences are found where they stand", () => {
   const text = "One is 3.5 m [1]. Two [2][3].\n\nThree? Yes."
   const found = sentences(text)

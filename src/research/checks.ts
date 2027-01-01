@@ -115,8 +115,8 @@ export const citations = (s: string): Array<number> => [
   ...new Set([...s.matchAll(/\[(\d{1,4})\]/g)].map(([, n]) => Number(n)))
 ]
 
-/** Where a sentence ends: not after "3." or an initial. */
-const SENTENCE = /(?<=[^\s\d.][.!?。！？]["”’)]?(?:\s?\[\d+\])*)\s+(?=[^\s[a-z])/u
+/** Where a sentence ends: not after "3." or an initial, as in "N.V. Name". */
+const SENTENCE = /(?<!(?:^|[\s.(])\p{Lu}\.)(?<=[^\s\d.][.!?。！？]["”’)]?(?:\s?\[\d+\])*)\s+(?=[^\s[a-z])/u
 
 /**
  * A model's paragraph as it may stand in a report: no address or picture, only source numbers it was given,

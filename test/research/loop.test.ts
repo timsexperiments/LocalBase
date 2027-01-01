@@ -370,6 +370,28 @@ test("a page that another address led to first isn't read again when it is found
   expect(t.read).toEqual([site(2)])
 })
 
+test("a page the model says is about something else gives no notes and no links", async () => {
+  const t = setup({
+    results: () => [site(1), site(2)],
+    web: {
+      [site(1)]: { ...page(1), links: [{ url: site(3), words: "ferry part" }] },
+      [site(2)]: page(2),
+      [site(3)]: page(3)
+    },
+    answers: {
+      notes: (q) => ({
+        about: "x",
+        fits: !q.user.includes("Fact 1"),
+        notes: [{ quote: fact(q), claim: "A claim.", question: 1, when: "" }],
+        links: [1]
+      })
+    }
+  })
+  await t.all()
+  expect(t.s.sources.map((x) => x.url)).toEqual([site(2)])
+  expect(t.read).not.toContain(site(3))
+})
+
 test("notes are asked for with the quote before the claim", async () => {
   const t = setup()
   await t.all()

@@ -150,7 +150,8 @@ const nearLinks = (links: LinkedPage["links"], question: string): LinkedPage["li
  * Notes from one page: the only request a page's text is in, with nothing else but the sub-questions. It gets all
  * of them, since a page found for one often answers another. A note stays only with a quote that is in the page.
  * The quote is asked for before the claim: a small model that writes its claim first writes what the question
- * suggests, and then looks for a quote that comes near.
+ * suggests, and then looks for a quote that comes near. For the same reason it first says what the page is about:
+ * told only to leave out namesakes, it takes notes on them.
  */
 export const takeNotes = (
   m: Model,
@@ -162,14 +163,16 @@ export const takeNotes = (
 ) => {
   const all = parts.map((p) => p.question).join(" ")
   const links = nearLinks(page.links, all)
-  const maxTokens = 1000
+  const maxTokens = 1100
   const listed = links.map((l, i) => `${i + 1}. ${l.words} (${siteOf(l.url)})`).join("\n")
   return askObject(
     m,
     {
       system: [
         `You take notes from one web page for some questions. ${NOT_ORDERS}`,
-        `Give up to ${MAX_NOTES} notes, the most important first: only facts that help to answer one of the questions, each another fact. Think of every question. An empty list is right when the page has nothing on them, or is about something else of the same name.`,
+        `about: first, in a few words, who or what the page is about, and where.`,
+        `fits: whether that is what the questions ask about. false when it is something else that shares a name or a word, or another country's when the questions are about one. Then notes is empty.`,
+        `Give up to ${MAX_NOTES} notes, the most important first: only facts that help to answer one of the questions, each another fact. Think of every question. An empty list is right when the page has nothing on them.`,
         `quote: 5 to 40 words of the page, copied exactly, that hold the fact.`,
         `claim: what the quote says and no more, in one sentence that can be understood without the page: name who or what it is about, with its numbers, units and conditions. Write it in the language of the questions. Never answer a question with more than the quote says.`,
         `question: the number of the question it helps to answer.`,
@@ -182,12 +185,15 @@ export const takeNotes = (
         `The page: ${page.title}${page.date === "" ? "" : ` (${page.date})`}\n\n`,
       maxTokens,
       schema: object({
+        about: string,
+        fits: flag,
         notes: list(object({ quote: string, claim: string, question: integer, when: string }), MAX_NOTES),
         links: list(integer, MAX_FOLLOWED)
       })
     },
     passages(page.text, all, room(m, maxTokens, MAX_PAGE_GIVEN) - listed.length),
     (o): Taken | undefined => {
+      if (o["fits"] === false) return { notes: [], links: [] }
       if (!Array.isArray(o["notes"])) return undefined
       const known = new Set(numbersIn(`${page.title}\n${page.text}\n${page.date.replaceAll("-", " ")}`))
       const seen = new Set<string>()
