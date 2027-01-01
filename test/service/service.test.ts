@@ -84,7 +84,7 @@ describe("what launchctl prints", () => {
 })
 
 describe("a definition", () => {
-  const PROGRAM = `/opt/a$b%h "c"/<lb>&`
+  const PROGRAM = `/opt/a$b%h c/<lb>&`
   const ROOT = `/r 1/%i;x/q"uo'te\\back/zoë`
   const parts = [
     { serviceId: "com.localbase.gateway.x" },
@@ -100,8 +100,8 @@ describe("a definition", () => {
       .split("\n")
       .filter((line) => /^(ExecStart|WorkingDirectory|Environment|UMask|Restart)=/.test(line))
     expect(lines).toEqual([
-      `ExecStart="/opt/a$$b%%h \\"c\\"/<lb>&" "--root" "/r 1/%%i;x/q\\"uo'te\\\\back/zoë" "serve"`,
-      `WorkingDirectory=/r\\x201/%%i;x/q\\x22uo'te\\x5cback/zoë`,
+      `ExecStart="/opt/a$b%%h c/<lb>&" "--root" "/r 1/%%i;x/q\\"uo'te\\\\back/zoë" "serve"`,
+      `WorkingDirectory=/r 1/%%i;x/q"uo'te\\back/zoë`,
       "Restart=on-failure",
       "UMask=0077",
       `Environment="LOCALBASE_SERVICE_ID=com.localbase.gateway.x"`,
@@ -109,6 +109,33 @@ describe("a definition", () => {
       `Environment="OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer $a %%b"`,
       `Environment="OTEL_TRACES_SAMPLER=always_on"`
     ])
+  })
+
+  test.each([
+    ["/r ", "/r /"],
+    ["/r\t", "/r\t/"],
+    ["/r\\", "/r\\/"],
+    ["/ r/ x", "/ r/ x"]
+  ])("for systemd keeps the spaces and the end of the folder %p", (folder, written) => {
+    const unit = renderSystemd(parts[0], parts[1], folder, "tok", {})
+    expect(unit).toContain(`\nWorkingDirectory=${written}\nRestart=`)
+  })
+
+  test.each([
+    ["/r\nx", "/p", "a data folder with a line break in its path"],
+    ["/r\rx", "/p", "a data folder with a line break in its path"],
+    ["/r", `/p"`, "a program with a quote, backslash or control character in its path"],
+    ["/r", "/p'", "a program with a quote, backslash or control character in its path"],
+    ["/r", "/p\\x", "a program with a quote, backslash or control character in its path"],
+    ["/r", "/p\tx", "a program with a quote, backslash or control character in its path"]
+  ])("for systemd isn't written for the folder %p and the program %p", async (folder, program, problem) => {
+    const real = Object.getOwnPropertyDescriptor(process, "platform")!
+    Object.defineProperty(process, "platform", { ...real, value: "linux" })
+    try {
+      expect(await messageOf(newDefinition(folder, { program, arguments: [] }, "tok"))).toContain(problem)
+    } finally {
+      Object.defineProperty(process, "platform", real)
+    }
   })
 
   test.skipIf(process.platform !== "darwin")("for launchd is read back as what was asked", async () => {

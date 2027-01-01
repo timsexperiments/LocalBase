@@ -17,12 +17,11 @@ import { marshal } from "../shared/json.ts"
 import { evalSymlinks, hash } from "../root/canonical.ts"
 import { FileSystemError, openOwnedRegular, UnsafeFileError, writePrivateChecked } from "../safefile/safefile.ts"
 import { ServiceError } from "./errors.ts"
-import { type Invocation, type Metadata, renderLaunchd, renderSystemd } from "./render.ts"
+import { type Invocation, type Metadata, renderLaunchd, renderSystemd, systemdProblem } from "./render.ts"
 
 export { ServiceError, StillRunningError } from "./errors.ts"
 export {
   domain,
-  escapeSystemdPath,
   type Invocation,
   type LaunchctlState,
   type Metadata,
@@ -229,6 +228,8 @@ export const newDefinition = Effect.fnUntraced(function* (rootDir: string, inv: 
   const variables = yield* variablesForService
   if (m.manager === TASK_MANAGER && !compiled())
     return yield* new ServiceError({ message: "Windows background tasks require the compiled local-base.exe" })
+  const problem = m.manager === "systemd-user" ? systemdProblem(rootDir, inv.program) : undefined
+  if (problem !== undefined) return yield* new ServiceError({ message: problem })
   const contents =
     m.manager === TASK_MANAGER
       ? JSON.stringify({

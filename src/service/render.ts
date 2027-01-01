@@ -107,12 +107,20 @@ export const quoteSystemd = (v: string, expandDollar: boolean): string => {
   return out + '"'
 }
 
-/** A path in a unit's WorkingDirectory: `%`, space, tab, `"` and `\` escaped. */
-export const escapeSystemdPath = (v: string): string => {
-  const map: Record<string, string> = { "%": "%%", " ": "\\x20", "\t": "\\x09", '"': "\\x22", "\\": "\\x5c" }
-  let out = ""
-  for (const ch of v) out += map[ch] ?? ch
-  return out
+/**
+ * A folder for a unit's WorkingDirectory, where systemd reads `%` but no quotes or escapes. It drops spaces at
+ * the end of a line, and joins a line that ends in `\` to the next, so a path ending in one gets a `/`.
+ */
+export const systemdFolder = (v: string): string => v.replaceAll("%", "%%") + (/[ \t\\]$/.test(v) ? "/" : "")
+
+/** Why systemd can't run program for rootDir, however the unit is written. */
+export const systemdProblem = (rootDir: string, program: string): string | undefined => {
+  const instead = "or run LocalBase without a service: local-base serve"
+  if (/[\r\n]/.test(rootDir))
+    return `systemd can't use a data folder with a line break in its path: ${JSON.stringify(rootDir)}. Rename the folder, ${instead}`
+  if (/['"\\\p{Cc}]/u.test(program))
+    return `systemd can't start a program with a quote, backslash or control character in its path: ${JSON.stringify(program)}. Move the program, ${instead}`
+  return undefined
 }
 
 /** The systemd user unit. */
@@ -123,7 +131,8 @@ export const renderSystemd = (
   token: string,
   variables: Readonly<Record<string, string>>
 ): string => {
-  const exec = [inv.program, ...inv.arguments].map((a) => quoteSystemd(a, true))
+  // systemd expands variables in the arguments, but not in the program's path.
+  const exec = [quoteSystemd(inv.program, false), ...inv.arguments.map((a) => quoteSystemd(a, true))]
   const lines = [
     "[Unit]",
     "Description=LocalBase gateway",
@@ -132,7 +141,7 @@ export const renderSystemd = (
     "[Service]",
     "Type=exec",
     "ExecStart=" + exec.join(" "),
-    "WorkingDirectory=" + escapeSystemdPath(rootDir),
+    "WorkingDirectory=" + systemdFolder(rootDir),
     "Restart=on-failure",
     "RestartSec=2s",
     "KillMode=mixed",
