@@ -50,6 +50,7 @@ const TAKES: Readonly<Record<string, ReadonlyArray<string>>> = {
     `${RESEARCH}/start`,
     `${RESEARCH}/finish`,
     `${RESEARCH}/stop`,
+    `${RESEARCH}/delivered`,
     "/_localbase/tools/ready",
     `${TOOL_SERVER}/refresh`,
     `${TOOL_SERVER}/call`
