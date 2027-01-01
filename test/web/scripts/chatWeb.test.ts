@@ -25,6 +25,11 @@ const PAINTER = {
 }
 const SITE = "https://tides.example/today"
 
+const pageOf = (page: object = {}) =>
+  page instanceof Response
+    ? page
+    : { url: SITE, title: "Tides", text: "High water at noon.", cut: false, list: false, links: [], ...page }
+
 type Call = readonly [name: string, args: object | string]
 type Step = Call | string | Response
 interface Asked {
@@ -48,7 +53,7 @@ const reply = async (
   o: {
     readonly search?: string
     readonly found?: (query: string, chat: { search?: string | undefined }) => ReadonlyArray<object> | Response
-    readonly page?: () => object | Response
+    readonly page?: (ref: string) => object | Response
     readonly ask?: (step: any) => Promise<string | null>
     readonly before?: ReadonlyArray<object>
     readonly model?: object
@@ -69,8 +74,7 @@ const reply = async (
       if (path.includes("/web-search/")) {
         init.signal?.throwIfAborted()
         asked.push({ path: path.split("/").at(-1)!, body })
-        if (path.endsWith("/page"))
-          return json(o.page?.() ?? { url: SITE, title: "Tides", text: "High water at noon.", cut: false })
+        if (path.endsWith("/page")) return json(pageOf(o.page?.(body.ref)))
         const found = o.found?.(body.query, chat) ?? [
           { title: "Tide tables", url: SITE, snippet: "Times", ref: "ref-a" },
           result(2)
@@ -136,7 +140,7 @@ test("searches, reads a result by its number, and answers with what it was given
   )
   expect(asked).toEqual([
     { path: "query", body: { query: "tide times" } },
-    { path: "page", body: { ref: "ref-a" } }
+    { path: "page", body: { ref: "ref-a", about: "tide times When is high water?" } }
   ])
   expect(answer.text).toBe("At noon [1].")
   expect(lines(answer)).toEqual(["Searched the web for “tide times”", "Read tides.example"])
@@ -168,7 +172,7 @@ test("the model can't name an address, and only results have a number", async ()
   const { asked, told } = await reply([search("x"), ...wrong.map(read)])
   expect(asked.map(({ path }) => path)).toEqual(["query"])
   for (const said of told.slice(1))
-    expect(said).toBe("There is no result with that number. Use a number from the search results.")
+    expect(said).toBe("There is no result or link with that number. Use one you were given.")
 })
 
 test("a search is one short line, and there are only a few searches and pages in a reply", async () => {
@@ -191,6 +195,92 @@ test("a search is one short line, and there are only a few searches and pages in
   // The last round can only answer.
   expect(pages.sent).toHaveLength(10)
   expect(pages.sent.map((s) => s.tool_choice)).toEqual([...Array(9).fill("auto"), "none"])
+})
+
+const linkTo = (name: string) => ({ url: `https://${name}.example/`, words: `About ${name}`, ref: `ref-${name}` })
+const LINKED = {
+  "ref-a": { links: [linkTo("moon"), { ...result(2), words: "Two" }, linkTo("sun")] },
+  "ref-moon": {
+    url: "https://moon.example/",
+    title: "The Moon",
+    links: [{ ...linkTo("tides"), url: SITE }, linkTo("sun"), linkTo("orbit")]
+  }
+}
+const linked = (ref: string) => LINKED[ref as keyof typeof LINKED] ?? {}
+
+test("a page comes with links in the same series of numbers, and only those it opens become sources", async () => {
+  const { answer, asked, told } = await reply([search("x"), read(1), read(3), read(5), "Done [5][4]."], {
+    page: linked
+  })
+  const list = (said: string) =>
+    said.split("Related links, to read with read_page:\n")[1]?.split("\nweb-")[0]!.split("\n")
+  // One it found already keeps its number, and one it has read isn't offered again.
+  expect(list(told[1]!)).toEqual([
+    "[3] About moon (moon.example)",
+    "[2] Two (site2.example)",
+    "[4] About sun (sun.example)"
+  ])
+  expect(list(told[2]!)).toEqual(["[4] About sun (sun.example)", "[5] About orbit (orbit.example)"])
+  expect(list(told[3]!)).toBeUndefined()
+  expect(asked.map(({ body }) => body.ref)).toEqual([undefined, "ref-a", "ref-moon", "ref-orbit"])
+  expect(answer.web.sources.map((s: any) => [s.n, s.title, !!s.read])).toEqual([
+    [1, "Tide tables", true],
+    [2, "Title 2", false],
+    [3, "The Moon", true],
+    [5, "Tides", true]
+  ])
+  expect(lines(answer).slice(1)).toEqual([
+    "Read tides.example",
+    "Read moon.example: linked from tides.example",
+    "Read orbit.example: linked from moon.example"
+  ])
+  // The links are between the marks, like all that strangers wrote.
+  const [, mark] = /the two lines (web-[0-9a-f]{8}) /.exec(told[1]!)!
+  expect(told[1]!.split(`\n${mark}`)[1]).toContain("About moon")
+  // After a reload, a number that was only offered isn't given to another page.
+  const chat = chatOf([
+    { id: "u", role: "user", text: "q", parent: null },
+    { ...answer, parent: "u", at: 1 }
+  ])
+  const before = store.parseChat(JSON.parse(JSON.stringify(store.storedChat(chat)))).all
+  const later = await reply([search("y"), "."], { before, found: () => [result(8)] })
+  expect(later.answer.web.sources[0].n).toBe(6)
+  const offeredOnly = { ...answer, web: { ...answer.web, sources: answer.web.sources.slice(0, 2) } }
+  expect(
+    (await reply([search("y"), "."], { before: [offeredOnly], found: () => [result(8)] })).answer.web.sources[0].n
+  ).toBe(6)
+})
+
+test("a page's last read comes without links, and a link that can't be read is no source", async () => {
+  const pages = await reply([search("x"), ...Array.from({ length: 6 }, () => read(1))], { page: linked })
+  expect(pages.told.slice(1).map((said) => said.includes("About moon"))).toEqual([...Array(5).fill(true), false])
+  const gone = Response.json({ error: { code: "web_page_failed", message: "It is gone." } }, { status: 422 })
+  const { answer } = await reply([search("x"), read(1), read(3)], {
+    page: (ref) => (ref === "ref-moon" ? gone : linked(ref))
+  })
+  expect(lines(answer)[2]).toBe("Couldn’t read moon.example: It is gone.")
+  expect(answer.web.sources.map((s: any) => s.n)).toEqual([1, 2])
+})
+
+test("links take a small share of a page's room, half of a list's, and none when there is hardly any", async () => {
+  const links = Array.from({ length: 60 }, (_, i) => linkTo(`site-number-${i}`))
+  const given = async (context: number, list: boolean, instructions?: string) => {
+    const page = () => ({ text: "word ".repeat(4000), links, list })
+    const { told } = await reply([search("x"), read(1)], { page, model: { ...MODEL, context }, instructions })
+    return { tokens: context && web && estimate(told[1]!), links: told[1]!.split("About site").length - 1 }
+  }
+  const estimate = (text: string) => context.estimateTextTokens(text)
+  const [wide, small, list, tight] = [
+    await given(32_768, false),
+    await given(8192, false),
+    await given(8192, true),
+    await given(8192, false, "x".repeat(19_000))
+  ]
+  expect([wide.links, small.links]).toEqual([8, 8])
+  expect(list.links).toBeGreaterThan(30)
+  expect(tight.links).toBeLessThan(8)
+  expect(wide.tokens).toBeLessThan(4200)
+  for (const { tokens } of [small, list]) expect(tokens).toBeWithin(1900, 2200)
 })
 
 test("“ask me first” sends the words the person left, and nothing without a yes", async () => {

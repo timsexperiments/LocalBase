@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: TimsExperiments
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/** Which links of a page are offered to a model, in which order, and under what words. */
+import { expect, test } from "bun:test"
+import { type Link, relatedLinks } from "../../src/websearch/links.ts"
+import { htmlText } from "../../src/websearch/text.ts"
+
+const LONG = "It says a good deal about the sea and those who live by it. ".repeat(30)
+const page = (links: ReadonlyArray<Link>, more = {}) => ({
+  url: "https://film.example/wiki/The_Ferry",
+  title: "The Ferry",
+  text: LONG,
+  links,
+  ...more
+})
+const link = (words: string, path = "/" + words.toLowerCase().replaceAll(" ", "-"), near = words): Link => ({
+  url: path.startsWith("http") ? path : `https://film.example${path}`,
+  words,
+  near
+})
+const offered = (links: ReadonlyArray<Link>, about: string, more = {}) =>
+  relatedLinks(page(links, more), about, 8).links.map(({ words }) => words)
+
+test("what is asked about counts in a link's words most, then in its line, and the page's own subject little", () => {
+  const links = [
+    link("The Ferry in the press"),
+    link("Jane Doe", "/wiki/Jane_Doe", "Directed by | Jane Doe"),
+    link("Harbors of the north"),
+    link("List of directors")
+  ]
+  expect(offered(links, "the ferry film Where was the director of The Ferry born?")).toEqual([
+    "List of directors",
+    "Directed by | Jane Doe",
+    "The Ferry in the press"
+  ])
+})
+
+test("the line around a link comes from the page, a name beside its value too", () => {
+  const near = (html: string) => htmlText(`<p>${LONG}</p>${html}`).links.map((l) => l.near)
+  expect(near(`<table><tr><th>Director</th><td><a href="/j">Jane</a></td></tr><tr><td>No</td></tr></table>`)).toEqual([
+    "Director | Jane |"
+  ])
+  expect(near(`<dl><dt>Director</dt><dd><a href="/j">Jane</a></dd><dt>Music</dt></dl>`)).toEqual(["Director Jane"])
+  expect(near(`<p>Before</p><p>By <a href="/j">Jane</a>, in 1999.</p><p>After</p>`)).toEqual(["By Jane, in 1999."])
+})
+
+test("a link whose words say nothing is called by its line", () => {
+  const links = [link("here", "/report", "The full report on the ferry accident is here."), link("»", "/b", "»")]
+  expect(offered(links, "ferry accident report")).toEqual(["The full report on the ferry accident is here."])
+})
+
+test("menus, adverts, sign-in, sharing, files, other languages and pages given twice are left out", () => {
+  const about = "ferry accident"
+  const name = "Ferry accident"
+  const out = [
+    "https://x.example/intent/post?text=a",
+    "https://www.social.example/sharer/sharer.php?u=a",
+    "https://ad.doubleclick.net/a",
+    "/index.php?title=Ferry&action=edit",
+    "/report.pdf",
+    "https://da.film.example/wiki/The_Ferry",
+    "/",
+    "/wiki/The_Ferry?utm_source=a"
+  ].map((path) => link(name, path))
+  const twice = [link(name, "/accident"), link(name, "https://www.film.example/accident/?utm_source=b")]
+  expect(relatedLinks(page([...out, ...twice]), about, 8).links.map(({ url }) => url)).toEqual([
+    "https://film.example/accident"
+  ])
+  const aside = [link("Sign in", "/login"), link("Privacy", "/privacy")]
+  expect(offered(aside, about, { text: "" })).toEqual([])
+  expect(offered(aside, "What does its privacy policy say?")).toEqual(["Privacy"])
+  expect(htmlText(`<p>${LONG}</p><a rel="sponsored" href="/buy">Ferry</a>`).links).toEqual([])
+})
+
+test("a page of text offers nothing that has nothing to do with the question, and a list all it has room for", () => {
+  const links = Array.from({ length: 70 }, (_, i) => link(`Part ${i}`))
+  links.push(link("Timeouts"))
+  const about = "How do I set timeouts?"
+  expect(offered(links.slice(0, 70), about)).toEqual([])
+  expect(offered(links, "")).toEqual([])
+  const list = relatedLinks(page(links, { text: links.map((l) => l.words).join("\n") }), about, 8, 60)
+  expect([list.list, list.links.length]).toEqual([true, 60])
+  expect(list.links.slice(0, 2).map((l) => l.words)).toEqual(["Timeouts", "Part 0"])
+})
+
+test("words are matched from their start, numbers whole, and a link is one short line", () => {
+  const links = [
+    link("Trust"),
+    link("Rust 2024 guide"),
+    link("Release 120"),
+    link("Version v12.4"),
+    link("x ".repeat(60))
+  ]
+  expect(offered(links, "rust 12")).toEqual(["Rust 2024 guide", "Version v12.4"])
+  const [long] = offered([link("ferry ".repeat(20).trim())], "ferry")
+  expect(long!.length).toBeLessThanOrEqual(80)
+})

@@ -76,7 +76,7 @@ See [the memory reserve](internals/memory-reserve.md) for the figures and the op
 
 ## Identity and permissions
 
-`websearch/` asks the SearXNG an administrator chose, and reads pages from its results as text, for Chat. The browser runs the tool loop (`chat-web.js`), and the gateway makes every request to the web.
+`websearch/` asks the SearXNG an administrator chose, reads pages as text, and picks the links of a page that have to do with a question (`links.ts`), for Chat and for research. The browser runs the tool loop (`chat-web.js`), and the gateway makes every request to the web.
 
 `research/` answers a harder question over many searches and pages, and runs in the gateway, so that it goes on without a page. `loop.ts` goes round: search, choose pages, take notes, look for gaps. It reads while searches wait for their turn or rest after a refusal. Each request to the model has one small job (`steps.ts`, `report.ts`) and asks for JSON, with a looser form for engines without schemas (`ask.ts`). A page's text is only ever in the request that takes notes from it. Code, not the model, decides what counts: `checks.ts` finds each quote on its page, and each number and source of the report in the notes. A last request for each piece looks for what its notes contradict, since a small model turns comparisons round as it writes. `limits.ts` says how far one may go. `gateway/research.ts` keeps whose each is, spaces out searches and hands it a search service (`search.ts`: words in, results or a refusal out), which is SearXNG, and asks the model through the ordinary route, as that person. In the browser, `chat-research.js` only shows how it stands.
 

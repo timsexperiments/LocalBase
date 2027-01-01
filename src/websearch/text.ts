@@ -14,6 +14,8 @@ export interface PageLink {
   /** As the page wrote it: it may be relative, or no address at all. */
   readonly href: string
   readonly words: string
+  /** The line it is in, such as "Director | Jane Doe". */
+  readonly near: string
 }
 
 export interface WholePage extends PageText {
@@ -139,6 +141,8 @@ const day = (s: string): string => {
 
 const MAX_LINKS = 500
 const MAX_LINK_WORDS = 120
+/** Characters of a link's line before it, and after it. */
+const MAX_NEAR = 120
 
 /** Where a tag ends: the ">" outside its quotes, or -1. */
 const tagEnd = (html: string, from: number): number => {
@@ -164,13 +168,34 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
   const times = new Set<string>()
   let title = ""
   let base = ""
-  // The link being read, and where its words start in out.
-  let link: { readonly href: string; readonly from: number } | undefined
+  // The link being read, and where its words and its line start in out.
+  let link: { readonly href: string; readonly from: number; readonly line: number } | undefined
+  /** Links whose line goes on, and where what follows them starts. */
+  let waiting: Array<{ readonly at: number; readonly before: string; readonly to: number }> = []
+  let line = 0
   const endLink = () => {
     if (link === undefined) return
-    const words = plainLine(decodeEntities(out.slice(link.from).join("")), MAX_LINK_WORDS)
-    if (words !== "" && links.length < MAX_LINKS) links.push({ href: link.href, words })
+    const { href, from } = link
+    const inside = out.slice(from).map((s) => (/^\n+(?:#+ |- )?$/.test(s) ? " " : s))
+    const words = plainLine(decodeEntities(inside.join("")), MAX_LINK_WORDS)
+    if (words !== "" && links.length < MAX_LINKS) {
+      let before = ""
+      for (let i = from - 1; i >= link.line && before.length < MAX_NEAR; i--) before = out[i]!.slice(-MAX_NEAR) + before
+      waiting.push({ at: links.length, before, to: out.length })
+      links.push({ href, words, near: "" })
+    }
     link = undefined
+  }
+  const endLine = () => {
+    for (const { at, before, to } of waiting) {
+      let after = ""
+      for (let i = to; i < out.length && after.length < MAX_NEAR; i++) after += out[i]!.slice(0, MAX_NEAR)
+      const { href, words } = links[at]!
+      const [start, end] = [before.slice(-MAX_NEAR), after.slice(0, MAX_NEAR)].map(decodeEntities)
+      links[at] = { href, words, near: plainLine(`${start}${words}${end}`, 2 * MAX_NEAR + MAX_LINK_WORDS) }
+    }
+    waiting = []
+    line = out.length
   }
   // The element being left out, and how many of its name are open inside it.
   let skip = ""
@@ -213,8 +238,11 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
     if (closing) {
       if (skip === name && --depth === 0) skip = ""
       else if (name === "a") endLink()
-      else if (BLOCK.has(name) && name !== "li" && name !== "tr") say("\n")
-      else if (name === "td" || name === "th") say(" | ")
+      else if (BLOCK.has(name) && name !== "li" && name !== "tr") {
+        // What a list calls its next item belongs to that.
+        if (skip === "" && name !== "dt") endLine()
+        say("\n")
+      } else if (name === "td" || name === "th") say(" | ")
       continue
     }
     if (RAW.has(name)) {
@@ -239,19 +267,22 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
     }
     if (name === "a") {
       endLink()
-      const href = attributes(tag).get("href")
-      if (href !== undefined) link = { href, from: out.length }
+      const a = attributes(tag)
+      const href = a.get("href")
+      if (href !== undefined && !/sponsored/i.test(a.get("rel") ?? "")) link = { href, from: out.length, line }
     } else if (name === "meta") {
       const a = attributes(tag)
       dated((a.get("property") ?? a.get("name") ?? a.get("itemprop") ?? "").toLowerCase(), a.get("content") ?? "")
     } else if (name === "time") times.add(day(attributes(tag).get("datetime") ?? ""))
     else if (name === "base" && base === "") base = attributes(tag).get("href") ?? ""
+    if (BLOCK.has(name) && name !== "dd") endLine()
     if (name === "li") say("\n- ")
     else if (/^h[1-6]$/.test(name)) say("\n\n" + "#".repeat(Number(name[1])) + " ")
     else if (name === "p" || name === "table" || name === "pre") say("\n\n")
     else if (BLOCK.has(name)) say("\n")
   }
   endLink()
+  endLine()
   // Several times are those of events or other articles, and don't say which is the page's.
   times.delete("")
   if (times.size === 1) dated("time", [...times][0]!)

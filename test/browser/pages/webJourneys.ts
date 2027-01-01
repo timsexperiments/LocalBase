@@ -305,6 +305,63 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "a reply follows a link of a page it read, shows how it got there, and a reload keeps that",
+    run: async ({ tab, web, checks }) => {
+      const kept = await keepChats(tab, true)
+      await searchingChat(
+        tab,
+        "ask",
+        search("harbor point tides"),
+        read(1),
+        read(2),
+        "She answers on **channel 12** [2]. See [the office](http://office.example/hours) [3]."
+      )
+      const visited = web.visits.length
+      const sent = await seen(tab, async () => {
+        await sendMessage(tab, "How do I reach the harbor master?")
+        await tab.until("the question", `!!${ASKING}`)
+        // The search is asked for, the pages and their links aren't.
+        await tab.evaluate(`${ASKING}.requestSubmit()`)
+        await ended(tab, "channel 12")
+      })
+      need(
+        sent[2]!.includes("[2] Harbor master: Ida Holm.") && !sent[2]!.includes("sharer"),
+        `the page came with ${sent[2]!.slice(-800)}`
+      )
+      const urls = web.visits.slice(visited).map(({ url }) => url)
+      need(
+        urls.join() === "http://tides.example/harbor-point/today,http://tides.example/people/holm",
+        `visited ${urls}`
+      )
+      const check = async () => {
+        const steps: ReadonlyArray<string> = await tab.evaluate(STEPS)
+        need(
+          steps.slice(1).join("|") === "Read tides.example|Read tides.example: linked from the same site",
+          `the steps are ${steps.join("|")}`
+        )
+        const sources: ReadonlyArray<string> = await tab.evaluate(SOURCES)
+        need(
+          sources.length === 2 && sources[1] === "2Ida Holm, harbor mastertides.example/people/holm",
+          `the sources are ${sources.join(" | ")}`
+        )
+        const reply: string = await tab.evaluate(LAST_REPLY)
+        need(
+          reply.includes("the office (http://office.example/hours) [3]"),
+          `a link it never opened isn't text: ${reply}`
+        )
+      }
+      await check()
+      await checks.noteViolations("reply that followed a link", 390)
+      await inEachTheme(tab, "web-linked")
+      await tab.open(await tab.evaluate("location.pathname + location.search"))
+      await tab.until("the saved reply", replyIncludes("channel 12"))
+      await tab.until("its steps", `(${STEPS}).length === 3`)
+      await check()
+      await forget(tab)
+      await keepChats(tab, kept)
+    }
+  },
+  {
     name: "ask me first shows the words, sends them as edited, and takes no for an answer",
     run: async ({ tab, web, checks }) => {
       await searchingChat(tab, "ask", search(`high water harbor ${SECRET}`), "At 12:40 [1].")

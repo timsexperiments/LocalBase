@@ -86,9 +86,10 @@ Search results and web pages are hostile text that a model reads beside someone'
 
 | What a page might try | What stops or limits it |
 | --- | --- |
-| Have the model open an address with the chat in it | The model names a result by its number. The gateway opens only addresses that carry its own signature, made for that person within the last hour |
+| Have the model open an address with the chat in it | The model names a result, or a link in a page it read, by its number. The gateway opens only addresses that carry its own signature, made for that person within the last hour. It signs what a search found and what a page it read links to, and nothing else |
 | Have the model put the chat in search words | 200 characters a search, which the gateway enforces, and 5 searches a reply, which only the page counts. "Ask me first" shows the words, and the person can change them |
-| Put a link or picture in the answer | A link to an address no search found becomes plain text. One that was found leads to that exact address, without anything the model added after a `#`. Web pictures aren't loaded |
+| Lead the model on, from page to page | Followed links go through `netguard/` and `robots.txt` like results. They count towards the 6 pages a reply. The gateway picks up to 10 of a page's links, or 60 of a page that is mostly links, by what was asked. Their words are one line of 80 characters, between the same marks as the page |
+| Put a link or picture in the answer | A link to an address that no search found and the model didn't open becomes plain text. Any other leads to that exact address, without anything the model added after a `#`. Web pictures aren't loaded |
 | Pass itself off as the person, or as LocalBase | Page text goes to the model as a tool's result, marked as data, between lines with a random word that the page can't know |
 | Reach this computer or its network | Pages go through `netguard/`, which checks the address when the connection is made, for each redirect too. Only the administrator's own search address may be private, and it may not redirect |
 | Use up time or memory | A page: 2 MiB, 15 seconds, 5 redirects, 20,000 characters of text. A search: 20 seconds and 8 results. The 6 pages a reply are counted only by the page |
@@ -97,8 +98,9 @@ Search results and web pages are hostile text that a model reads beside someone'
 What remains:
 
 - **The gateway doesn't count searches or pages.** The page does, for each reply. Someone with `web:search` who calls the API can make as many as they like.
-- **Search words can carry something from the chat** to the search service and the engines behind it. A page can ask for that, and the limits above only make it little. With "Search by itself" nobody sees the words before they go. "Ask me first" shows them, but doesn't cover the pages the model then opens.
-- **Which result the model opens is also a signal.** A site with many pages made for it can learn a little from the one that is read.
+- **Search words can carry something from the chat** to the search service and the engines behind it. A page can ask for that, and the limits above only make it little. With "Search by itself" nobody sees the words before they go. "Ask me first" shows them, but doesn't cover the pages the model then opens, nor the links it follows from those.
+- **Which page the model opens is also a signal,** and a page chooses what it links to. Which of its links are offered depends on the question and the search words, and which one is opened depends on the model, which the page can try to talk into choosing by what the chat says. So a site can make a link for each of many subjects, up to the 500 of a page that are looked at, and learn from the one that is read: about 9 bits, a word's worth, for each link followed. A reply follows at most 5, one after another. The page counts them, not the gateway.
+- **The gateway is sent the last search words and up to 300 characters of the question** with each page, to rank its links. It doesn't pass them on, log them or keep them.
 - **The search service and each site see this computer's address.**
 - **A model can believe a false page,** and repeat it with a source beside it. Text that a page hides with styles is read like the rest.
 - **A `system:manage` holder can tell whether a private address answers,** by testing it as the search service.

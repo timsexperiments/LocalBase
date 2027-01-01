@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * Web search for Chat: setting the service up, searching, and reading a page of the results. What is
- * searched for and found is in the answer to whoever asked and nowhere else: no log, span or error
- * may hold it.
+ * Web search for Chat: setting the service up, searching, and reading a page of the results or one that
+ * such a page links to. What is asked, searched for and found is in the answer to whoever asked and
+ * nowhere else: no log, span or error may hold it.
  */
 import { Effect, Schema } from "effect"
 import { HttpServerRequest, type HttpServerResponse } from "effect/http"
@@ -12,11 +12,12 @@ import { can, ownerId, type Principal } from "../auth/auth.ts"
 import type { Store } from "../store/handle.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
 import { type Reason, webError, type WebSearchError } from "../websearch/errors.ts"
+import { relatedLinks } from "../websearch/links.ts"
 import { readPage } from "../websearch/page.ts"
 import { Refs } from "../websearch/refs.ts"
 import { ADDRESS_HELP, MAX_WORDS, search, searchAddress } from "../websearch/searxng.ts"
 import { ALLOWED, setWebSearch } from "../websearch/setup.ts"
-import { plainLine } from "../websearch/text.ts"
+import { plainLine, start } from "../websearch/text.ts"
 import { text } from "../shared/schema.ts"
 import type { AuditHost } from "./audit.ts"
 import * as ApiError from "./httpx/errors.ts"
@@ -73,7 +74,12 @@ const body = <A, I>(schema: Schema.Codec<A, I>) => {
 }
 const readSetup = body(Schema.Struct({ action: text, address: text }))
 const readQuery = body(Schema.Struct({ query: text }))
-const readRef = body(Schema.Struct({ ref: text }))
+const readRef = body(Schema.Struct({ ref: text, about: text }))
+/** Characters of what a page is read for. */
+const MAX_ABOUT = 500
+/** Links a page comes with: a few more than a model is told of, as it may have read some. */
+const MAX_LINKS = 10
+const MAX_LIST = 60
 
 export class WebSearch {
   private readonly refs = new Refs()
@@ -136,14 +142,28 @@ export class WebSearch {
 
   /** POST /_localbase/web-search/page. */
   readonly page: Effect.Effect<Response, never, Request> = Effect.gen({ self: this }, function* () {
-    const { ref } = yield* readRef
+    const { ref, about } = yield* readRef
     if ((yield* this.address) === "")
       return yield* answered(webError("web_search_not_configured", "Web search isn’t set up on this LocalBase."))
-    const url = this.refs.open(ownerId(yield* this.o.caller), ref)
+    const owner = ownerId(yield* this.o.caller)
+    const url = this.refs.open(owner, ref)
     if (url === undefined)
       return yield* answered(
-        webError("web_page_not_a_result", "Only a page of your own recent search results can be read. Search again.")
+        webError(
+          "web_page_not_a_result",
+          "Only a page that your own recent searches found, or one that such a page links to, can be read. Search again."
+        )
       )
-    return ApiError.json(200, yield* readPage(url).pipe(Effect.mapError(answered)), NO_STORE)
+    const page = yield* readPage(url).pipe(Effect.mapError(answered))
+    const { links, list } = relatedLinks(page, start(about, MAX_ABOUT), MAX_LINKS, MAX_LIST)
+    const answer = {
+      url: page.url,
+      title: page.title,
+      text: page.text,
+      cut: page.cut,
+      list,
+      links: links.map((l) => ({ ...l, ref: this.refs.make(owner, l.url) }))
+    }
+    return ApiError.json(200, answer, NO_STORE)
   }).pipe(Effect.catchTag("ApiError", (e) => Effect.succeed(ApiError.toResponse(e))))
 }

@@ -33,7 +33,7 @@ A role made by an older version may lack other permissions too. See [roles from 
 Choose the globe in a chat's message box and turn on **Search the web in this chat**. It is off in new chats unless you choose **Start new chats with this on**. The model must be able to use tools: the model list says which can. For a model you added, LocalBase reads this from the chat template in its file, and asks the engine when the model first runs. Until it is known, the list says so and the model may try.
 
 - **Search by itself:** the model searches when it needs to, and you see the words it used.
-- **Ask me first:** you see the words before they leave, and can change them or say no. The model then opens results without asking.
+- **Ask me first:** you see the words before they leave, and can change them or say no. This covers only searches. The model then opens results, and links in those pages, without asking.
 
 A line above the answer says what was done, such as "Searched 2 times, read 3 pages". Open it to see each step and what it found.
 
@@ -41,7 +41,9 @@ A line above the answer says what was done, such as "Searched 2 times, read 3 pa
 
 Numbers in the answer lead to its sources, listed below it. A source shows where the model looked. It doesn't prove that the answer is right, so open the ones that matter.
 
-For one reply, the model can search 5 times and read 6 pages, and only pages that its searches found. It doesn't read a page whose site forbids it in `robots.txt`.
+**From one page to the next.** Each page the model reads comes with up to 8 of its links, those that have most to do with your question, and more when the page is mostly a list of links. The model can open one, which brings its own links, and so on. A page reached that way counts as a source like any other, and its step says which site linked to it. Links it was offered and didn't open aren't shown.
+
+For one reply, the model can search 5 times and read 6 pages, and only pages that its searches found or that a page it read links to. It doesn't read a page whose site forbids it in `robots.txt`.
 
 **Many sites refuse automated reading,** large encyclopedias and question sites among them. The reply then says that it couldn't read the page, and the answer may rest on the few words the search result had. Open the source to check it.
 
@@ -121,6 +123,8 @@ Research also asks your SearXNG's `news` engines when a question is about someth
 | Your SearXNG | The search words, up to 200 characters each time, and the address of the computer LocalBase runs on |
 | The search engines SearXNG asks, which whoever runs it chooses. Research may also ask its `news` and `science` engines | The search words, and SearXNG's address |
 | Each site a page is read from | The page's address, and the address of the computer LocalBase runs on |
+
+To choose a page's links, your browser sends LocalBase the last search words and up to 300 characters of your question. They go no further and aren't kept. But **a site can learn a little from which of its links is opened**, since that depends on what you asked.
 
 LocalBase makes these requests, not your browser, with no cookies, referrer or account, and without its name. The chat itself isn't sent, but the model writes the search words, so **they can repeat something you said**. Use "Ask me first" in a chat where that matters.
 
