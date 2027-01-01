@@ -76,9 +76,9 @@ const keepService = Effect.fnUntraced(function* ({ sql, secrets }: SecretDatabas
 })
 
 /**
- * Keeps the search service, or turns web search off without one, which also deletes its key. The first time someone who manages access
- * saves one, roles that are older than this permission, and hold every one from before it, get it. One taken away
- * later stays away. `signIn` is how people sign in, undefined when they don't.
+ * Keeps the search service, or turns web search off without one, which also deletes its key. The first time
+ * someone who manages access saves one, roles that are older than this permission, and hold every one from before
+ * it, get it. One taken away later stays away. `signIn` is how people sign in, undefined when they don't.
  */
 export const setWebSearch = (
   db: SecretDatabase,
