@@ -174,6 +174,26 @@ test.each([
   expect(checkedText(given, new Set([1, 2, 3]), known)).toBe(want)
 })
 
+test("a figure of the question's stands beside one of the source's, and never alone", () => {
+  const asked = { question: new Set(["90", "4"]), year: "2026" }
+  const given = (s: string) => checkedText(s, new Set([1]), () => new Set(["980"]), asked)
+  for (const kept of [
+    "For a 90 m² home it is £980 [1].",
+    "It is so in 2026 [1].",
+    "It is £980 in 2026 [1].",
+    "You asked about 90 m²."
+  ])
+    expect(given(kept)).toBe(kept)
+  for (const dropped of [
+    "It is 90 m² [1].",
+    "It is 90 m² in 2026 [1].",
+    "It rose 4% [1].",
+    "For a 90 m² home it is £970 [1].",
+    "For a 90 m² home it is £980 and £970 [1]."
+  ])
+    expect([dropped, given(dropped)]).toEqual([dropped, ""])
+})
+
 test("a name's initials don't end a sentence", () => {
   expect(sentences("It is N.V. Texels Eigen [1]. J. Smith led it [2].").map((x) => x.text)).toEqual([
     "It is N.V. Texels Eigen [1].",

@@ -133,6 +133,26 @@ export const numbersGiven = (s: string): Array<string> => [
     .flatMap((w) => SPOKEN.get(w) ?? [])
 ]
 
+/** Figures that no source needs to have. */
+export interface Asked {
+  /** Those of the question. */
+  readonly question: ReadonlySet<string>
+  readonly year: string
+}
+
+/**
+ * Whether the figures of a sentence may stand beside what it cites. Code can't tell a condition of the question's
+ * that is said again ("for a home of 90 m²") from a finding, so such a figure needs another that the sources have.
+ * A sentence with no source to cite may say the question's.
+ */
+const borneOut = (s: string, known: ReadonlySet<string>, cites: boolean, { question, year }: Asked): boolean => {
+  const figures = figuresIn(s).filter(({ bare }) => !bare)
+  const rest = figures.filter(({ n }) => !known.has(n) && n !== year)
+  return (
+    rest.every(({ n }) => question.has(n)) && (rest.length === 0 || !cites || figures.some(({ n }) => known.has(n)))
+  )
+}
+
 /** Whether each figure of a text is among those known. One digit alone is as often a count of the model's own. */
 export const numbersKnown = (s: string, known: ReadonlySet<string>): boolean =>
   figuresIn(s).every(({ n, bare }) => bare || known.has(n))
@@ -249,7 +269,8 @@ const split = (line: string): Array<Sentence> => {
 export const checkedText = (
   s: string,
   allowed: ReadonlySet<number>,
-  known: (sources: ReadonlyArray<number>) => ReadonlySet<string>
+  known: (sources: ReadonlyArray<number>) => ReadonlySet<string>,
+  asked: Asked = { question: new Set(), year: "" }
 ): string =>
   settled(
     start(visible(s), MAX_TEXT)
@@ -272,7 +293,8 @@ export const checkedText = (
       const kept = split(whole)
         .filter(({ text }) => {
           const own = citations(text)
-          return numbersKnown(text.replace(/\[\d+\]/g, " "), known(own.length > 0 ? own : citations(whole)))
+          const from = own.length > 0 ? own : citations(whole)
+          return borneOut(text.replace(/\[\d+\]/g, " "), known(from), from.length > 0, asked)
         })
         .map(({ text, gap }) => text + gap)
         .join("")

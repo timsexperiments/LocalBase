@@ -56,7 +56,7 @@ For a question that one search doesn't settle, choose the globe, then **Research
 3. **It looks for what is missing,** and searches again for that or follows links in the pages, up to 4 rounds.
 4. **It writes a report:** the answer and how sure it is, the findings, what they come to together, where sources disagree, and what it couldn't find. Each part is then checked against the notes, and corrected.
 
-You see what it is doing. **Finish now** writes the report from what it has. **Stop** ends it without one. It goes on when you close the page, and the report is there when you come back. You can use other chats meanwhile, though their replies are slower, because they share the model. A chat on another model makes LocalBase change models for each message and back again, which can take long. It waits for the page or text that research is on, and may be told that the model is busy.
+You see what it is doing. **Finish now** writes the report from what it has. **Stop** ends it without one. It goes on when you close the page, and the report is there when you come back. You can use other chats meanwhile, though their replies are slower, because they share the model. With another model, LocalBase changes models for each message and then back, which takes longer, and a message that waits over a minute for its turn is refused. Two people who research with different models slow each other down the same way, all the time.
 
 **You approve the plan and its first searches, not each later one.** What it finds decides what it searches for next, also in a chat that is set to "Ask me first".
 

@@ -98,18 +98,22 @@ const proofread = (m: Model, text: string, given: string, check: (s: string) => 
 export const write = (m: Model, s: State, p: Pieces, today: string, changed: Effect.Effect<void>) =>
   Effect.gen(function* () {
     const sources = new Map(s.sources.map((x) => [x.n, x]))
-    // What the question says is no source's word. A statement that cites nothing may repeat it.
-    const asked = numbersIn(`${s.question} ${s.parts.map((x) => x.question).join(" ")} ${today.replaceAll("-", " ")}`)
+    const asked = {
+      question: new Set(numbersIn(`${s.question} ${s.parts.map((x) => x.question).join(" ")}`)),
+      year: today.slice(0, 4)
+    }
     const known = (notes: ReadonlyArray<Note>) =>
-      new Set([
-        today.slice(0, 4),
-        ...notes.flatMap((n) =>
+      new Set(
+        notes.flatMap((n) =>
           numbersGiven(`${n.claim} ${n.quote} ${n.when} ${sources.get(n.source)!.date.replaceAll("-", " ")}`)
         )
-      ])
+      )
     const check = (text: string, notes: ReadonlyArray<Note>) =>
-      checkedText(text, new Set(notes.map((n) => n.source)), (cited) =>
-        cited.length === 0 ? new Set(asked) : known(notes.filter((n) => cited.includes(n.source)))
+      checkedText(
+        text,
+        new Set(notes.map((n) => n.source)),
+        (cited) => known(notes.filter((n) => cited.includes(n.source))),
+        asked
       )
     const proof = (text: string, notes: ReadonlyArray<Note>, more = "") => {
       const used = citations(text)
