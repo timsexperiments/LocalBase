@@ -27,7 +27,7 @@ import { relatedLinks } from "../websearch/links.ts"
 import { readPage } from "../websearch/page.ts"
 import { Refs } from "../websearch/refs.ts"
 import { MAX_RESULTS, MAX_WORDS } from "../websearch/service.ts"
-import { ALLOWED, setWebSearch } from "../websearch/setup.ts"
+import { ALLOWED, ChangedMeanwhile, setWebSearch } from "../websearch/setup.ts"
 import { plainLine, start } from "../websearch/text.ts"
 import { maybe, text } from "../shared/schema.ts"
 import type { AuditHost } from "./audit.ts"
@@ -142,19 +142,27 @@ export class WebSearch {
       const signIn =
         chosen === undefined || this.o.rootDir === "" ? Effect.succeed(undefined) : loadAccess(this.o.rootDir)
       const { roles, waiting, nobody, command } = yield* Effect.flatMap(signIn, (cfg) =>
-        setWebSearch(this.o.store, chosen, managesAccess, cfg)
+        setWebSearch(this.o.store, chosen, managesAccess, cfg, chosen && { kept })
       ).pipe(
         Effect.mapError((e) =>
-          e instanceof SecretKeyError
+          e instanceof ChangedMeanwhile
             ? new ApiError.ApiError({
                 status: 409,
                 type: "invalid_request_error",
-                code: "secrets_key_unavailable",
-                message:
-                  "LocalBase can’t encrypt the key, so nothing was saved. Ask whoever runs LocalBase to run `local-base doctor`.",
+                code: "web_search_changed",
+                message: e.message,
                 headers: NO_STORE
               })
-            : ApiError.serviceUnavailable("Configuration")
+            : e instanceof SecretKeyError
+              ? new ApiError.ApiError({
+                  status: 409,
+                  type: "invalid_request_error",
+                  code: "secrets_key_unavailable",
+                  message:
+                    "LocalBase can’t encrypt the key, so nothing was saved. Ask whoever runs LocalBase to run `local-base doctor`.",
+                  headers: NO_STORE
+                })
+              : ApiError.serviceUnavailable("Configuration")
         )
       )
       const actor = yield* this.o.audit.auditActor

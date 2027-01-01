@@ -7,7 +7,7 @@
 
 const MARK = "[the secret]"
 /** Shorter ones are in too much that has nothing to do with them. */
-const SHORTEST = 6
+export const SHORTEST = 6
 /** How deep JSON may stand in JSON for a secret in it to be found. */
 export const MAX_LAYERS = 4
 

@@ -13,6 +13,8 @@ export interface Known {
   /** Where its own settings and keys are. */
   readonly site: string
   readonly shape: Shape
+  /** A key that its documents give to everyone, so it is no secret. */
+  readonly openKey?: string
 }
 
 /** For a service nobody told of yet. */
@@ -32,22 +34,6 @@ export const PLAIN: Shape = {
 }
 
 export const KNOWN: ReadonlyArray<Known> = [
-  {
-    id: "brave",
-    name: "Brave Search",
-    // Without the second field its texts hold HTML.
-    address: "https://api.search.brave.com/res/v1/web/search?count=20&text_decorations=false",
-    site: "https://api-dashboard.search.brave.com",
-    shape: {
-      ...PLAIN,
-      service: "brave",
-      key_name: "X-Subscription-Token",
-      results_at: "web.results",
-      url_field: "url",
-      title_field: "title",
-      text_field: "description"
-    }
-  },
   {
     id: "kagi",
     name: "Kagi",
@@ -69,6 +55,7 @@ export const KNOWN: ReadonlyArray<Known> = [
     name: "Marginalia",
     address: "https://api2.marginalia-search.com/search?count=20",
     site: "https://about.marginalia-search.com/article/api/",
+    openKey: "public",
     shape: {
       ...PLAIN,
       service: "marginalia",

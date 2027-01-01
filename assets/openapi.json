@@ -4057,7 +4057,7 @@
                   "type": "object",
                   "properties": {
                     "address": {"type": ["string", "null"], "description": "Null while web search is off."},
-                    "service": {"type": ["string", "null"], "description": "`searxng`, `brave`, `kagi`, `marginalia` or `other`. Null when its settings can't be read."},
+                    "service": {"type": ["string", "null"], "description": "`searxng`, `kagi`, `marginalia` or `other`. Null when its settings can't be read."},
                     "method": {"type": "string", "enum": ["get", "json", "form"], "description": "How a service other than SearXNG gets its fields: in the address, or in the body as JSON or as a form."},
                     "query_field": {"type": "string", "description": "The field for the search words."},
                     "key_in": {"type": "string", "enum": ["header", "field", "none"]},
@@ -4097,7 +4097,7 @@
                 "properties": {
                   "action": {"type": "string", "enum": ["save", "test", "clear"]},
                   "address": {"type": "string", "maxLength": 2000, "description": "Defaults to the saved one."},
-                  "service": {"type": "string", "description": "`searxng`, `brave`, `kagi`, `marginalia` or `other`. Without it, an address is a SearXNG's, and no address means the saved service."},
+                  "service": {"type": "string", "description": "`searxng`, `kagi`, `marginalia` or `other`. Without it, the kind that is saved, or a SearXNG when none is."},
                   "key": {"type": "string", "maxLength": 4096, "description": "Left out or empty: the saved one, for the same address."},
                   "method": {"type": "string", "enum": ["get", "json", "form"], "description": "How a service other than SearXNG gets its fields: in the address, or in the body as JSON or as a form."},
                   "query_field": {"type": "string", "description": "The field for the search words."},
@@ -4124,7 +4124,7 @@
                   "type": "object",
                   "properties": {
                     "address": {"type": ["string", "null"], "description": "Null while web search is off."},
-                    "service": {"type": ["string", "null"], "description": "`searxng`, `brave`, `kagi`, `marginalia` or `other`. Null when its settings can't be read."},
+                    "service": {"type": ["string", "null"], "description": "`searxng`, `kagi`, `marginalia` or `other`. Null when its settings can't be read."},
                     "method": {"type": "string", "enum": ["get", "json", "form"], "description": "How a service other than SearXNG gets its fields: in the address, or in the body as JSON or as a form."},
                     "query_field": {"type": "string", "description": "The field for the search words."},
                     "key_in": {"type": "string", "enum": ["header", "field", "none"]},
@@ -4160,7 +4160,7 @@
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/MethodNotAllowed"},
           "409": {
-            "description": "The key can't be encrypted (`secrets_key_unavailable`).",
+            "description": "Nothing was saved: the key can't be encrypted (`secrets_key_unavailable`), or the saved service was changed or turned off during the test (`web_search_changed`).",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "502": {

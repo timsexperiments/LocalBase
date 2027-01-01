@@ -10,8 +10,9 @@ import { isObject } from "../shared/guards.ts"
 import { parse } from "../shared/json.ts"
 import { jsonReader, text, whole } from "../shared/schema.ts"
 import { validHeader, validSecret } from "../tools/address.ts"
-import { withoutSecret } from "../tools/secret.ts"
+import { SHORTEST, withoutSecret } from "../tools/secret.ts"
 import { webError } from "./errors.ts"
+import { knownService } from "./known.ts"
 import { drop, type Fetch, firstBytes, send } from "./request.ts"
 import {
   cleaned,
@@ -24,6 +25,7 @@ import {
   refusal as anyRefusal,
   SEARCH_TIMEOUT_MS
 } from "./service.ts"
+import { visible } from "./text.ts"
 
 export const METHODS = ["get", "json", "form"] as const
 export const KEY_PLACES = ["none", "header", "field"] as const
@@ -59,6 +61,7 @@ export interface Other {
 const FIELD = /^[\w.$:[\]-]{1,64}$/
 const PLACE = /^[^.\s\p{C}]{1,64}(?:\.[^.\s\p{C}]{1,64}){0,4}$/u
 export const MOST_PER_DAY = 1_000_000
+export const PER_DAY_HELP = `Give the searches a day in digits, from 0 to ${MOST_PER_DAY}. 0 is any number.`
 
 /** What is wrong with a shape: the field, and what to do. Places may be empty while they are still to be found. */
 export const wrongIn = (s: Shape): readonly [field: keyof Shape, help: string] | undefined => {
@@ -72,8 +75,7 @@ export const wrongIn = (s: Shape): readonly [field: keyof Shape, help: string] |
     return ["results_at", "Say where the results are with names joined by dots, such as web.results."]
   for (const f of ["url_field", "title_field", "text_field"] as const)
     if (s[f] !== "" && !PLACE.test(s[f])) return [f, "Give a field’s name, such as title."]
-  if (s.per_day < 0 || s.per_day > MOST_PER_DAY)
-    return ["per_day", `Give 0 to ${MOST_PER_DAY} searches a day. 0 is any number.`]
+  if (s.per_day < 0 || s.per_day > MOST_PER_DAY) return ["per_day", PER_DAY_HELP]
   return undefined
 }
 
@@ -102,11 +104,9 @@ const HOME_NAME = /^[^.]+$|\.(?:local|lan|home|internal|home\.arpa|ts\.net)$/
 export const keyMayGo = (address: string): boolean => {
   const u = URL.parse(address)
   if (u === null) return false
-  return (
-    u.protocol === "https:" ||
-    netguard.checkUrl({}, u)?.class === netguard.Private ||
-    HOME_NAME.test(u.hostname.replace(/\.$/, ""))
-  )
+  if (u.protocol === "https:" || netguard.checkUrl({}, u)?.class === netguard.Private) return true
+  // An IPv6 address has no dot either, but it is no name.
+  return !u.hostname.startsWith("[") && HOME_NAME.test(u.hostname.replace(/\.$/, ""))
 }
 
 export const validKey = validSecret
@@ -130,7 +130,14 @@ const TEXTS = ["snippet", "description", "content", "text", "summary", "desc", "
 /** How much of an answer is looked at to work out its form. */
 const LOOKED_AT = { depth: 4, names: 100, items: 10 }
 
-const names = (v: Record<string, unknown>) => Object.keys(v).slice(0, LOOKED_AT.names)
+/** The names in an object that a place can be made of: a dot in one would be taken for a step. */
+const names = (v: Record<string, unknown>) =>
+  Object.keys(v)
+    .slice(0, LOOKED_AT.names)
+    .filter((n) => !n.includes("."))
+
+/** What a place goes through before its last name, with the dot. */
+const before = (place: string) => place.slice(0, place.lastIndexOf(".") + 1)
 
 /** The places of an item's texts: its own, and those one step in. */
 const textsIn = (item: unknown): Array<string> =>
@@ -146,7 +153,8 @@ type Places = Pick<Shape, "results_at" | "url_field" | "title_field" | "text_fie
 
 /**
  * Fills the places a shape leaves open, from an answer: the longest list whose items hold web addresses, and the
- * names that fields mostly have. Undefined when there is no such list. `usable` refuses a name that can't be kept.
+ * names that fields mostly have. An item's own fields come before those one step in, and its title and text are
+ * never taken from a part that its address isn't in: that would be an author's name or a site's. Undefined when there is no such list. `usable` refuses a name that can't be kept.
  */
 export const workedOut = (answer: unknown, given: Places, usable: (name: string) => boolean): Places | undefined => {
   let best: { readonly places: Places; readonly count: number } | undefined
@@ -155,14 +163,18 @@ export const workedOut = (answer: unknown, given: Places, usable: (name: string)
     const count = new Map<string, number>()
     for (const item of items)
       for (const p of textsIn(item)) if (PLACE.test(p) && usable(p)) count.set(p, (count.get(p) ?? 0) + 1)
-    const known = (wanted: ReadonlyArray<string>) =>
-      wanted.flatMap((w) => [...count.keys()].filter((p) => p.split(".").at(-1)!.toLowerCase() === w))[0] ?? ""
+    const named = (places: ReadonlyArray<string>, wanted: ReadonlyArray<string>) =>
+      wanted.flatMap((w) => places.filter((p) => p.slice(before(p).length).toLowerCase() === w))[0]
     const addresses = [...count.keys()].filter(
       (p) => items.filter((i) => isAddress(at(i, p))).length * 2 > items.length
     )
-    const last = (p: string) => p.split(".").at(-1)!.toLowerCase()
-    const url = given.url_field || (URLS.flatMap((w) => addresses.filter((p) => last(p) === w))[0] ?? addresses[0])
+    const own = addresses.filter((p) => before(p) === "")
+    const url = given.url_field || (named(own, URLS) ?? own[0] ?? named(addresses, URLS) ?? addresses[0])
     if (url === undefined) return
+    const known = (wanted: ReadonlyArray<string>) => {
+      const beside = (part: string) => [...count.keys()].filter((p) => before(p) === part)
+      return named(beside(before(url)), wanted) ?? named(beside(""), wanted) ?? ""
+    }
     const places: Places = {
       results_at: place,
       url_field: url,
@@ -219,16 +231,23 @@ const refusal = (status: number, keyed: boolean) => {
   return anyRefusal(status)
 }
 
-/** Whether an address holds the key, as it is or escaped: reading such a page would send the key there. */
-const holdsKey = (address: string, key: string) =>
-  key !== "" &&
-  [key, encodeURIComponent(key), new URLSearchParams({ k: key }).toString().slice(2)].some((k) => address.includes(k))
+/** Tells whether an address holds a secret, as it is or escaped: reading such a page would send it there. */
+const secretFinder = (secret: string): ((address: string) => boolean) => {
+  if (secret.length < SHORTEST) return () => false
+  const forms = [secret, encodeURIComponent(secret), new URLSearchParams({ k: secret }).toString().slice(2)]
+  return (address) => forms.some((f) => address.includes(f))
+}
 
-const missing = () =>
-  webError(
-    "web_search_key",
-    "The search service’s key is missing. Whoever runs this LocalBase can enter it again in Settings."
-  )
+/** Refuses a service whose key is missing, which needn't be asked. */
+export const needsKey = ({ shape, key }: Other) =>
+  shape.key_in === "none" || key !== ""
+    ? Effect.void
+    : Effect.fail(
+        webError(
+          "web_search_key",
+          "The search service’s key is missing. Whoever runs this LocalBase can enter it again in Settings."
+        )
+      )
 
 export interface Answered {
   readonly found: ReadonlyArray<Found>
@@ -250,8 +269,7 @@ export const ask = (
 ): Effect.Effect<Answered, ReturnType<typeof failed>> =>
   inTime(
     Effect.gen(function* () {
-      const { key } = o
-      if (o.shape.key_in !== "none" && key === "") return yield* missing()
+      yield* needsKey(o)
       const [url, init] = request(o, words)
       const res = yield* send(fetch, url, init)
       if (res.status !== 200) {
@@ -263,7 +281,9 @@ export const ask = (
       const answer = Result.getOrUndefined(parse(bytes))
       if (!isObject(answer) && !Array.isArray(answer))
         return yield* failed("The search service didn’t answer in JSON. Check its address.")
-      const clean = withoutSecret(key)
+      const secret = o.key === knownService(o.shape.service)?.openKey ? "" : o.key
+      const clean = withoutSecret(secret)
+      const holdsSecret = secretFinder(secret)
       let { shape } = o
       if (learn) {
         const places = workedOut(answer, shape, (name) => clean(name) === name)
@@ -284,11 +304,12 @@ export const ask = (
       const found = new Map<string, Found>()
       const say = (v: unknown, place: string) => {
         const said = place === "" ? undefined : at(v, place)
-        return typeof said === "string" ? clean(said) : undefined
+        // What can't be seen goes first: it could stand inside the key.
+        return typeof said === "string" ? clean(visible(said)) : undefined
       }
       for (const v of list) {
         const r = cleaned(at(v, shape.url_field), say(v, shape.title_field), say(v, shape.text_field))
-        if (r !== undefined && !holdsKey(r.url, key) && !found.has(r.url)) found.set(r.url, r)
+        if (r !== undefined && !holdsSecret(r.url) && !found.has(r.url)) found.set(r.url, r)
         if (found.size === most) break
       }
       return { found: [...found.values()], shape }

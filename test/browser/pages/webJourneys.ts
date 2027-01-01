@@ -194,6 +194,19 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       await choose("searxng", "SearXNG address")
       need((await value("address")) === web.search, "the saved service isn't shown again")
       await choose("other", "Address it takes searches at")
+      // A key typed for one service isn't sent when another is chosen.
+      const sent: Array<string> = []
+      const stop = await tab.intercept("*/app/settings/web-search", (body) => void sent.push(body) as undefined)
+      try {
+        await tab.evaluate(fill("#web-search-key", web.serviceKey))
+        await choose("searxng", "SearXNG address")
+        await choose("other", "Address it takes searches at")
+      } finally {
+        await stop()
+      }
+      need(sent.length === 2, `choosing twice sent ${sent.length} requests`)
+      need(!sent.join().includes(web.serviceKey), "choosing another service sent the typed key")
+      need((await value("key")) === "", "the key typed for one service is there for another")
       await checks.noteViolations("another search service", 390)
       await tab.evaluate(`${section}.querySelector("details").open = true`)
       await inEachTheme(tab, "web-other", true)
@@ -209,6 +222,7 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       const places = [await value("results_at"), await value("url_field"), await value("title_field")].join()
       need(places === "web.items,link,title", `the places were worked out as ${places}`)
       need((await value("key")) === web.serviceKey, "the typed key is gone after a test")
+      need(await tab.evaluate(`${section}.querySelector("details").open`), "results without a text leave the form shut")
       await inEachTheme(tab, "web-other-tested", true)
       await tab.evaluate(click("#web-search button[value=save]"))
       await says("Saved.")

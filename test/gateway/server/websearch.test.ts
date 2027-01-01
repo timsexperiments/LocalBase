@@ -348,7 +348,7 @@ describe("another search service", () => {
   const OTHER = { url: FOUND, name: "Found", description: "Some words" }
 
   /** A service that wants its key in a header, and what it was sent. */
-  const keyed = (answer = () => Response.json({ web: { items: [OTHER] } })) => {
+  const keyed = (answer: () => Response | Promise<Response> = () => Response.json({ web: { items: [OTHER] } })) => {
     const asked: Array<{ words: string; key: string }> = []
     const server = Bun.serve({
       port: 0,
@@ -410,14 +410,46 @@ describe("another search service", () => {
     expect(outcome(await setup({ action: "test" }))).toBe("400 validation_failed")
     expect(outcome(await g.post(QUERY, { query: WORDS }, await g.key("web:search")))).toBe("502 web_search_key")
     expect(thief.asked).toEqual([])
+    // That its key is gone is said, and a search that isn't sent isn't counted.
+    expect(await get()).toMatchObject({ has_key: false, sent_today: 1 })
 
     const secret = () => Effect.runPromise(g.store.setting(WEB_SEARCH_SECRET_KEY))
-    for (const end of [{ action: "save", address: searxng().address }, { action: "clear" }]) {
+    for (const end of [{ action: "save", service: "searxng", address: searxng().address }, { action: "clear" }]) {
       await setup({ action: "save", ...given })
       expect(await secret()).toStartWith("localbase-sealed:")
       expect(outcome(await setup(end))).toBe("200")
       expect(await secret()).toBeUndefined()
     }
+  })
+
+  test("isn't saved by a slow test over what was saved meanwhile, so an old key doesn't come back", async () => {
+    const { g, service, setup, given, get } = await start()
+    const reached = Promise.withResolvers<void>()
+    const go = Promise.withResolvers<void>()
+    let slow = false
+    const late = keyed(async () => {
+      if (slow) {
+        slow = false
+        reached.resolve()
+        await go.promise
+      }
+      return Response.json({ web: { items: [OTHER] } })
+    })
+    const mine = { ...given, address: late.address }
+    await setup({ action: "save", ...mine })
+    slow = true
+    const first = setup({ action: "save", per_day: 5 })
+    await reached.promise
+    expect(outcome(await setup({ action: "clear" }))).toBe("200")
+    go.resolve()
+    expect(outcome(await first)).toBe("409 web_search_changed")
+    expect(await get()).toEqual({ address: null })
+    expect(await Effect.runPromise(g.store.setting(WEB_SEARCH_SECRET_KEY))).toBeUndefined()
+    // Saving the same twice is no change.
+    await setup({ action: "save", ...given })
+    const both = await Promise.all([setup({ action: "save" }), setup({ action: "save" })])
+    expect(both.map(outcome)).toEqual(["200", "200"])
+    expect((await get()).address).toBe(service.address)
   })
 
   test("takes system:manage", async () => {
@@ -450,6 +482,7 @@ describe("another search service", () => {
     await setup({ action: "save", ...given })
     await Effect.runPromise(g.store.setSetting(WEB_SEARCH_OTHER_KEY, "{}"))
     expect(outcome(await ask())).toBe("502 web_search_failed")
+    expect((await get()).service).toBeNull()
     expect(service.asked).toHaveLength(1)
   })
 })

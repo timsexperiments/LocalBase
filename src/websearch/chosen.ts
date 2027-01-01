@@ -20,6 +20,7 @@ import {
   KEY_PLACES,
   keyMayGo,
   METHODS,
+  needsKey,
   type Other,
   OTHER_ADDRESS_HELP,
   otherAddress,
@@ -80,13 +81,15 @@ export class WrongGiven {
 const wrong = (field: string, message: string) => Result.fail(new WrongGiven(field, message))
 
 /**
- * The service that is meant. An address without a service is a SearXNG's, and nothing at all is the kept one.
- * The kept key is for the kept address only.
+ * The service that is meant: without one it is of the kept kind, or a SearXNG when there is none. The kept key is
+ * for the kept address only.
  */
 export const meant = (given: Given, kept: Chosen | undefined): Result.Result<Chosen, WrongGiven> => {
   const keptShape = typeof kept?.shape === "object" ? kept.shape : undefined
   const keptId = kept === undefined ? "" : kept.shape === undefined ? SEARXNG : (keptShape?.service ?? "")
-  const id = given.service || (given.address || keptId === "" ? SEARXNG : keptId)
+  if (!given.service && kept?.shape === "unreadable")
+    return wrong("service", "The saved settings can’t be read. Say which search service it is, and give them again.")
+  const id = given.service || keptId || SEARXNG
   const same = id === keptId
   if (id === SEARXNG) {
     const address = searchAddress(given.address || (same ? kept!.address : ""))
@@ -173,15 +176,25 @@ const notCounted = () => failed("LocalBase can’t count its searches right now,
 const TEST_WORDS = "wikipedia"
 const TEST_MOST = 8
 
+/** What a try came to. One that found nothing is no success: the place for the addresses can be wrong. */
+export const triedSays = (found: number, service: unknown): string =>
+  found > 0
+    ? `It works: ${found} ${found === 1 ? "result" : "results"} for the word “${TEST_WORDS}”.`
+    : service === SEARXNG
+      ? `The search service answers, but it found nothing for the word “${TEST_WORDS}”. Check that its search engines are on.`
+      : `The search service answers, but no public web page was found in it for the word “${TEST_WORDS}”. Check where its results and their addresses are.`
+
 /** Searches with a chosen service. */
 export const searchWith = (sql: Sql, c: Chosen, words: string, most: number, kind?: Kind, fetch: Fetch = ownFetch) =>
   Effect.gen(function* () {
     const { address, shape, key } = c
     if (shape === "unreadable") return yield* unreadable()
     if (shape === undefined) return yield* search(address, words, fetch, undefined, { most, also: kind })
+    const other: Other = { address, shape, key }
+    yield* needsKey(other)
     const may = shape.per_day === 0 || (yield* count(sql, shape.per_day).pipe(Effect.mapError(notCounted)))
     if (!may) return yield* limitReached()
-    return (yield* ask({ address, shape, key }, words, most, false, fetch)).found
+    return (yield* ask(other, words, most, false, fetch)).found
   })
 
 /**

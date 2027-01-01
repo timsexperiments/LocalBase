@@ -25,7 +25,7 @@ LocalBase only asks the service. You set it up and look after it yourself, with 
 
 3. In LocalBase, open **Settings**, then **Web search**, enter the address, such as `http://127.0.0.1:8080`, and choose **Save**. Saving searches for "wikipedia", and shows the first results or what is wrong. **Test** does that without saving.
 
-From a terminal, `local-base configure --web-search http://127.0.0.1:8080` saves the address without testing it, and `--web-search ""` turns search off. `local-base web-search set --address http://127.0.0.1:8080` tests it first. Over the API it is [`/_localbase/web-search`](api-reference.md).
+From a terminal, `local-base configure --web-search http://127.0.0.1:8080` saves the address without testing it, and `--web-search ""` turns search off. `local-base web-search set --service searxng --address http://127.0.0.1:8080` tests it first. Over the API it is [`/_localbase/web-search`](api-reference.md).
 
 Setting it up needs `system:manage`. Searching needs `web:search`. The first time someone who manages access (`access:manage`) saves the address, roles that are older than web search and hold every permission from before it get it too, and the page names them. Give it to other roles in Admin.
 
@@ -60,11 +60,12 @@ Under **Settings**, **Web search**, choose the service. Some are filled in alrea
 
 | Service | What its public documents say, read at the end of 2026 |
 | --- | --- |
-| [Kagi](https://kagi.com/privacy/api) | You may send results to a model that answers your questions. You may not store them longer than your use needs |
-| [Brave Search](https://api-dashboard.search.brave.com/documentation/resources/terms-of-service) | For use in your own application, and its guide covers programs that hand results to a model. You may not store them longer than your use needs |
-| [Marginalia](https://about.marginalia-search.com/article/api/) | Free for non-commercial use, with a key you ask for by email. The key `public` is for trying it, and is often refused |
+| [Kagi](https://kagi.com/privacy/api) | You may send results to a model that answers your questions. You may not store them "beyond the transient caching needed to operate your application", nor make "a persistent copy" of them |
+| [Marginalia](https://about.marginalia-search.com/article/api/) | Results you get with a non-commercial key, free or paid, are under CC-BY-NC-SA 4.0: not for commercial use, and whoever passes them on must name the source and keep the license. A commercial key has neither limit. The key `public` is for trying it, and is often refused |
 
-A saved chat and a research keep the titles, addresses and short texts of what was found, so look at a service's terms before you keep them for long. LocalBase has been tried with SearXNG, not with these three: it goes by their documents.
+**Saved chats may not fit such terms.** A saved chat keeps the titles, addresses and short texts of what was found for as long as you keep the chat, and so does a backup of it. A research keeps them for up to a day, and its report for as long as its chat. LocalBase doesn't know a service's terms and doesn't delete anything because of them. Read them, and decide whether you may save such chats.
+
+LocalBase has been tried with SearXNG, not with these two: it goes by their documents.
 
 For any other, choose **Another search service**:
 
@@ -89,11 +90,11 @@ local-base web-search set --service other --address https://search.example/api -
 local-base web-search show
 ```
 
-`set` tests before it saves, `test` doesn't save, and `off` turns web search off. Options you leave out stay as they are.
+`set` tests before it saves, `test` doesn't save, and `off` turns web search off. Options you leave out stay as they are, so to go back to SearXNG, add `--service searxng`.
 
 **The key** is [encrypted](secrets.md), never shown again, and goes only to the address you saved it with. Another address asks for it again. So that nobody on the way can read it, the address must start with `https://`, unless it is on this computer or your own network. Turning web search off deletes it. If the service can take the key in a header, don't put it in a field or in the address: a field sent in the address can end up in logs on the way, and a key inside the address isn't treated as a secret here.
 
-**Searches cost money** at most of these services. **Searches a day, at most** stops Chat and research together at that number, 100 unless you change it. 0 is no limit. It counts tests and searches that fail too, and begins again at midnight UTC. One research uses up to 12, and its plan says how many are left.
+**Searches cost money** at most of these services. **Searches a day, at most** stops Chat and research together at that number, 100 unless you change it. 0 is no limit, and an empty box leaves it as it was. **The limit is for everyone together,** so one person can use up the day for all. It counts tests and searches that fail too, and begins again at midnight UTC. One research uses up to 12, and its plan says how many are left.
 
 **Another service gets plain words.** When research asks for news or science, only SearXNG is told so.
 
@@ -215,6 +216,10 @@ Searches aren't logged or exported, and aren't in the usage figures. With a limi
 | The service doesn't answer in JSON | Add `json` to `search.formats`, as above |
 | It refuses the key | Check the key, and under **How it asks and answers** where it goes |
 | No list of web addresses was found | Look at the address first. Then say where the results are |
+| The saved settings can't be read | Enter the service again, with its key, and save |
+| The service was changed or turned off meanwhile | Someone else saved it during your test. Look at what is saved now, then save again |
+| It works, but titles or texts are missing | Under **How it asks and answers**, say which fields hold them |
+| No public web page was found | Look at where the results and their addresses are |
 | As many searches as it may today | Wait until midnight UTC, or raise the limit in Settings |
 | The service can't be reached | Check that SearXNG runs, and the address. From another computer or a container, `127.0.0.1` means that one |
 | The service is busy, or refuses for now | Wait a little. If it goes on, look at SearXNG's `limiter` setting |

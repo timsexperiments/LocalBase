@@ -305,6 +305,7 @@ describe("settings", () => {
     ...{ ...typed, results_at: "web.items", url_field: "link", per_day: 50, has_key: true, sent_today: 7 },
     ...{ results: 1, found: [{ title: "Ferry <b>times", url: "https://ferry.test/", snippet: "Hourly" }] }
   }
+  const [OPEN, CLOSED] = [`<details class="reasoning" open>`, `<details class="reasoning">`]
   const change = "POST /_localbase/usage"
   const usage = "/app/usage/change"
   sendForms({
@@ -405,6 +406,14 @@ describe("settings", () => {
       sends: [SEARCH, { action: "test", address: "http://searx.test" }],
       says: ["It works: 1 result for", `value="http://searx.test"`, ">Off<"]
     },
+    "a test that finds nothing, which is no success": {
+      app: { api: { [SEARCH]: { service: "searxng", results: 0, found: [] } } },
+      post: "/app/settings/web-search",
+      form: { action: "test", address: "http://searx.test" },
+      sends: [SEARCH, { service: "searxng" }],
+      says: [`role="alert">The search service answers, but it found nothing`],
+      hides: ["It works", `role="status"`]
+    },
     "a search service without JSON": {
       app: { api: { [SEARCH]: [502, refusal("Its JSON format is off.")] } },
       post: "/app/settings/web-search",
@@ -432,8 +441,51 @@ describe("settings", () => {
       post: "/app/settings/web-search",
       form: { action: "test", ...typed, key: "planted-key" },
       sends: [SEARCH, { action: "test", key: "planted-key", results_at: "" }],
-      says: [`name="results_at" value="web.items"`, `value="50"`, "hx-preserve", ">Off<"],
+      says: [`name="results_at" value="web.items"`, `value="50"`, "hx-preserve", ">Off<", CLOSED],
       hides: ["planted-key"]
+    },
+    "a test whose results lack something, which leaves how it asks and answers open": {
+      app: {
+        api: { [SEARCH]: { ...saved, found: [{ title: "ferry.test", url: "https://ferry.test/", snippet: "Hourly" }] } }
+      },
+      post: "/app/settings/web-search",
+      form: { action: "test", ...typed },
+      sends: [SEARCH, {}],
+      says: ["It works", OPEN]
+    },
+    "another search service that gives no public page": {
+      app: { api: { [SEARCH]: { ...saved, results: 0, found: [] }, "GET /_localbase/web-search": saved } },
+      post: "/app/settings/web-search",
+      form: { action: "save", ...typed },
+      sends: [SEARCH, {}],
+      says: ["Saved.", `role="alert">The search service answers, but no public web page`, OPEN],
+      hides: ["It works"]
+    },
+    "an emptied limit a day, which stays as it was": {
+      app: { api: { [SEARCH]: [502, refusal("No.")], "GET /_localbase/web-search": saved } },
+      post: "/app/settings/web-search",
+      form: { action: "save", ...typed, per_day: " " },
+      sends: [SEARCH, expect.not.objectContaining({ per_day: expect.anything() })],
+      says: [`name="per_day" min="0" max="1000000" value="50"`]
+    },
+    "no limit a day, asked for": {
+      app: { api: { [SEARCH]: saved } },
+      post: "/app/settings/web-search",
+      form: { action: "save", ...typed, per_day: "0" },
+      sends: [SEARCH, { per_day: 0 }]
+    },
+    "a limit a day that is no number, which is kept as it was typed": {
+      post: "/app/settings/web-search",
+      form: { action: "save", ...typed, per_day: "1e3", key: "planted-key" },
+      says: [`role="alert">Give the searches a day in digits`, `value="1e3"`, "hx-preserve"],
+      hides: ["planted-key"]
+    },
+    "a search service whose settings can't be read": {
+      app: { api: { "GET /_localbase/web-search": { address: "https://a.test/s", service: null } } },
+      post: "/app/settings/web-search",
+      form: { action: "choose", service: "other" },
+      says: [">Not working<", `role="alert">The saved settings`, `value="https://a.test/s"`, "Turn off"],
+      hides: [">On<", "SearXNG address"]
     },
     "another search service that fails keeps what was typed but the key": {
       app: { api: { [SEARCH]: [502, refusal("It refused the key (401).")] } },
@@ -455,7 +507,9 @@ describe("settings", () => {
       says: [
         `value="https://kagi.com/api/v1/search"`,
         `name="results_at" value="data.search"`,
-        "ties them to your account"
+        "ties them to your account",
+        // The next choice sends no key that was typed for this one.
+        `hx-params="service,action"`
       ]
     },
     "an unknown web search action": { post: "/app/settings/web-search", form: { action: "drop" }, status: 400 },

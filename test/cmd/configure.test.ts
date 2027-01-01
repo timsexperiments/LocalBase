@@ -158,13 +158,13 @@ test("another search service is tried, saved, changed and shown from a terminal,
   process.env["SEARCH_KEY"] = wanted
   const set = ["web-search set --service other --key-env SEARCH_KEY --address", kept.address] as const
   const said = await cli.ok(...set)
-  expect(said).toContain("It works: 1 result.")
+  expect(said).toContain("It works: 1 result for")
   expect(said).not.toContain("\x1b")
   expect(await cli.json("web-search show")).toMatchObject({ ...kept, per_day: 100, sent_today: 1 })
 
-  // Another address isn't sent the key.
+  // Another address isn't sent the key, and doesn't turn it into a SearXNG.
   const asked = service.asked.length
-  await cli.refused("only for the address", "web-search set --service other --address", service.url + "/elsewhere")
+  await cli.refused("only for the address", "web-search set --address", service.url + "/elsewhere")
   expect(service.asked).toHaveLength(asked)
   // A new key, and nothing else of it.
   wanted = process.env["SEARCH_KEY"] = "planted-key-2"
@@ -185,6 +185,14 @@ test("another search service is tried, saved, changed and shown from a terminal,
     .slice(from)
     .map((l) => l.attributes.action)
   expect(actions).toEqual(["save", "save", "configure", "save", "clear"])
+})
+
+test("a search service that gives no public page isn't said to work", async () => {
+  const cli = await box.root()
+  const service = box.server(() => ({ results: [{ url: "http://127.0.0.1/", title: "Here" }] }))
+  const said = await cli.ok("web-search test --service other --address", service.url + "/s")
+  expect(said).toContain("no public web page was found")
+  expect(said).not.toContain("It works")
 })
 
 test.skipIf(process.getuid?.() === 0)("a root this account can't make is refused with why", async () => {

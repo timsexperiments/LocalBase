@@ -177,7 +177,7 @@
       <span class="min-w-0 flex-1"><span class="block font-semibold">Search the web in Chat</span>
         <span class="block text-sm text-muted">Goes through a search service that you set up and look after yourself.</span>
         {{with .Site}}<a class="text-link inline-flex min-h-11 items-center" href="{{.}}" target="_blank" rel="noopener noreferrer">Open the service’s own page</a>{{end}}</span>
-      <span class="pill {{if .Address}}pill-ok{{end}}">{{if .Address}}On{{else}}Off{{end}}</span>
+      <span class="pill {{if and .Address (not .Unreadable)}}pill-ok{{end}}">{{if .Unreadable}}Not working{{else if .Address}}On{{else}}Off{{end}}</span>
     </div>
     <form method="post" class="grid gap-3 px-4 py-3" hx-post="/app/settings/web-search" hx-target="#web-search" hx-swap="outerHTML" hx-disabled-elt="find button">
       <div class="grid gap-1">
@@ -203,7 +203,7 @@
         <input id="web-search-per-day" class="input" type="number" name="per_day" min="0" max="1000000" value="{{.PerDay}}" aria-describedby="web-search-per-day-help">
         <p id="web-search-per-day-help" class="text-sm text-muted">0 is any number. One research can use 12.{{with .Sent}} Sent today: {{.}}.{{end}}</p>
       </div>
-      <details class="reasoning"{{if and .Error (not .Name)}} open{{end}}>
+      <details class="reasoning"{{if .Open}} open{{end}}>
         <summary>How it asks and answers</summary>
         <div class="mt-2 grid gap-3">
           <label class="grid gap-1"><span class="field-label">How the words are sent</span>

@@ -2176,7 +2176,7 @@ The service is a SearXNG of your own with its JSON format on, or another that an
 | `per_day` | integer |  | Searches a day at most, counted from midnight UTC. 0 is any number. |
 | `query_field` | string |  | The field for the search words. |
 | `results_at` | string |  | Where the list of results is: names joined by dots, or `.` for the answer itself. |
-| `service` | string |  | `searxng`, `brave`, `kagi`, `marginalia` or `other`. Without it, an address is a SearXNG's, and no address means the saved service. |
+| `service` | string |  | `searxng`, `kagi`, `marginalia` or `other`. Without it, the kind that is saved, or a SearXNG when none is. |
 | `text_field` | string |  |  |
 | `title_field` | string |  |  |
 | `url_field` | string |  |  |
@@ -2188,7 +2188,7 @@ The service is a SearXNG of your own with its JSON format on, or another that an
 - `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
-- `409`: The key can't be encrypted (`secrets_key_unavailable`).
+- `409`: Nothing was saved: the key can't be encrypted (`secrets_key_unavailable`), or the saved service was changed or turned off during the test (`web_search_changed`).
 - `502`: The search service failed: `web_search_unreachable`, `web_search_no_json` (a SearXNG's JSON format is off), `web_search_key` (the key is refused or missing) or `web_search_failed`.
 - `503`: The search service refuses more searches for now (`web_search_busy`), or the settings can't be read (`service_unavailable`).
 

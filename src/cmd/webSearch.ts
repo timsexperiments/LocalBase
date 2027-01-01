@@ -4,7 +4,15 @@
 import { Effect } from "effect"
 import { loadAccess } from "../auth/access.ts"
 import { type Ctx, inputf, type Option } from "../cli/cli.ts"
-import { type Chosen, chosenService, meant, publicService, sentToday, tryService } from "../websearch/chosen.ts"
+import {
+  type Chosen,
+  chosenService,
+  meant,
+  publicService,
+  sentToday,
+  triedSays,
+  tryService
+} from "../websearch/chosen.ts"
 import { KNOWN, OTHER, SEARXNG } from "../websearch/known.ts"
 import { MOST_PER_DAY } from "../websearch/other.ts"
 import { ALLOWED, setWebSearch } from "../websearch/setup.ts"
@@ -13,11 +21,21 @@ import { type Env, storeOf } from "./env.ts"
 import { commandError } from "./errors.ts"
 import { intOpt, secretFromEnv } from "./options.ts"
 
-/** Keeps a search service, or turns web search off without one, and says who may search then. */
-export const keepWebSearch = (c: Ctx, e: Env, chosen: Chosen | undefined) =>
+/**
+ * Keeps a search service, or turns web search off without one, and says who may search then. `read` is what it was
+ * made from, if anything.
+ */
+export const keepWebSearch = (
+  c: Ctx,
+  e: Env,
+  chosen: Chosen | undefined,
+  read?: { readonly kept: Chosen | undefined }
+) =>
   Effect.gen(function* () {
     const signIn = chosen === undefined ? undefined : yield* loadAccess(e.root.dir)
-    const { roles, nobody, command } = yield* setWebSearch(storeOf(e), chosen, true, signIn)
+    const { roles, nobody, command } = yield* setWebSearch(storeOf(e), chosen, true, signIn, read).pipe(
+      Effect.catchTag("ChangedMeanwhile", (w) => Effect.fail(commandError(w.message)))
+    )
     for (const { id, name } of roles) {
       yield* e.audit.change(ALLOWED.area, ALLOWED.action, ALLOWED.targetKind, id)
       c.info`The role ${name} may now search the web in Chat.`
@@ -51,7 +69,7 @@ const PARTS = {
 } as const
 
 const OPTIONS: ReadonlyArray<Option> = [
-  opt("service", `<${SERVICES.join("|")}>`, "Which service; an address without it is a SearXNG"),
+  opt("service", `<${SERVICES.join("|")}>`, "Which service; without it, the kind that is saved, or else a SearXNG"),
   opt("address", "<url>", "Where it takes requests, with any fixed fields, such as ?count=20"),
   opt("key-env", "<ENVIRONMENT_VARIABLE>", "Variable that holds the service's key"),
   opt("key-in", "<header|field|none>", "Where the key goes (default header)"),
@@ -73,15 +91,14 @@ const tried = (c: Ctx, e: Env) =>
     given["key"] = (yield* secretFromEnv(c, "key-env", "keyEnv", "Search service key")) || undefined
     given["per_day"] = yield* intOpt(c, "per-day", 0, MOST_PER_DAY)
     const store = storeOf(e)
-    const wanted = yield* Effect.fromResult(meant(given, yield* chosenService(store))).pipe(
-      Effect.mapError((w) => inputf(w.message))
-    )
+    const kept = yield* chosenService(store)
+    const wanted = yield* Effect.fromResult(meant(given, kept)).pipe(Effect.mapError((w) => inputf(w.message)))
     c.info`Searching once for the word “wikipedia”.`
     const { chosen, found } = yield* tryService(store.sql, wanted).pipe(Effect.mapError((w) => commandError(w.message)))
-    c.info`It works: ${found.length} ${found.length === 1 ? "result" : "results"}.`
+    c.info`${triedSays(found.length, publicService(chosen).service)}`
     for (const f of found.slice(0, SHOWN)) c.info`  ${f.title}\n    ${f.url}`
     describe(c, chosen)
-    return { chosen, data: { ...publicService(chosen), results: found.length, found: found.slice(0, SHOWN) } }
+    return { chosen, kept, data: { ...publicService(chosen), results: found.length, found: found.slice(0, SHOWN) } }
   })
 
 const describe = (c: Ctx, { address, shape, key }: Chosen) => {
@@ -122,15 +139,15 @@ export const webSearchCommand = (): Cmd => ({
       name: "set",
       summary: "Try a search service with one search, and use it if that works",
       examples: [
-        "local-base web-search set --address http://127.0.0.1:8080",
-        "local-base web-search set --service brave --key-env BRAVE_KEY",
+        "local-base web-search set --service searxng --address http://127.0.0.1:8080",
+        "local-base web-search set --service kagi --key-env KAGI_KEY",
         "local-base web-search set --service other --address https://search.example/api --key-env SEARCH_KEY"
       ],
       options: OPTIONS,
       run: withEnv((c, e) =>
         Effect.gen(function* () {
-          const { chosen, data } = yield* tried(c, e)
-          yield* keepWebSearch(c, e, chosen)
+          const { chosen, kept, data } = yield* tried(c, e)
+          yield* keepWebSearch(c, e, chosen, { kept })
           c.info`Saved.`
           return data
         })

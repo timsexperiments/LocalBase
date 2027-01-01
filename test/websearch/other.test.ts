@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Asking a search service that isn't SearXNG: how it is asked, what is taken from its answer, and where its key goes. */
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { Effect, Result } from "effect"
 import { type Chosen, type Given, meant } from "../../src/websearch/chosen.ts"
 import { KNOWN, PLAIN } from "../../src/websearch/known.ts"
@@ -138,6 +138,35 @@ describe("an answer", () => {
     expect(got).toEqual([{ url: PAGE, title: "Your key is [the secret]", snippet: "[the secret]" }])
   })
 
+  test("that repeats the key with something unseen in it doesn't pass it on either", async () => {
+    const split = KEY.slice(0, 5) + "\u200b" + KEY.slice(5)
+    const results = [{ url: PAGE, title: split, snippet: `It is ${split}` }]
+    const got = await found(serve(() => Response.json({ results })).address)
+    expect(got).toEqual([{ url: PAGE, title: "[the secret]", snippet: "It is [the secret]" }])
+  })
+
+  test("keeps what only looks like the key: one that everybody is given, or a very short one", async () => {
+    const hit = { url: "https://a.example/republic/abc", title: "The Republic, in public", snippet: "abc" }
+    const { address } = serve(() => Response.json({ results: [hit] }))
+    expect(await found(address, { service: "marginalia" }, "public")).toEqual([hit])
+    expect(await found(address, {}, "abc")).toEqual([hit])
+    // It is a secret of any other service.
+    expect(await found(address, {}, "public")).toEqual([])
+    expect(await found(address, { service: "marginalia" }, "republic")).toEqual([])
+  })
+
+  test("has the forms of the key worked out once, however many results it has", async () => {
+    const results = Array.from({ length: 200 }, () => ({ url: `https://a.example/${KEY}`, title: "x" }))
+    const { address } = serve(() => Response.json({ results }))
+    const encode = spyOn(globalThis, "encodeURIComponent")
+    try {
+      expect(await found(address)).toEqual([])
+      expect(encode.mock.calls.filter(([text]) => text === KEY)).toHaveLength(1)
+    } finally {
+      encode.mockRestore()
+    }
+  })
+
   test("is read by what it holds itself", async () => {
     const { address } = serve(() => Response.json({ results: [HIT] }))
     expect(await found(address, { results_at: "constructor" })).toEqual([])
@@ -168,7 +197,31 @@ describe("the form of an answer is worked out", () => {
       "document.title",
       "document.content"
     ],
-    ["an address of an unusual name", { found: many({ where: PAGE }) }, "found", "where", "", ""]
+    ["an address of an unusual name", { found: many({ where: PAGE }) }, "found", "where", "", ""],
+    [
+      "an item's own fields, not its site's or its author's",
+      { found: many({ favicon: { url: PAGE }, author: { name: "x", description: "y" }, where: PAGE }) },
+      "found",
+      "where",
+      "",
+      ""
+    ],
+    [
+      "the part that its address is in",
+      { found: many({ name: "id", author: { title: "Dr" }, document: { url: PAGE, name: "x", text: "y" } }) },
+      "found",
+      "document.url",
+      "document.name",
+      "document.text"
+    ],
+    [
+      "names without a dot in them",
+      { "a.b": many({ url: PAGE }), c: [{ "page.url": PAGE, link: PAGE, "the.title": "x", name: "y" }] },
+      "c",
+      "link",
+      "name",
+      ""
+    ]
   ]
   test.each(cases)("from %s", (_, answer, results_at, url_field, title_field, text_field) => {
     expect(workedOut(answer, open, any)).toEqual({ results_at, url_field, title_field, text_field })
@@ -204,11 +257,15 @@ describe("what somebody gives", () => {
     return r._tag === "Failure" ? r.failure.field : "nothing"
   }
 
-  test("is a SearXNG when only an address is given, whatever was there", () => {
+  test("is of the kind that is saved unless another is named, and a SearXNG when none is", () => {
     const searxng = { address: "http://192.168.1.20:8080", shape: undefined, key: "" }
     expect(take({ address: "http://192.168.1.20:8080/" })).toEqual(searxng)
-    expect(take({ address: "http://192.168.1.20:8080/" }, SAVED)).toEqual(searxng)
+    expect(take({ address: "http://192.168.1.20:8080/" }, searxng)).toEqual(searxng)
     expect(take({}, searxng)).toEqual(searxng)
+    expect(take({ service: "searxng", address: "http://192.168.1.20:8080/" }, SAVED)).toEqual(searxng)
+    expect(take({ address: SAVED.address }, SAVED)).toEqual(SAVED)
+    expect(wrong({ address: "http://192.168.1.20:8080/" }, SAVED)).toBe("key")
+    expect(wrong({ address: SAVED.address }, { ...SAVED, shape: "unreadable" })).toBe("service")
   })
 
   test("leaves the rest as it was", () => {
@@ -226,7 +283,7 @@ describe("what somebody gives", () => {
       expect(take({ service: "other", address, key: "typed-again" }, SAVED).key).toBe("typed-again")
       expect(take({ service: "other", address, key_in: "none" }, SAVED).key).toBe("")
       // As another service, it is asked without one.
-      expect(take({ service: "brave", address }, SAVED).key).toBe("")
+      expect(take({ service: "kagi", address }, SAVED).key).toBe("")
     }
     expect(wrong({}, { ...SAVED, key: "" })).toBe("key")
     expect(take({ key_in: "none" }, SAVED)).toMatchObject({ key: "", shape: { key_in: "none" } })
@@ -254,6 +311,10 @@ describe("what somebody gives", () => {
   test("a key goes over the internet only where nobody can read it", () => {
     for (const a of ["https://a.example", "http://127.0.0.1:1", "http://192.168.1.2", "http://box", "http://box.lan"])
       expect([a, keyMayGo(a)]).toEqual([a, true])
+    for (const a of ["http://[::1]:1", "http://[fd00::1]/", "http://[::ffff:192.168.1.2]/"])
+      expect([a, keyMayGo(a)]).toEqual([a, true])
+    for (const a of ["http://[2606:4700:4700::1111]/", "http://[::ffff:8.8.8.8]/"])
+      expect([a, keyMayGo(a)]).toEqual([a, false])
     for (const a of ["http://a.example", "http://8.8.8.8", "http://lan.example"])
       expect([a, keyMayGo(a)]).toEqual([a, false])
   })

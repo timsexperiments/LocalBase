@@ -14,7 +14,9 @@ import { computerName } from "./funcs.ts"
 import { type Req, type Res, httpError } from "./http.ts"
 import { encodeJSON, field, optionalString, parseInteger, parseJSON, record, str, strings } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
+import { triedSays } from "../websearch/chosen.ts"
 import { KNOWN, knownService, OTHER, PLAIN, SEARXNG } from "../websearch/known.ts"
+import { PER_DAY_HELP } from "../websearch/other.ts"
 import { managesRoles } from "./adminState.ts"
 
 /** What each permission lets a person do, in order. */
@@ -229,14 +231,22 @@ const webSearchData = Effect.fnUntraced(function* (
     })
   )
   const address = str(read.saved.address)
-  const savedId = address === "" ? "" : (optionalString(read.saved.service) ?? SEARXNG)
+  // It has an address but can't be used. It must not look like a SearXNG that works.
+  const unreadable = address !== "" && read.saved.service === null
+  const savedId = address === "" ? "" : unreadable ? OTHER : (optionalString(read.saved.service) ?? SEARXNG)
   const id = str(typed?.service) || savedId || SEARXNG
   const known = knownService(id)
   const shape: Json = { ...(known?.shape ?? PLAIN), ...(id === savedId ? read.saved : {}), ...typed }
   const own = id === savedId ? address : (known?.address ?? "")
   const shown = typed?.address === undefined ? own : str(typed.address)
+  const results = Array.isArray(found) ? found.filter(isObject) : []
+  const incomplete =
+    Array.isArray(found) &&
+    (results.length === 0 ||
+      results.some((f) => str(f.snippet) === "" || str(f.title) === URL.parse(str(f.url))?.hostname))
   return {
     Address: address,
+    Unreadable: unreadable,
     Site: address === "" ? "" : siteOf(savedId, address),
     Typed: shown,
     Service: id,
@@ -251,18 +261,17 @@ const webSearchData = Effect.fnUntraced(function* (
     KeepsKey: typed?.typing === true,
     PerDay: String(typeof shape.per_day === "number" ? shape.per_day : str(shape.per_day)),
     Sent: id === savedId && typeof read.saved.sent_today === "number" ? String(read.saved.sent_today) : "",
-    Found: Array.isArray(found)
-      ? found.filter(isObject).map((f) => ({ Title: str(f.title), URL: str(f.url), Text: str(f.snippet) }))
-      : [],
+    Found: results.map((f) => ({ Title: str(f.title), URL: str(f.url), Text: str(f.snippet) })),
+    // Something may have to be put right in how it asks and answers.
+    Open: incomplete || (known === undefined && read.failure !== ""),
     Notice: notice,
-    Error: read.failure
+    Error:
+      read.failure ||
+      (unreadable
+        ? "The saved settings of this search service can’t be read, so nobody can search. Enter them again, with the key, and save."
+        : "")
   }
 })
-
-const found = (n: number) =>
-  n === 0
-    ? "The search service answers, but it found nothing for the word “wikipedia”. Check that its search engines are on."
-    : `It works: ${n} ${n === 1 ? "result" : "results"} for the word “wikipedia”.`
 
 /** What saving the address did, who may search because of it, and what is left to do for that. */
 const savedSearch = (a: Readonly<Record<string, unknown>>, p: Auth.Principal): string => {
@@ -293,13 +302,14 @@ const typedSearch = (r: Req): Record<string, unknown> => {
   const value = (name: string) => r.postFormValue(name).trim()
   const service = value("service")
   const address = value("address")
-  if (service === "" || service === SEARXNG) return { address }
+  if (service === "" || service === SEARXNG) return { service: SEARXNG, address }
   const perDay = value("per_day")
   return {
     service,
     address,
     ...Object.fromEntries(SEARCH_FIELDS.map((name) => [name, value(name)])),
-    per_day: /^\d{1,9}$/.test(perDay) ? Number(perDay) : perDay === "" ? 0 : -1
+    // Empty is as it was. Anything else but digits stays as it was typed, to be put right.
+    ...(perDay === "" ? {} : { per_day: /^\d{1,9}$/.test(perDay) ? Number(perDay) : perDay })
   }
 }
 
@@ -313,43 +323,46 @@ export const webSearch = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   if (action !== "save" && action !== "test" && action !== "clear") return httpError(w, "Bad Request", 400)
   const p = u.caller(r)
   const typed = typedSearch(r)
-  const key = typed.service === undefined ? "" : r.postFormValue("key").trim()
+  const key = typed.service === SEARXNG ? "" : r.postFormValue("key").trim()
   // Whoever types a key wants it sent.
   if (key !== "" && typed.key_in === "none") typed.key_in = "header"
-  const { answer, notice, command, failure } = yield* u
-    .api(
-      r,
-      "POST",
-      WEB_SEARCH,
-      action === "clear" ? { action } : { action, ...typed, ...(key === "" ? {} : { key }) },
-      record
-    )
-    .pipe(
-      Effect.match({
-        onSuccess: (a) => ({
-          answer: a as Json | undefined,
-          notice:
-            action === "test"
-              ? found(typeof a.results === "number" ? a.results : 0)
-              : action === "save"
-                ? savedSearch(a, p)
-                : "Web search is off.",
-          command: action === "save" && !Auth.can(p, "web:search") ? str(a.command) : "",
-          failure: ""
-        }),
-        onFailure: (e) => ({ answer: undefined, notice: "", command: "", failure: e.message })
-      })
-    )
+  const asked: Effect.Effect<Json, { readonly message: string }> =
+    action !== "clear" && typeof typed.per_day === "string"
+      ? Effect.fail({ message: PER_DAY_HELP })
+      : u.api(
+          r,
+          "POST",
+          WEB_SEARCH,
+          action === "clear" ? { action } : { action, ...typed, ...(key === "" ? {} : { key }) },
+          record
+        )
+  const { answer, notice, command, failure } = yield* asked.pipe(
+    Effect.match({
+      onSuccess: (a) => ({
+        answer: a as Json | undefined,
+        notice:
+          action === "test"
+            ? a.results === 0
+              ? ""
+              : triedSays(Number(a.results), a.service)
+            : action === "save"
+              ? savedSearch(a, p)
+              : "Web search is off.",
+        command: action === "save" && !Auth.can(p, "web:search") ? str(a.command) : "",
+        failure: ""
+      }),
+      onFailure: (e) => ({ answer: undefined, notice: "", command: "", failure: e.message })
+    })
+  )
   // A test shows what it worked out, for the person to look over.
   const learnt = Object.fromEntries(
-    SEARCH_FIELDS.flatMap((n) => (typeof answer?.[n] === "string" ? [[n, answer[n]]] : []))
+    [...SEARCH_FIELDS, "per_day"].flatMap((n) => (answer?.[n] === undefined ? [] : [[n, answer[n]]]))
   )
   const unsaved =
-    action === "clear" || (action === "save" && failure === "")
-      ? undefined
-      : { service: SEARXNG, ...typed, ...learnt, typing: true }
+    action === "clear" || (action === "save" && failure === "") ? undefined : { ...typed, ...learnt, typing: true }
+  const nothing = answer?.results === 0 ? triedSays(0, answer.service) : ""
   yield* u.fragment(w, "settings", "web-search", {
-    ...(yield* webSearchData(u, r, notice, failure, unsaved, answer?.found)),
+    ...(yield* webSearchData(u, r, notice, failure || nothing, unsaved, answer?.found)),
     Command: command
   })
 })
