@@ -8,8 +8,8 @@
  */
 import { Effect } from "effect"
 import { askObject, askText, type AskError, type Model, numbers, objects, room, shape, strings, words } from "./ask.ts"
-import { checkedText, citations, claimLine, numbersIn, sentences } from "./checks.ts"
-import { independent, inTurn, noteLine, NOT_ORDERS } from "./steps.ts"
+import { checkedText, citations, claimLine, MAX_QUOTE, numbersGiven, numbersIn, sentences } from "./checks.ts"
+import { independent, inTurn, noteLine, NOT_ORDERS, SOME_QUOTE } from "./steps.ts"
 import type { Note, State } from "./state.ts"
 import { start } from "../websearch/text.ts"
 
@@ -98,23 +98,24 @@ const proofread = (m: Model, text: string, given: string, check: (s: string) => 
 export const write = (m: Model, s: State, p: Pieces, today: string, changed: Effect.Effect<void>) =>
   Effect.gen(function* () {
     const sources = new Map(s.sources.map((x) => [x.n, x]))
+    // What the question says is no source's word. A statement that cites nothing may repeat it.
     const asked = numbersIn(`${s.question} ${s.parts.map((x) => x.question).join(" ")} ${today.replaceAll("-", " ")}`)
     const known = (notes: ReadonlyArray<Note>) =>
       new Set([
-        ...asked,
+        today.slice(0, 4),
         ...notes.flatMap((n) =>
-          numbersIn(`${n.claim} ${n.quote} ${n.when} ${sources.get(n.source)!.date.replaceAll("-", " ")}`)
+          numbersGiven(`${n.claim} ${n.quote} ${n.when} ${sources.get(n.source)!.date.replaceAll("-", " ")}`)
         )
       ])
     const check = (text: string, notes: ReadonlyArray<Note>) =>
       checkedText(text, new Set(notes.map((n) => n.source)), (cited) =>
-        known(notes.filter((n) => cited.includes(n.source)))
+        cited.length === 0 ? new Set(asked) : known(notes.filter((n) => cited.includes(n.source)))
       )
     const proof = (text: string, notes: ReadonlyArray<Note>, more = "") => {
       const used = citations(text)
       // What the text cites comes first, in case not all of it fits.
       const order = [...notes].sort((a, b) => Number(used.includes(b.source)) - Number(used.includes(a.source)))
-      const given = order.map((n) => noteLine(n, sources, true)).join("\n")
+      const given = order.map((n) => noteLine(n, sources, MAX_QUOTE)).join("\n")
       return proofread(m, text, more + given, (x) => check(x, notes))
     }
 
@@ -130,10 +131,18 @@ export const write = (m: Model, s: State, p: Pieces, today: string, changed: Eff
         user: `The whole question: ${s.question}\nThe sub-question: ${part.question}\n\nThe notes:\n`,
         maxTokens: 700
       }
-      const [lines] = inTurn([notes.map((n) => noteLine(n, sources, true))], room(m, q.maxTokens))
-      const written = yield* Effect.result(askText(m, q, lines!.join("\n")))
-      if (written._tag === "Failure" && written.failure.reason === "gone") return yield* written.failure
-      const text = written._tag === "Success" ? check(written.success.replace(/^#{1,6} .*\n+/, ""), notes) : ""
+      const [lines] = inTurn([notes.map((n) => noteLine(n, sources, SOME_QUOTE))], room(m, q.maxTokens))
+      let text = ""
+      // Some models leave the sources out at first.
+      for (const more of [
+        "",
+        `\nEach sentence ends with the number of its source in square brackets, like this [${notes[0]!.source}].`
+      ]) {
+        const written = yield* Effect.result(askText(m, { ...q, system: q.system + more }, lines!.join("\n")))
+        if (written._tag === "Failure" && written.failure.reason === "gone") return yield* written.failure
+        text = written._tag === "Success" ? check(written.success.replace(/^#{1,6} .*\n+/, ""), notes) : ""
+        if (citations(text).length > 0) break
+      }
       p.sections[at] = citations(text).length > 0 ? text : undefined
       yield* changed
       if (p.sections[at] === undefined) continue
@@ -166,12 +175,13 @@ export const write = (m: Model, s: State, p: Pieces, today: string, changed: Eff
         found,
         (o) => (words(o["together"]) === "" ? undefined : o)
       )
-      p.disagree = strings(together?.["disagree"])
-        .map((x) => check(x, s.notes).replace(/\s+/g, " "))
-        .filter((x) => citations(x).length > 0)
+      const backed = (xs: ReadonlyArray<string>) => xs.filter((x) => citations(x).length > 0)
+      p.disagree = backed(strings(together?.["disagree"]).map((x) => check(x, s.notes).replace(/\s+/g, " ")))
       p.together = check(words(together?.["together"]), s.notes)
       yield* changed
       p.together = yield* proof(p.together, s.notes)
+      yield* changed
+      p.disagree = backed((yield* proof(p.disagree.join("\n"), s.notes)).split("\n"))
       yield* changed
     }
 
@@ -207,8 +217,7 @@ export const write = (m: Model, s: State, p: Pieces, today: string, changed: Eff
       .filter(Boolean)
     yield* changed
     // What it may not contradict is the rest of the report, too.
-    const right = yield* proof(p.answer, s.notes, `The report it opens:\n${start(found, 6000)}\n\n`)
-    if (right !== "") p.answer = right
+    p.answer = yield* proof(p.answer, s.notes, `The report it opens:\n${start(found, 6000)}\n\n`)
   }) satisfies Effect.Effect<void, AskError>
 
 /** A section as written, or its notes one by one. "" when there are none. */
@@ -219,9 +228,15 @@ const section = (s: State, p: Pieces, at: number): string =>
     .map((n) => `- ${n.claim} [${n.source}]`)
     .join("\n")
 
+/** The sources an answer names, or without an answer all of them. */
+const behind = (s: State, answer: string): Pick<State, "notes" | "sources"> => {
+  const used = citations(answer)
+  if (answer === "") return s
+  return { sources: s.sources, notes: s.notes.filter((n) => used.includes(n.source)) }
+}
+
 /** What code can tell of how well backed an answer is: a model says "sure" on one source. */
-const sureness = (s: State, given: Sure | undefined, disagree: boolean): Sure | undefined => {
-  const sites = independent(s).size
+const sureness = (sites: number, given: Sure | undefined, disagree: boolean): Sure | undefined => {
   if (sites <= 1) return "low"
   return given === "high" && (sites < 3 || disagree) ? "medium" : given
 }
@@ -248,14 +263,18 @@ export const compose = (s: State, p: Pieces): string => {
         : "No page was read."
     return ["No answer was found. " + why, ...gaps].join("\n\n")
   }
-  const sure = sureness(s, p.sure, p.disagree.length > 0)
-  const sites = independent(s).size
+  const used = behind(s, p.answer)
+  const sites = independent(used).size
+  const sure = sureness(sites, p.sure, p.disagree.length > 0)
   // A model's reason for being surer than it may be would speak against what stands beside it.
   const why = sites <= 1 && p.sure !== "low" ? "" : p.why
-  const backing = `${s.sources.length === 1 ? "1 page" : `${s.sources.length} pages`} from ${sites === 1 ? "1 independent site" : `${sites} independent sites`}`
+  const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
+  const pages = new Set(used.notes.map((n) => n.source)).size
+  const backing = `It rests on ${count(pages, "page")} from ${count(sites, "independent site")}.`
+  const rest = pages < s.sources.length ? ` The whole report uses ${count(s.sources.length, "page")}.` : ""
   return [
     p.answer || "A summary couldn’t be written. These are the findings.",
-    `**How sure this is:** ${sure === undefined ? "" : SURE[sure] + ". "}${why === "" ? "" : why.replace(/([^.!?…])$/, "$1.") + " "}It rests on ${backing}.`,
+    `**How sure this is:** ${sure === undefined ? "" : SURE[sure] + ". "}${why === "" ? "" : why.replace(/([^.!?…])$/, "$1.") + " "}${backing}${rest}`,
     "## Findings",
     ...s.parts.flatMap((part, at) => {
       const text = section(s, p, at)

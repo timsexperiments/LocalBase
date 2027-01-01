@@ -43,8 +43,16 @@ export const MAX_QUOTE = 300
 const MAX_GIVEN_QUOTE = 1000
 /** Fewer letters than this are in every page. */
 const FEW_LETTERS = 12
+/** Scripts that put no spaces between words, so that a quote may start and end anywhere in them. */
+const UNSPACED =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
 
-const boundary = (s: string, i: number) => i < 0 || i >= s.length || s[i] === " "
+/** Whether a word or number ends before s[i]. "It is 15" isn't in "it is 150". */
+const boundary = (s: string, i: number) =>
+  i <= 0 || i >= s.length || s[i] === " " || s[i - 1] === " " || UNSPACED.test(s[i]!) || UNSPACED.test(s[i - 1]!)
+
+/** How much a text says: a letter of those scripts is worth two. */
+const letters = (s: string) => [...s].reduce((n, c) => n + (UNSPACED.test(c) ? 2 : 1), 0)
 
 /** The page's own words that a quote names, or undefined when the page doesn't have them. */
 export const quoted = (page: Plain, quote: string): string | undefined => {
@@ -53,11 +61,10 @@ export const quoted = (page: Plain, quote: string): string | undefined => {
     .split(/\s*(?:…|\.{3,}|\[\.*\])\s*/)
     .map((s) => plain(s).text)
     .reduce((a, b) => (b.length > a.length ? b : a), "")
-  if (piece.length < FEW_LETTERS) return undefined
+  if (letters(piece) < FEW_LETTERS) return undefined
   for (let from = page.text.indexOf(piece); from >= 0; from = page.text.indexOf(piece, from + 1)) {
     const end = from + piece.length
-    // "It is 15" isn't in "it is 150".
-    if (!boundary(page.text, from - 1) || !boundary(page.text, end)) continue
+    if (!boundary(page.text, from) || !boundary(page.text, end)) continue
     const last = page.at[end - 1]!
     const size = String.fromCodePoint(page.original.codePointAt(last)!).length
     return plainLine(page.original.slice(page.at[from]!, last + size), MAX_QUOTE)
@@ -65,33 +72,70 @@ export const quoted = (page: Plain, quote: string): string | undefined => {
   return undefined
 }
 
-const NUMBER = /\p{Nd}+(?:[.,'’\u00a0\u202f ]\p{Nd}{3}(?!\p{Nd}))*(?:[.,]\p{Nd}+)?/gu
+/** Digits in threes after the first, which is never 0, or as they stand. Then what comes after the point or comma. */
+const NUMBER = /((?!0)\p{Nd}{1,3}(?:[.,'’\u00a0\u202f ]\p{Nd}{3}(?!\p{Nd}))+|\p{Nd}+)(?:[.,](\p{Nd}+))?/gu
 
-/** A number without the zeros that end its decimals. In one pass: a page can hold one as long as itself. */
-const shortest = (n: string): string => {
-  if (!n.includes(".")) return n
-  let end = n.length
-  while (n[end - 1] === "0") end--
-  return n.slice(0, n[end - 1] === "." ? end - 1 : end)
+/** Without the zeros that end its decimals. In one pass: a page can hold a number as long as itself. */
+const shortest = (whole: string, decimals: string): string => {
+  let end = decimals.length
+  while (decimals[end - 1] === "0") end--
+  const n = whole.replace(/[.,'’\u00a0\u202f ]/g, "").replace(/^0+(?=\p{Nd})/u, "")
+  return end === 0 ? n : `${n}.${decimals.slice(0, end)}`
+}
+
+/** What makes a digit a figure that somebody measured, and not a count of the writer's own. */
+const MONEY = /(?:[$€£¥₹₩]|\b(?:USD|EUR|GBP|CHF|JPY|US\$))\s?$/
+const UNIT =
+  /^[\s\u00a0-]?(?:[%‰°$€£¥₹]|(?:per ?cent|percent|prozent|procent|pour cent|por ciento|USD|EUR|GBP|CHF|dollars?|euros?|pounds?|thousand|million(?:en|es|s)?|mln|mio|billion(?:en|es|s)?|bn|trillion|miljoen|miljard|milliarden?|milliards?|millones|[kmµ]?g|[kcmµn]?m[²³]?|km\/h|mph|miles?|feet|ft|[cm]?l|lit(?:er|re)s?|ton(?:ne)?s?|[kMG]?Wh?|[kMG]?Hz|[kMGT]B|[kM]?J|k?cal|kcal|[kM]?Pa|bar|m?mol|hours?|minutes?|seconds?|days?|weeks?|months?|years?|h|min)(?![\p{L}\p{Nd}])|[万億亿兆割円元])/iu
+
+interface Figure {
+  readonly n: string
+  /** One digit that counts something, with no unit or currency. */
+  readonly bare: boolean
+}
+
+const figuresIn = (given: string): Array<Figure> => {
+  const s = given.normalize("NFKC")
+  return [...s.matchAll(NUMBER)].map((m) => {
+    const n = shortest(m[1]!, m[2] ?? "")
+    const end = m.index + m[0].length
+    const measured = () => MONEY.test(s.slice(Math.max(0, m.index - 5), m.index)) || UNIT.test(s.slice(end, end + 20))
+    return { n, bare: n.length < 2 && !measured() }
+  })
 }
 
 /**
  * The numbers in a text, each without what groups its digits. "1,200" and "1.200" are both 1200, and a
  * number written with a point or a comma is the same number.
  */
-export const numbersIn = (s: string): Array<string> =>
-  [...s.normalize("NFKC").matchAll(NUMBER)].map(([n]) =>
-    shortest(
-      n
-        .replace(/[.,'’\u00a0\u202f ](?=\p{Nd}{3}(?!\p{Nd}))/gu, "")
-        .replace(",", ".")
-        .replace(/^0+(?=\d)/, "")
-    )
-  )
+export const numbersIn = (s: string): Array<string> => figuresIn(s).map(({ n }) => n)
 
-/** Whether each number of a text is among those known. One digit alone is as often a count of the model's own. */
+/** Small numbers as words, in some languages: a model writes "three percent" as 3%. */
+const SMALL = [
+  "zero null nul zéro cero",
+  "one ein eine een un une uno una",
+  "two zwei twee deux dos",
+  "three drei drie trois tres",
+  "four vier quatre cuatro",
+  "five fünf vijf cinq cinco",
+  "six sechs zes seis",
+  "seven sieben zeven sept siete",
+  "eight acht huit ocho",
+  "nine neun negen neuf nueve"
+].flatMap((words, n) => words.split(" ").map((w) => [w, String(n)] as const))
+const SPOKEN = new Map<string, string>(SMALL)
+
+/** The numbers that texts give somebody who reads them, also as words. */
+export const numbersGiven = (s: string): Array<string> => [
+  ...numbersIn(s),
+  ...plain(s)
+    .text.split(" ")
+    .flatMap((w) => SPOKEN.get(w) ?? [])
+]
+
+/** Whether each figure of a text is among those known. One digit alone is as often a count of the model's own. */
 export const numbersKnown = (s: string, known: ReadonlySet<string>): boolean =>
-  numbersIn(s).every((n) => n.length < 2 || known.has(n))
+  figuresIn(s).every(({ n, bare }) => bare || known.has(n))
 
 const URLS = /(?:https?:\/\/|mailto:|\bwww\.)[^\s)\]>]+/gi
 
@@ -104,11 +148,29 @@ const settled = (s: string, f: (s: string) => string): string => {
   return s
 }
 
-/** Source numbers in any way a model writes them: [1, 2], 【3】 or (source 4). */
-const CITED = /[[(【](?:(?:sources?|notes?)\s*)?((?:\d+)(?:\s*[,;]\s*(?:(?:sources?|notes?)\s*)?\d+)*)\s*[\])】]/gi
+const SAYS = String.raw`(?:sources?|notes?|refs?|quellen?|bron(?:nen)?)`
+/** Source numbers in the ways models write them: [1, 2], [1-3], [1 and 2], [^1], 【3†source】 or (source: 4). */
+const CITED = new RegExp(
+  String.raw`[[(【]\s?(?:\^|${SAYS}\s?:?\s?)?(#?\d{1,4}(?:\s?(?:[,;、&–-]|and|und|en|et|y)\s?(?:${SAYS}\s?)?[#^]?\d{1,4}){0,20})(?:†[^\]】]{0,60})?\s?[\])】]`,
+  "gi"
+)
 /** A plain (3) stays what it is. */
-const cites = (s: string) => !s.startsWith("(") || /source|note/i.test(s)
+const cites = (s: string) => !s.startsWith("(") || new RegExp(SAYS, "i").test(s)
 const BRACKETS = /[[\]【】]/g
+const MOST_IN_RANGE = 10
+
+/** The numbers of a citation. "1-3" is three of them. */
+const numbersCited = (list: string): Array<number> => [
+  ...new Set(
+    [...list.matchAll(/(\d+)(?:\s?[–-]\s?(\d+))?/g)].flatMap(([, a, b]) => {
+      const from = Number(a)
+      const to = b === undefined ? from : Number(b)
+      if (to < from || to - from > MOST_IN_RANGE) return [from, to]
+      return Array.from({ length: to - from + 1 }, (_, i) => from + i)
+    })
+  )
+]
+const isYear = (n: number) => n >= 1900 && n <= 2100
 
 /** More than any claim has, and little enough to look through again and again. */
 const MAX_GIVEN = 4000
@@ -138,8 +200,10 @@ const cited = (s: string, allowed: ReadonlySet<number>) =>
   s
     .replace(CITED, (all: string, list: string) => {
       if (!cites(all)) return all
-      const ns = [...new Set((list.match(/\d+/g) ?? []).map(Number))].filter((n) => allowed.has(n))
-      return ns.length === 0 ? " " : ns.map((n) => OPEN + n + CLOSE).join("")
+      const given = numbersCited(list)
+      const ns = given.filter((n) => allowed.has(n))
+      if (ns.length === 0) return given.every(isYear) ? ` ${list} ` : " "
+      return ns.map((n) => OPEN + n + CLOSE).join("")
     })
     .replace(BRACKETS, " ")
     .replaceAll(OPEN, "[")
@@ -153,8 +217,29 @@ export const citations = (s: string): Array<number> => [
 /** Several times what a request for a part of a report may answer. */
 const MAX_TEXT = 12_000
 
-/** Where a sentence ends: not after "3." or an initial, as in "N.V. Name". */
-const SENTENCE = /(?<!(?:^|[\s.(])\p{Lu}\.)(?<=[^\s\d.][.!?。！？]["”’)]?(?:\s?\[\d{1,4}\]){0,12})\s+(?=[^\s[a-z])/u
+/**
+ * Where a sentence ends: not after "3." or an initial, as in "N.V. Name". Chinese and Japanese ones have no
+ * space after them.
+ */
+const SENTENCE =
+  /(?<!(?:^|[\s.(])\p{Lu}\.)(?<=[^\s\d.][.!?。！？]["”’)]?(?:\s?\[\d{1,4}\]){0,12})\s+(?=[^\s[a-z])|(?<=[。！？][”’」』）]?(?:\s?\[\d{1,4}\]){0,12})(?=[^\s[。！？”’」』）])/gu
+
+interface Sentence {
+  readonly at: number
+  readonly text: string
+  /** The space after it. */
+  readonly gap: string
+}
+
+const split = (line: string): Array<Sentence> => {
+  const out: Array<Sentence> = []
+  let at = 0
+  for (const m of line.matchAll(SENTENCE)) {
+    out.push({ at, text: line.slice(at, m.index), gap: m[0] })
+    at = m.index + m[0].length
+  }
+  return [...out, { at, text: line.slice(at), gap: "" }]
+}
 
 /**
  * A model's paragraph as it may stand in a report: no address or picture, only source numbers it was given,
@@ -184,13 +269,13 @@ export const checkedText = (
       const whole = cited(rest, allowed)
         .replace(/ {2,}/g, " ")
         .replace(/ ([.,;!?])/g, "$1")
-      const kept = whole
-        .split(SENTENCE)
-        .filter((sentence) => {
-          const own = citations(sentence)
-          return numbersKnown(sentence.replace(/\[\d+\]/g, ""), known(own.length > 0 ? own : citations(whole)))
+      const kept = split(whole)
+        .filter(({ text }) => {
+          const own = citations(text)
+          return numbersKnown(text.replace(/\[\d+\]/g, " "), known(own.length > 0 ? own : citations(whole)))
         })
-        .join(" ")
+        .map(({ text, gap }) => text + gap)
+        .join("")
         .replace(/\s+((?:\[\d+\])+)/g, " $1")
         .trimEnd()
       return kept === "" ? (rest.trim() === "" ? line.trim() : undefined) : mark + kept
@@ -202,15 +287,10 @@ export const checkedText = (
 
 /** A text's sentences, each with where it starts, so that some can be put right in place. */
 export const sentences = (s: string): Array<{ readonly at: number; readonly text: string }> => {
-  let at = 0
+  let from = 0
   return s.split("\n").flatMap((line) => {
-    const from = at
-    at += line.length + 1
-    let i = 0
-    return line.split(SENTENCE).flatMap((text) => {
-      const start = line.indexOf(text, i)
-      i = start + text.length
-      return text.trim() === "" ? [] : { at: from + start, text }
-    })
+    const start = from
+    from += line.length + 1
+    return split(line).flatMap(({ at, text }) => (text.trim() === "" ? [] : { at: start + at, text }))
   })
 }

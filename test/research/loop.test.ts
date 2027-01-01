@@ -162,7 +162,7 @@ test("a research plans, searches, reads and writes", async () => {
   expect(t.s.report).toBe(
     [
       "The answer [1].",
-      "**How sure this is:** Fairly sure. They agree. It rests on 3 pages from 3 independent sites.",
+      "**How sure this is:** Not sure. It rests on 1 page from 1 independent site. The whole report uses 3 pages.",
       "## Findings",
       "### First part?",
       "It is so [1][2].",
@@ -383,7 +383,7 @@ test("the same text on two sites is one source", async () => {
   })
   await t.all()
   expect(t.s.sources.map((x) => x.copyOf)).toEqual([0, 1])
-  expect(t.s.report).toContain("Not sure. It rests on 2 pages from 1 independent site.")
+  expect(t.s.report).toContain("Not sure. It rests on 1 page from 1 independent site. The whole report uses 2 pages.")
 })
 
 test("a page two addresses lead to is read once", async () => {
@@ -619,6 +619,125 @@ test("a sentence its notes contradict is put right or left out, by nothing the n
   const [first] = t.jobs("proof")
   expect(first!.user).toContain("1. It is so [1][2].")
   expect(first!.user).toContain("- Says Fact 1 is about ferry things. “Fact 1 is about ferry things” [1]")
+})
+
+test("how sure a report is counts the sites its answer cites, not all that were read", async () => {
+  const sure = async (answer: string) => {
+    const t = setup({
+      answers: {
+        answer: () => ({ answer, sure: "high", why: "They agree.", missing: [] }),
+        together: () => ({ together: "So [1].", disagree: [] })
+      }
+    })
+    await t.all()
+    return /How sure this is:\*\* (.*)/.exec(t.s.report)![1]
+  }
+  expect(await sure("It is so [1][2][3].")).toBe("Sure. They agree. It rests on 3 pages from 3 independent sites.")
+  expect(await sure("It is so [1][2].")).toBe(
+    "Fairly sure. They agree. It rests on 2 pages from 2 independent sites. The whole report uses 3 pages."
+  )
+  expect(await sure("It is so [3].")).toStartWith("Not sure. It rests on 1 page from 1 independent site.")
+})
+
+test("an answer that the check leaves nothing of isn't brought back", async () => {
+  const t = setup({
+    answers: {
+      answer: () => ({ answer: "Gas is cheaper [1].", sure: "high", why: "", missing: [] }),
+      proof: (q) => ({ wrong: q.user.includes("1. Gas is cheaper") ? [{ n: 1, why: "No note.", better: "" }] : [] })
+    }
+  })
+  await t.all()
+  expect(t.s.report).toStartWith("A summary couldn’t be written. These are the findings.")
+  expect(t.s.report).not.toContain("Gas is cheaper")
+})
+
+test("a sentence put right without its source is left out", async () => {
+  const t = setup({
+    answers: {
+      answer: () => ({ answer: "Gas is cheaper [1]. It stays [2].", sure: "", why: "", missing: [] }),
+      proof: (q) => ({
+        wrong: q.user.includes("1. Gas is cheaper") ? [{ n: 1, why: "x", better: "Gas is dearer." }] : []
+      })
+    }
+  })
+  await t.all()
+  expect(t.s.report).toStartWith("It stays [2].")
+  expect(t.s.report).not.toContain("dearer")
+})
+
+test("what the findings come to, and where sources disagree, is held against the whole notes too", async () => {
+  const long =
+    "Fact 1 is about ferry things. " + "It goes on about the harbor for a while. ".repeat(6) + "Only on Sundays."
+  const t = setup({
+    web: { [site(1)]: { text: long }, [site(2)]: page(2), [site(3)]: page(3) },
+    answers: {
+      notes: (q) => ({
+        notes: [{ claim: "So.", quote: q.user.includes("Sundays") ? long : fact(q), when: "" }],
+        links: []
+      }),
+      together: () => ({
+        together: "Both float [1]. It costs £777 [1]. Nobody sails [2].",
+        disagree: ["One says daily [1].", "Two says never [2].", "No source here."]
+      }),
+      proof: (q) => {
+        if (q.user.includes("Nobody sails")) return { wrong: [{ n: 2, why: "x", better: "" }] }
+        if (q.user.includes("One says daily"))
+          return {
+            wrong: [
+              { n: 1, why: "x", better: "One says on Sundays [1]." },
+              { n: 2, why: "x", better: "" }
+            ]
+          }
+        return { wrong: [] }
+      }
+    }
+  })
+  await t.all()
+  expect(t.s.report).toContain(
+    "## What this comes to\n\nBoth float [1].\n\n## Where sources disagree\n\n- One says on Sundays [1].\n\n##"
+  )
+  expect(t.jobs("proof").filter((q) => q.user.includes("One says daily"))).toHaveLength(1)
+  for (const q of t.jobs("proof")) if (q.user.includes("site1")) expect(q.user).toContain("Only on Sundays")
+})
+
+test("a section without a source is asked for once more before its notes stand in for it", async () => {
+  const t = setup({ answers: { section: (_, nth) => (nth === 0 ? "It is so." : "It is so 【1】.") } })
+  await t.all()
+  expect(t.jobs("section")).toHaveLength(4)
+  expect(t.jobs("section")[1]!.system).toContain("like this [1].")
+  expect(t.s.report).toContain("### First part?\n\nIt is so [1].")
+  expect(t.s.report).toContain("### Second part?\n\n- Says Fact 2")
+})
+
+test("one quote given twice is one note, and a claim has no figure its own quote lacks", async () => {
+  const text = "The pump costs £980 a year. Gas costs £1,030 a year in a house like that one."
+  const t = setup({
+    results: (w) => (w === "one" ? [site(1)] : []),
+    web: { [site(1)]: { text } },
+    answers: {
+      notes: () => ({
+        notes: [
+          { claim: "The pump costs £1,030.", quote: "The pump costs £980 a year", when: "" },
+          { claim: "Again.", quote: "the pump costs £980 a year.", when: "" },
+          { claim: "Gas costs £1,030.", quote: "Gas costs £1,030 a year", when: "" }
+        ],
+        links: []
+      })
+    }
+  })
+  await t.all()
+  expect(t.s.notes.map((n) => n.claim)).toEqual(["The pump costs £980 a year", "Gas costs £1,030."])
+})
+
+test("a figure of the question or of today is no source's, but the year is", async () => {
+  const t = setup({
+    answers: {
+      plan: () => ({ question: "Is it 4321 in 2019?", parts: [{ question: "First part?", searches: ["one"] }] }),
+      section: () => `It is 4321 [1]. It was so in 2019 [1]. It is so in ${new Date().toISOString().slice(0, 4)} [1].`
+    }
+  })
+  await t.all()
+  expect(t.s.report).toContain(`### First part?\n\nIt is so in ${new Date().toISOString().slice(0, 4)} [1].\n`)
 })
 
 test("a model that is gone ends the research and keeps what was found", async () => {

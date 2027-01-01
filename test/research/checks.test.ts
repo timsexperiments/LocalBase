@@ -3,7 +3,17 @@
 import { Effect } from "effect"
 import { expect, test } from "bun:test"
 import { AskError, askObject, type Model, objectIn, type Question, room } from "../../src/research/ask.ts"
-import { checkedText, citations, claimLine, numbersIn, plain, quoted, sentences } from "../../src/research/checks.ts"
+import {
+  checkedText,
+  citations,
+  claimLine,
+  numbersGiven,
+  numbersIn,
+  numbersKnown,
+  plain,
+  quoted,
+  sentences
+} from "../../src/research/checks.ts"
 import { passages } from "../../src/research/passages.ts"
 import { noteLine } from "../../src/research/steps.ts"
 import { fingerprint, pageKey, repeats, siteOf } from "../../src/research/sites.ts"
@@ -39,6 +49,33 @@ test("numbers are the same however their digits are grouped", () => {
     "7",
     "12"
   ])
+})
+
+test.each([
+  ["by 2024 150 ferries", ["2024", "150"]],
+  ["0.125 mg, 0,125 mg and 125 mg", ["0.125", "0.125", "125"]],
+  ["12 345 678 and 1.234.567,80", ["12345678", "1234567.8"]],
+  ["1234,5 and 2025-05-03", ["1234.5", "2025", "5", "3"]],
+  ["100 200 and 24 150", ["100200", "24150"]]
+])("the numbers in %p", (text, want) => expect(numbersIn(text)).toEqual(want))
+
+test("a single digit with a unit or a currency is a figure, and one that only counts isn't", () => {
+  const known = new Set(numbersGiven("It rose by three percent to £2 billion, or 7 kg."))
+  for (const right of ["It rose 3%.", "£2 billion", "7 kg", "The 4 sources agree.", "Phase 5 ended."])
+    expect([right, numbersKnown(right, known)]).toEqual([right, true])
+  for (const wrong of [
+    "It rose 8%.",
+    "It rose 8 percent.",
+    "£9 billion",
+    "It is 9 billion.",
+    "€4",
+    "4 €",
+    "8 kg",
+    "an 8-hour day",
+    "上昇は8%",
+    "8億"
+  ])
+    expect([wrong, numbersKnown(wrong, known)]).toEqual([wrong, false])
 })
 
 test("a claim holds no address, picture or source number of its own", () => {
@@ -88,7 +125,7 @@ test("a page's own words name no source to the model that writes", () => {
     quote: "floats [1[2]] (source 1) at https://b.example",
     when: ""
   }
-  expect(noteLine(note, new Map([[3, source]]), true)).toBe("- It floats. “floats at” [3] (a.example)")
+  expect(noteLine(note, new Map([[3, source]]), 300)).toBe("- It floats. “floats at” [3] (a.example)")
 })
 
 test("no text takes long to look through, whatever a page or a model puts into it", () => {
@@ -123,11 +160,43 @@ test("a figure stands only beside a source that has it", () => {
   expect(given("It is £980. So it is cheaper [2].\nIt is £980.")).toBe("It is £980. So it is cheaper [2].")
 })
 
+test.each([
+  ["It is so [Source: 1].", "It is so [1]."],
+  ["It is so 【1†source】 and【2†L3-L9】.", "It is so [1] and[2]."],
+  ["It is so [^1][^2].", "It is so [1][2]."],
+  ["It is so [1-3].", "It is so [1][2][3]."],
+  ["It is so [1–2] [1 and 3].", "It is so [1][2] [1][3]."],
+  ["It is so (source: 2), or (notes 1 & 3).", "It is so [2], or [1][3]."],
+  ["It is so [7-9][1].", "It is so [1]."],
+  ["It ran [2019-2020] and (1-2) [1].", "It ran 2019-2020 and (1-2) [1]."]
+])("a source is named in many ways: %p", (given, want) => {
+  const known = () => new Set(["2019", "2020"])
+  expect(checkedText(given, new Set([1, 2, 3]), known)).toBe(want)
+})
+
 test("a name's initials don't end a sentence", () => {
   expect(sentences("It is N.V. Texels Eigen [1]. J. Smith led it [2].").map((x) => x.text)).toEqual([
     "It is N.V. Texels Eigen [1].",
     "J. Smith led it [2]."
   ])
+})
+
+test("Chinese and Japanese are quoted from anywhere and checked sentence by sentence", () => {
+  const page = plain("二〇二五年、港湾局は新しい船を導入した。乗客数は1,200人から1,500人に増えた。")
+  expect(quoted(page, "港湾局は新しい船を導入した")).toBe("港湾局は新しい船を導入した")
+  expect(quoted(page, "乗客数は1,200人から1,500")).toBe("乗客数は1,200人から1,500")
+  expect(quoted(page, "新しい船を導入した。乗客数は1,200人から1,50")).toBeUndefined()
+  expect(quoted(page, "船を")).toBeUndefined()
+  const text = "船は新しい[1]。乗客は9,999人だ。[1]港は「広い。」と言う。終わり[1]。"
+  expect(sentences(text).map((x) => x.text)).toEqual([
+    "船は新しい[1]。",
+    "乗客は9,999人だ。[1]",
+    "港は「広い。」",
+    "と言う。",
+    "終わり[1]。"
+  ])
+  expect(sentences(text).every((x) => text.startsWith(x.text, x.at))).toBe(true)
+  expect(checkedText(text, new Set([1]), () => new Set())).toBe("船は新しい[1]。港は「広い。」と言う。終わり[1]。")
 })
 
 test("a text's sentences are found where they stand", () => {

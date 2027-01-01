@@ -6,7 +6,7 @@ import { kindOf, KINDS, MAX_WORDS } from "./search.ts"
 import { plainLine, start } from "../websearch/text.ts"
 import type { LinkedPage } from "../websearch/page.ts"
 import { askObject, type Model, numbers, objects, room, shape, strings, words } from "./ask.ts"
-import { claimLine, numbersIn, numbersKnown, plain, quoted } from "./checks.ts"
+import { claimLine, numbersGiven, numbersKnown, plain, quoted } from "./checks.ts"
 import { MAX_PART, MAX_QUESTION } from "./limits.ts"
 import { passages, terms } from "./passages.ts"
 import { siteOf } from "./sites.ts"
@@ -195,19 +195,23 @@ export const takeNotes = (
     (o): Taken | undefined => {
       if (o["fits"] === false) return { notes: [], links: [] }
       if (!Array.isArray(o["notes"])) return undefined
-      const known = new Set(numbersIn(`${page.title}\n${page.text}\n${page.date.replaceAll("-", " ")}`))
+      const about = `${page.title}\n${page.date.replaceAll("-", " ")}`
+      const inPage = new Set(numbersGiven(`${about}\n${page.text}`))
       const seen = new Set<string>()
       const notes = objects(o["notes"]).flatMap((n) => {
         const quote = quoted(read, words(n["quote"]))
         if (quote === undefined || seen.has(quote)) return []
         seen.add(quote)
         const said = claimLine(words(n["claim"]), MAX_CLAIM)
-        // A claim with a number the page doesn't have is replaced by what the page says.
-        const claim = said !== "" && numbersKnown(said, known) ? said : claimLine(quote, MAX_CLAIM)
+        // A claim with a figure its quote doesn't have is replaced by the quote, wherever else the page has it.
+        const claim =
+          said !== "" && numbersKnown(said, new Set(numbersGiven(`${about}\n${quote}`)))
+            ? said
+            : claimLine(quote, MAX_CLAIM)
         const when = claimLine(words(n["when"]), 40)
         const n1 = numbers([n["question"]])[0] ?? 0
         const part = n1 >= 1 && n1 <= parts.length ? n1 - 1 : found
-        return { part, claim, quote, when: numbersKnown(when, known) ? when : "" }
+        return { part, claim, quote, when: numbersKnown(when, inPage) ? when : "" }
       })
       const followed = [...new Set(numbers(o["links"]))].flatMap((n) => links[n - 1] ?? []).slice(0, MAX_FOLLOWED)
       return { notes: notes.slice(0, MAX_NOTES), links: followed }
@@ -227,12 +231,15 @@ export const independent = (s: Pick<State, "notes" | "sources">, part?: number):
   )
 }
 
-/** A note as another request sees it. */
-export const noteLine = (n: Note, sources: ReadonlyMap<number, Source>, quote: boolean): string => {
+/** Characters of a quote for a request that writes, which has the claim too. */
+export const SOME_QUOTE = 160
+
+/** A note as another request sees it, with up to quote characters of its page's words. */
+export const noteLine = (n: Note, sources: ReadonlyMap<number, Source>, quote = 0): string => {
   const s = sources.get(n.source)!
   const about = [siteOf(s.url), s.date && `page of ${s.date}`, n.when && `about ${n.when}`].filter(Boolean).join(", ")
   const repeats = s.copyOf === 0 ? "" : `, repeats [${s.copyOf}]`
-  return `- ${n.claim}${quote ? ` “${claimLine(n.quote, 160)}”` : ""} [${n.source}] (${about}${repeats})`
+  return `- ${n.claim}${quote > 0 ? ` “${claimLine(n.quote, quote)}”` : ""} [${n.source}] (${about}${repeats})`
 }
 
 /** As many notes of each list as fit into size characters, taken from the lists in turn. */
@@ -260,7 +267,7 @@ export const next = (m: Model, s: State, most: number, today: string) => {
   const sources = new Map(s.sources.map((x) => [x.n, x]))
   const maxTokens = 700
   const lines = inTurn(
-    s.parts.map((_, at) => s.notes.filter((n) => n.part === at).map((n) => noteLine(n, sources, false))),
+    s.parts.map((_, at) => s.notes.filter((n) => n.part === at).map((n) => noteLine(n, sources))),
     room(m, maxTokens, 14_000) - s.parts.length * (MAX_PART + 60)
   )
   const given = s.parts.map((p, at) => {
