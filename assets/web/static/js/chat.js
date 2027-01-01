@@ -136,12 +136,8 @@ function select(id) {
     dismissErrors();
     dropRead();
     cancelDictation();
+    if (editing) endEdit();
     draft = [];
-    if (editing) {
-      input.value = unsent.text;
-      editing = unsent = null;
-      showEditing();
-    }
     if (!liveHere()) store.unloadFiles(active);
   }
   active = conversations.find((c) => c.id === id);
@@ -218,6 +214,7 @@ async function save(c, ...changed) {
   // At once, also over another chat: later may be too late.
   if (problem && problem !== saidWhy.get(c)) showError(`${c === active ? "This chat" : `“${c.title}”`} ${problem}`);
   saidWhy.set(c, problem);
+  return !problem;
 }
 
 /** Draws a chat that another tab added to. */
@@ -900,7 +897,9 @@ function showEditing() {
 }
 function startEdit(m) {
   if (liveHere()) return;
-  unsent ??= { text: input.value, files: draft };
+  unsent ??= { text: input.value, files: draft, research: active.research };
+  active.research = m.research;
+  if (m.research) loadWebView().then(renderWeb);
   editing = m;
   input.value = m.text;
   draft = (m.attachments ?? []).filter((a) => !a.gone);
@@ -914,9 +913,10 @@ function startEdit(m) {
 }
 /** Ends an edit and puts back what was in the box before it. */
 function endEdit() {
-  ({ text: input.value, files: draft } = unsent);
+  ({ text: input.value, files: draft, research: active.research } = unsent);
   editing = unsent = null;
   showEditing();
+  renderWeb();
 }
 function cancelEdit() {
   if (!editing) return;
@@ -1356,7 +1356,7 @@ async function offerSaving() {
   if (!persistent && !historyError) (await import("./chat-saving.js")).offerSaving(keeper);
 }
 
-const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifacts?.length && !answer.web;
+const isEmpty = (answer) => !answer.text && !answer.reasoning && !answer.artifacts?.length && !answer.web && !answer.away;
 
 /**
  * The work of a chat has ended. A message that steered it may have started the next already. `cut` says that its
@@ -1369,7 +1369,7 @@ function settle(conversation, work, cut, from, began) {
   if (answer) {
     answer.at = Date.now();
     answer.cut = cut;
-    delete answer.arriving;
+    if (!answer.away) delete answer.arriving;
     delete answer.pending;
     delete answer.pendingText;
     if (began && from?.at === began && conversation.all.includes(answer)) dropMessage(conversation, from, answer);
@@ -1505,6 +1505,7 @@ async function continueInNew(last) {
 async function retry(conversation, goOn) {
   await filesReady;
   if (await elsewhere(conversation)) render(follow);
+  if (conversation.messages.at(-1).away) return collect();
   if (liveHere() || waiting.has(conversation.id) || conversation !== active || tooMany()) return;
   errorBox.replaceChildren();
   const model = readyModel(conversation);
@@ -1557,8 +1558,9 @@ form.addEventListener("submit", async (e) => {
 });
 
 stopButton.addEventListener("click", () => {
-  liveHere()?.controller.abort();
   input.focus();
+  const c = liveHere()?.controller;
+  c?.halt ? c.halt() : c?.abort();
 });
 
 // Enter sends where there is a keyboard; on touch screens it adds a line

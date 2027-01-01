@@ -57,7 +57,7 @@ function parseMessage(m, seen, last) {
   if (["room", "full"].includes(m.cut)) message.cut = m.cut;
   if (m.attachmentsMissing === true) message.attachmentsMissing = true;
   // A question to research says so, and its answer names the gateway's research.
-  if (m.research === true || isString(m.research)) message.research = m.research;
+  if (m.research === true || (isString(m.research) && /^(research_[0-9a-f]{32})?$/.test(m.research))) message.research = m.research;
   if (isString(m.reasoning)) message.reasoning = m.reasoning.slice(0, reasoningLimit + 1);
   if (m.attachments !== undefined) {
     if (!Array.isArray(m.attachments)) unreadable();

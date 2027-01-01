@@ -10,8 +10,12 @@ const everyMs = 2000;
 /** What of the chat the plan gets. The gateway keeps to this too. */
 const mostContext = 4000;
 
-const post = (id, action, body = {}) => api(`${ROOT}/${id}/${action}`, jsonRequest(body));
-const remove = (id) => api(`${ROOT}/${id}`, { method: "DELETE" });
+const at = (id) => `${ROOT}/${encodeURIComponent(id)}`;
+const post = (id, action, body = {}) => api(`${at(id)}/${action}`, jsonRequest(body));
+const remove = (id) => api(at(id), { method: "DELETE" });
+
+/** Whether a request failed on its way, so that the same may work in a while. */
+const isAway = (e) => !(e instanceof SessionRequiredError) && (!e.status || e.status === 408 || e.status === 429 || e.status >= 500);
 
 /** A step as a reply shows it. Pages lead to the source they became. */
 const stepOf = (sources) => ({ kind, text, url, error }) => {
@@ -59,12 +63,13 @@ function cardOf({ id, stop, look }) {
   card.addEventListener("submit", (e) => e.preventDefault());
   const problem = make("p", "text-sm font-semibold text-danger empty:hidden");
   problem.setAttribute("role", "alert");
-  let phase, tick;
+  let phase, tick, busy, away;
 
-  /** Sends what a button says, with the buttons off until it is answered. */
+  /** Sends what a button says, once. The buttons aren't disabled meanwhile: the one with the focus would lose it. */
   const act = async (action, body) => {
-    const buttons = [...card.querySelectorAll("button")];
-    for (const b of buttons) b.disabled = true;
+    if (busy) return;
+    busy = true;
+    card.setAttribute("aria-busy", "true");
     problem.textContent = "";
     try {
       await post(id(), action, body);
@@ -72,23 +77,32 @@ function cardOf({ id, stop, look }) {
     } catch (e) {
       problem.textContent = e.message;
     } finally {
-      for (const b of buttons) b.disabled = false;
+      busy = false;
+      card.removeAttribute("aria-busy");
     }
   };
   const show = (name, ...content) => {
     const had = card.contains(document.activeElement);
     phase = name;
     clearInterval(tick);
+    problem.textContent = "";
     card.replaceChildren(...content, problem);
     if (had) focusLog();
   };
-  const stopButton = (label) => {
-    const b = button("btn btn-quiet", label);
-    b.addEventListener("click", stop);
+  const does = (label, act, style = "quiet") => {
+    const b = button(`btn btn-${style}`, label);
+    b.addEventListener("click", act);
     return b;
   };
 
-  const planning = () => show("planning", make("p", "font-semibold", "Making a plan…"), make("div", "flex", stopButton("Cancel")));
+  /** Ends the work and keeps what was found, which the card then offers. What holds nothing yet is called off. */
+  const halt = () => {
+    if (phase === "going") return act("stop");
+    if (phase === "ended") card.querySelector("button").focus();
+    else stop();
+  };
+
+  const planning = () => show("planning", make("p", "font-semibold", "Making a plan…"), make("div", "flex", does("Cancel", stop)));
 
   const planned = ({ parts, first_searches: first, most }) => {
     const list = make("ol", "grid gap-2");
@@ -141,7 +155,7 @@ function cardOf({ id, stop, look }) {
     show("planned",
       make("div", "grid gap-1", make("p", "font-semibold", "This is what it will look into"),
         make("p", "text-sm text-muted", `Change what you like. It then searches the web by itself, up to ${most.searches} times, and reads up to ${most.pages} pages. What it finds decides what it searches for next, without asking you again.`)),
-      list, make("div", "flex flex-wrap gap-2", start, add, stopButton("Cancel")));
+      list, make("div", "flex flex-wrap gap-2", start, add, does("Cancel", stop)));
   };
 
   let now, facts, steps, all, finish, since;
@@ -154,7 +168,7 @@ function cardOf({ id, stop, look }) {
     finish.addEventListener("click", () => act("finish"));
     show("going", make("div", "grid gap-1", now, facts), all,
       make("p", "text-sm text-muted", "This can take 20 minutes or more. You can leave this page or use another chat: it goes on, and the report comes here."),
-      make("div", "flex flex-wrap gap-2", finish, stopButton("Stop")));
+      make("div", "flex flex-wrap gap-2", finish, does("Stop", halt)));
     tick = setInterval(paintFacts, 1000);
   };
   let latest;
@@ -180,17 +194,21 @@ function cardOf({ id, stop, look }) {
   };
 
   const ended = ({ error, pages }) => {
-    const write = button("btn btn-primary", "Write up what was found");
-    write.addEventListener("click", () => act("finish"));
-    show("ended", make("p", "wrap-anywhere", `${error || "This research was stopped."} It had read ${count(pages, "page")}.`), make("div", "flex flex-wrap gap-2", write, stopButton("Leave it")));
+    show("ended", make("p", "wrap-anywhere", `${error || "This research was stopped."} It had read ${count(pages, "page")}.`),
+      make("div", "flex flex-wrap gap-2", does("Write up what was found", () => act("finish"), "primary"), does("Delete it", stop)));
   };
 
   return {
     card,
     close: () => clearInterval(tick),
-    unreachable: () => (problem.textContent = "LocalBase can’t be reached. Trying again…"),
+    halt,
+    /** Says once that LocalBase can't be reached, and takes it back. */
+    reached(yes) {
+      if (yes === !away) return;
+      away = !yes;
+      problem.textContent = yes ? "" : "LocalBase can’t be reached. Trying again…";
+    },
     paint(r) {
-      problem.textContent = "";
       if (["looking", "writing"].includes(r.status)) return progress(r);
       if (r.status === "planning") return phase !== "planning" && planning();
       if (r.status === "planned") return phase !== "planned" && planned(r);
@@ -205,11 +223,15 @@ const says = { planned: "The plan is ready. Look it over and start.", looking: "
 
 /**
  * Follows a research into a reply until its report is there. `changed` draws the reply and `save` keeps its chat.
- * Being stopped also ends and deletes it on the gateway.
+ * The gateway's copy goes only when the person deletes it, or when it ended with nothing to write up. Once the chat
+ * is kept the copy is marked as delivered, and stays its day for another tab or device. When this page may not ask
+ * any more, such as after a session ended, `away` says that the reply is still to come.
  */
-async function follow({ answer, controller: { signal }, stop, begin, changed, save, announce }) {
+async function follow({ answer, controller, stop, begin, changed, save, announce }) {
+  const { signal } = controller;
   const step = { kind: "research", state: "asking", text: "" };
-  let id = answer.research, version = "", status, wake = () => {}, ui;
+  let id = answer.research, version = "", status, over, wake = () => {}, ui;
+  delete answer.away;
   const { web: before } = answer;
   Object.assign(answer, { web: { steps: [step], sources: [] }, pendingText: "" });
   // Rejects with a stop, and is never answered.
@@ -218,6 +240,7 @@ async function follow({ answer, controller: { signal }, stop, begin, changed, sa
     return ui.card;
   });
   stopped.catch(() => {});
+  controller.halt = ui.halt; // for the message box's Stop
   ui.paint({ status: "planning" });
   changed();
   try {
@@ -230,11 +253,12 @@ async function follow({ answer, controller: { signal }, stop, begin, changed, sa
     for (;;) {
       let r;
       try {
-        const response = await api(`${ROOT}/${id}?after=${version}`, { signal });
+        const response = await api(`${at(id)}?after=${version}`, { signal });
         r = response.status === 204 ? undefined : await response.json();
+        ui.reached(true);
       } catch (e) {
-        if (signal.aborted || e.status || e instanceof SessionRequiredError) throw e;
-        ui.unreachable();
+        if (signal.aborted || !isAway(e)) throw e;
+        ui.reached(false);
       }
       if (r) {
         version = r.version;
@@ -245,22 +269,29 @@ async function follow({ answer, controller: { signal }, stop, begin, changed, sa
           answer.web = { steps: r.steps.map(stepOf(r.sources)), sources: r.sources.map(({ n, url, title }) => ({ n, url, title, read: true })) };
           break;
         }
-        if (["failed", "stopped"].includes(status) && !r.can_write) throw new Error(r.error || "This research was stopped.");
+        if (["failed", "stopped"].includes(status) && !r.can_write) {
+          if (!r.error) stop(); // as the person asked
+          signal.throwIfAborted();
+          over = true;
+          throw new Error(r.error);
+        }
         ui.paint(r);
       }
       await Promise.race([pause(signal), new Promise((resolve) => (wake = resolve))]);
     }
-    await save();
-    remove(id).catch(() => {}); // it goes by itself in a day
+    // A chat that couldn't be kept goes with this page, and then the report is offered again.
+    if (await save()) post(id, "delivered").catch(() => {});
   } catch (e) {
     answer.web = before;
     if (e.status === 404 && id) {
       if (answer.text) return; // it was here already
       throw new Error("This research isn’t on this LocalBase any more. It keeps one for a day.");
     }
-    if (id && !(e instanceof SessionRequiredError)) remove(id).catch(() => {});
+    if (id && (over || signal.aborted)) remove(id).catch(() => {});
+    else if (id) answer.away = true;
     throw e;
   } finally {
+    delete controller.halt;
     ui.close();
   }
 }
@@ -305,9 +336,9 @@ const statusLine = { planned: "has a plan that waits for you", done: "is finishe
 /** Offers what this person's research holds that no chat here does, such as after closing the tab of a chat that wasn't kept. */
 export async function offer({ chats, fresh, add, warn, uuid }) {
   const { data } = await (await api(ROOT)).json();
-  const here = new Set(chats().flatMap((c) => c.all.map((m) => m.research)));
-  for (const { id, question: asked, status } of data) {
-    if (here.has(id)) continue;
+  const here = new Set(chats().flatMap((c) => c.all.filter((m) => m.text || m.arriving !== undefined).map((m) => m.research)));
+  for (const { id, question: asked, status, delivered } of data) {
+    if (delivered || here.has(id)) continue;
     const card = warn(`Your research “${asked.length > 120 ? `${asked.slice(0, 119)}…` : asked}” ${statusLine[status] ?? "is still going"}. Its chat isn’t on this page.`, "Not now");
     const open = button("btn btn-primary", "Open it as a new chat");
     open.addEventListener("click", () => {

@@ -12,7 +12,9 @@ const press = (tab: Tab, text: string) => tab.evaluate(`${button(text)}.click()`
 const cardSays = (tab: Tab, text: string, ms = 20_000) =>
   tab.until(`the card to say ${text}`, `!!${CARD}?.textContent.includes(${JSON.stringify(text)})`, ms)
 const QUESTIONS = `[...${CARD}.querySelectorAll("ol textarea")]`
-const HELD = `fetch("/app/api/_localbase/research", { headers: { "x-localbase-ui": "1" } }).then((r) => r.json()).then((b) => b.data.length)`
+/** How many the gateway holds that no chat has the report of. */
+const NOTICE = `document.querySelector("[data-research-next]")`
+const HELD = `fetch("/app/api/_localbase/research", { headers: { "x-localbase-ui": "1" } }).then((r) => r.json()).then((b) => b.data.filter((r) => !r.delivered).length)`
 
 /** Asks for research from the globe's sheet, in a new chat. */
 const ask = async (tab: Tab, question: string) => {
@@ -21,6 +23,10 @@ const ask = async (tab: Tab, question: string) => {
   await tab.until("the sheet", `!!document.querySelector("dialog[open]")`)
   await tab.evaluate(`${button("Research my next message", `document.querySelector("dialog[open]")`)}.click()`)
   await tab.until("the notice", `!!document.querySelector("[data-research-next]")`)
+  need(
+    await tab.evaluate(`${NOTICE}.textContent.includes("not attached files")`),
+    "nothing says that attached files aren't read"
+  )
   await sendMessage(tab, question)
   await cardSays(tab, "This is what it will look into")
   need(!(await tab.evaluate(`!!document.querySelector("[data-research-next]")`)), "the notice stayed after the message")
@@ -99,15 +105,28 @@ export const RESEARCH_JOURNEYS: ReadonlyArray<Journey> = [
     name: "a research can be finished early, stopped, and called off at its plan",
     run: async ({ tab }) => {
       await ask(tab, "fake:pause 2500 Finish early?")
+      await tab.evaluate(`${button("Start research")}.focus()`)
       await press(tab, "Start research")
+      need(
+        await tab.evaluate(`document.activeElement !== document.body`),
+        "the button lost the focus when it was pressed"
+      )
+      await cardSays(tab, "Finish now")
+      need(
+        await tab.evaluate(`document.activeElement === document.querySelector("#chat-log")`),
+        "the focus is lost after the start"
+      )
       await tab.until("something to write up", `${button("Finish now")}?.disabled === false`, 30_000)
       await press(tab, "Finish now")
       await reportHere(tab)
 
       await ask(tab, "fake:pause 2500 Stop it?")
       await press(tab, "Start research")
-      await cardSays(tab, "Reading pages")
-      await press(tab, "Stop")
+      await tab.until("something to write up", `${button("Finish now")}?.disabled === false`, 30_000)
+      await tab.evaluate(click("[data-stop]"))
+      await cardSays(tab, "Write up what was found")
+      await inEachTheme(tab, "research-stopped")
+      await press(tab, "Delete it")
       await tab.until("it to stop", `!(${IS_SENDING}) && !${CARD}`)
       need(
         await tab.evaluate(`${LAST}.textContent.includes("Interrupted")`),
@@ -118,6 +137,48 @@ export const RESEARCH_JOURNEYS: ReadonlyArray<Journey> = [
       await press(tab, "Cancel")
       await tab.until("it to stop", `!(${IS_SENDING}) && !${CARD}`)
       await tab.until("the gateway to let go of them", `${HELD}.then((n) => n === 0)`)
+
+      // A question that is edited is still one to research, unless the person takes that back.
+      const edit = `[...document.querySelectorAll("[aria-label='Edit your message']")].at(-1).click()`
+      await tab.evaluate(edit)
+      await tab.until("the notice while it is edited", `!!${NOTICE}`)
+      await tab.evaluate(click("[data-cancel-edit]"))
+      await tab.until("the notice to go with the edit", `!${NOTICE}`)
+      await tab.evaluate(edit)
+      await tab.until("the notice while it is edited", `!!${NOTICE}`)
+      await sendMessage(tab, "Call it off again?")
+      await cardSays(tab, "This is what it will look into")
+      need(await tab.evaluate(`!${NOTICE}`), "the notice stayed after the edited question")
+      await press(tab, "Cancel")
+      await tab.until("it to stop", `!(${IS_SENDING}) && !${CARD}`)
+      await tab.evaluate(edit)
+      await tab.until("the notice while it is edited", `!!${NOTICE}`)
+      await tab.evaluate(`${button("Cancel", NOTICE)}.click()`)
+      await sendMessage(tab, "fake:reply An ordinary answer.")
+      await ended(tab, "An ordinary answer.")
+    }
+  },
+  {
+    name: "a research outlasts a session that ends, and the same reply goes on after",
+    run: async ({ tab }) => {
+      await ask(tab, "fake:pause 2500 Signed out?")
+      await press(tab, "Start research")
+      await cardSays(tab, "Reading pages")
+      const chat: string = await tab.evaluate("location.pathname + location.search")
+      await tab.evaluate(`(() => {
+        const ask = window.fetch;
+        window.fetch = (path, init) => String(path).includes("/research/") ? Promise.resolve(Response.json({}, { status: 401 })) : ask(path, init);
+      })()`)
+      await tab.until(
+        "the session to end",
+        `document.querySelector("[data-error-box]").textContent.includes("Your session ended")`
+      )
+      await tab.open(chat)
+      await reportHere(tab)
+      need(
+        (await tab.evaluate(`document.querySelectorAll("[data-messages] article").length`)) === 2,
+        "the report came as another reply"
+      )
     }
   },
   {

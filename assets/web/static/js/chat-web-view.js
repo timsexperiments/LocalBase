@@ -118,7 +118,7 @@ export function armed(chat, changed) {
     document.querySelector("#chat-input").focus();
   });
   notice?.remove();
-  notice = make("p", "composer-editing", make("span", "", "Your next message starts a research. You see its plan first."), " ", cancel);
+  notice = make("p", "composer-editing", make("span", "", "Your next message starts a research. You see its plan first. It takes only the words, not attached files."), " ", cancel);
   notice.dataset.researchNext = "";
   document.querySelector(".composer-box").before(notice);
 }
