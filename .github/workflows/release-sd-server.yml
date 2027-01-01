@@ -12,6 +12,7 @@ on:
       - scripts/runtimes/sd-release.test.ts
       - scripts/runtimes/sd-release/**
       - scripts/runtimes/sd-patches/**
+      - scripts/runtimes/sd-licenses/**
       - .github/workflows/sync-sd-server-manifest.yml
       - src/runtime/video.ts
       - test/runtime/video.test.ts
@@ -68,6 +69,8 @@ jobs:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
       - name: Build verified patched source for the oldest supported Linux
+        env:
+          DOCKER_RUN_OPTIONS: --env RUNTIME_TAG
         run: scripts/runtimes/linux/run.sh build bun run scripts/runtimes/build-sd-server.ts
       - name: Verify Vulkan configuration
         run: |
@@ -88,12 +91,15 @@ jobs:
           bun test test/runtime/video.test.ts -t '^sd-server accepts the video arguments$'
       - name: Package and qualify canonical archive
         run: |
+          grep -Fq "/tree/${RUNTIME_TAG:-main}/" build-sd-server/LICENSE.borrowed-code.txt
           cp build-sd-server/SOURCE.sd-server.json SOURCE.sd-server.json
           tar -czf sd-server-linux-x64.tar.gz -C build-sd-server \
             sd-server SOURCE.sd-server.json \
             LICENSE.darts-clone.txt LICENSE.ggml.txt LICENSE.libwebm.txt \
             LICENSE.libwebp.txt LICENSE.nlohmann-json.txt LICENSE.oniguruma.txt \
-            LICENSE.stable-diffusion.cpp.txt LICENSE.utf8proc.txt
+            LICENSE.stable-diffusion.cpp.txt LICENSE.utf8proc.txt \
+            LICENSE.borrowed-code.txt LICENSE.AGPL-3.0.txt LICENSE.GPL-3.0.txt \
+            LICENSE.Apache-2.0.txt
           mkdir -p "$RUNNER_TEMP/sd-linux-x64"
           bun run scripts/runtimes/sd-release.ts qualify-archive \
             --target linux-x64 --archive sd-server-linux-x64.tar.gz \
@@ -150,11 +156,14 @@ jobs:
       - name: Package canonical archive
         run: |
           cd build-sd-server
+          grep -Fq "/tree/${RUNTIME_TAG:-main}/" LICENSE.borrowed-code.txt
           zip -j ../sd-server-macos-arm64.zip \
             sd-server SOURCE.sd-server.json \
             LICENSE.darts-clone.txt LICENSE.ggml.txt LICENSE.libwebm.txt \
             LICENSE.libwebp.txt LICENSE.nlohmann-json.txt LICENSE.oniguruma.txt \
-            LICENSE.stable-diffusion.cpp.txt LICENSE.utf8proc.txt
+            LICENSE.stable-diffusion.cpp.txt LICENSE.utf8proc.txt \
+            LICENSE.borrowed-code.txt LICENSE.AGPL-3.0.txt LICENSE.GPL-3.0.txt \
+            LICENSE.Apache-2.0.txt
       - name: Qualify canonical archive
         if: github.event_name != 'workflow_dispatch'
         run: |

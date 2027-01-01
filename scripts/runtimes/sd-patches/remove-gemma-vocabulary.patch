@@ -1,0 +1,80 @@
+diff --git a/src/conditioning/conditioner.hpp b/src/conditioning/conditioner.hpp
+index 0566f93..b44bd62 100644
+--- a/src/conditioning/conditioner.hpp
++++ b/src/conditioning/conditioner.hpp
+@@ -3204,7 +3204,8 @@ struct LTXAVEmbedder : public Conditioner {
+                                                weight_manager);
+         tokenizer = tokenizers.create(TokenizerConfig::MAIN, llm->config.vocab_size, 0, true);
+         if (!tokenizer) {
+-            tokenizer = std::make_shared<GemmaTokenizer>();
++            // LocalBase builds sd-server without Gemma's vocabulary, because of the Gemma Terms of Use.
++            throw std::runtime_error("LTX requires an external Gemma tokenizer.json; pass --tokenizer FILE or set sd_ctx_params_t::tokenizer");
+         }
+         dual_projection = tensor_storage_map.find(projector_prefix + ".video_aggregate_embed.weight") != tensor_storage_map.end();
+         projector       = std::make_shared<LTXAVTextProjectionRunner>(backend,
+diff --git a/src/model/te/llm.hpp b/src/model/te/llm.hpp
+index 03deb61..86c8891 100644
+--- a/src/model/te/llm.hpp
++++ b/src/model/te/llm.hpp
+@@ -31,7 +31,6 @@
+ #include "model_loader.h"
+ #include "model_manager.h"
+ #include "tokenizers/bpe_tokenizer.h"
+-#include "tokenizers/gemma_tokenizer.h"
+ #include "tokenizers/mistral_tokenizer.h"
+ #include "tokenizers/qwen2_tokenizer.h"
+ #include "tokenizers/tokenizer_config.h"
+diff --git a/src/tokenizers/gemma_tokenizer.cpp b/src/tokenizers/gemma_tokenizer.cpp
+index 9c32ede..238c672 100644
+--- a/src/tokenizers/gemma_tokenizer.cpp
++++ b/src/tokenizers/gemma_tokenizer.cpp
+@@ -1,3 +1,4 @@
++#if 0  // Not built: see LTXAVEmbedder in src/conditioning/conditioner.hpp.
+ #include "gemma_tokenizer.h"
+ 
+ #include "core/util.h"
+@@ -189,3 +190,5 @@ GemmaTokenizer::GemmaTokenizer(const std::string& merges_utf8_str, const std::st
+         load_from_merges(load_gemma_merges(), load_gemma_vocab_json());
+     }
+ }
++
++#endif
+diff --git a/src/tokenizers/vocab/vocab.cpp b/src/tokenizers/vocab/vocab.cpp
+index 49d4493..eeb5c8e 100644
+--- a/src/tokenizers/vocab/vocab.cpp
++++ b/src/tokenizers/vocab/vocab.cpp
+@@ -1,7 +1,5 @@
+ #include "vocab.h"
+ #include "clip_merges.hpp"
+-#include "gemma_merges.hpp"
+-#include "gemma_vocab.hpp"
+ #include "mistral_merges.hpp"
+ #include "mistral_vocab.hpp"
+ #include "qwen_merges.hpp"
+@@ -37,13 +35,3 @@ std::string load_umt5_tokenizer_json() {
+     std::string json_str(reinterpret_cast<const char*>(umt5_tokenizer_json_str), sizeof(umt5_tokenizer_json_str));
+     return json_str;
+ }
+-
+-std::string load_gemma_merges() {
+-    std::string merges_utf8_str(reinterpret_cast<const char*>(gemma_merges_utf8_c_str), sizeof(gemma_merges_utf8_c_str));
+-    return merges_utf8_str;
+-}
+-
+-std::string load_gemma_vocab_json() {
+-    std::string json_str(reinterpret_cast<const char*>(gemma_vocab_json_utf8_c_str), sizeof(gemma_vocab_json_utf8_c_str));
+-    return json_str;
+-}
+diff --git a/src/tokenizers/vocab/vocab.h b/src/tokenizers/vocab/vocab.h
+index d42ce3d..de7a764 100644
+--- a/src/tokenizers/vocab/vocab.h
++++ b/src/tokenizers/vocab/vocab.h
+@@ -9,7 +9,5 @@ std::string load_mistral_merges();
+ std::string load_mistral_vocab_json();
+ std::string load_t5_tokenizer_json();
+ std::string load_umt5_tokenizer_json();
+-std::string load_gemma_merges();
+-std::string load_gemma_vocab_json();
+ 
+ #endif  // __SD_TOKENIZERS_VOCAB_VOCAB_H__
+\ No newline at end of file

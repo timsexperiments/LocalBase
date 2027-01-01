@@ -12,6 +12,10 @@ export const sdTargetSchema = z.enum(["linux-x64", "macos-arm64"])
 export type SdTarget = z.infer<typeof sdTargetSchema>
 
 const licenseFiles = [
+  "LICENSE.AGPL-3.0.txt",
+  "LICENSE.Apache-2.0.txt",
+  "LICENSE.GPL-3.0.txt",
+  "LICENSE.borrowed-code.txt",
   "LICENSE.darts-clone.txt",
   "LICENSE.ggml.txt",
   "LICENSE.libwebm.txt",
@@ -67,6 +71,14 @@ const sourceProvenanceSchema = z
       z.object({
         name: z.literal("require-key.patch"),
         sha256: z.string().regex(/^[a-f0-9]{64}$/)
+      }),
+      z.object({
+        name: z.literal("remove-samplers.patch"),
+        sha256: z.string().regex(/^[a-f0-9]{64}$/)
+      }),
+      z.object({
+        name: z.literal("remove-gemma-vocabulary.patch"),
+        sha256: z.string().regex(/^[a-f0-9]{64}$/)
       })
     ]),
     runtimeRequirements: z
@@ -95,7 +107,7 @@ export function validateSdArchiveEntries(target: SdTarget, entries: ArchiveEntry
   const names = entries.map((entry) => entry.name).sort()
   if (JSON.stringify(names) !== JSON.stringify(expected)) {
     throw new Error(
-      `${target} archive must contain only sd-server, source provenance, and the eight required license files.`
+      `${target} archive must contain only sd-server, source provenance, and the ${licenseFiles.length} required license files.`
     )
   }
   for (const entry of entries) {

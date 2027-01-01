@@ -37,7 +37,9 @@ const provenance = JSON.stringify({
     { name: "inline-wav-audio.patch", sha256: "a".repeat(64) },
     { name: "require-gpu-pci.patch", sha256: "b".repeat(64) },
     { name: "precompiled-metal-library.patch", sha256: "c".repeat(64) },
-    { name: "require-key.patch", sha256: "d".repeat(64) }
+    { name: "require-key.patch", sha256: "d".repeat(64) },
+    { name: "remove-samplers.patch", sha256: "e".repeat(64) },
+    { name: "remove-gemma-vocabulary.patch", sha256: "f".repeat(64) }
   ],
   runtimeRequirements
 })
@@ -45,6 +47,10 @@ const provenance = JSON.stringify({
 const packagedFiles = {
   "sd-server": runtimeBinary("linux-x64"),
   "SOURCE.sd-server.json": provenance,
+  "LICENSE.AGPL-3.0.txt": "license",
+  "LICENSE.Apache-2.0.txt": "license",
+  "LICENSE.GPL-3.0.txt": "license",
+  "LICENSE.borrowed-code.txt": "license",
   "LICENSE.darts-clone.txt": "license",
   "LICENSE.ggml.txt": "license",
   "LICENSE.libwebm.txt": "license",
@@ -62,8 +68,10 @@ const validate = (files: Record<string, Uint8Array | string>) =>
 
 test("an archive holds the binary, its provenance and every license", () => {
   expect<Uint8Array>(validate(packagedFiles)).toEqual(runtimeBinary("linux-x64"))
-  const { "LICENSE.utf8proc.txt": _, ...unlicensed } = packagedFiles
-  expect(() => validate(unlicensed)).toThrow("eight required license files")
+  for (const name of Object.keys(packagedFiles).filter((file) => file.startsWith("LICENSE."))) {
+    const unlicensed = Object.fromEntries(Object.entries(packagedFiles).filter(([file]) => file !== name))
+    expect(() => validate(unlicensed), name).toThrow("12 required license files")
+  }
   const otherRevision = provenance.replace("07a85c74", "00000000")
   expect(() => validate({ ...packagedFiles, "SOURCE.sd-server.json": otherRevision })).toThrow("source provenance")
 })

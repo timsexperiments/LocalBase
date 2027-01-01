@@ -1,0 +1,296 @@
+sd-server as a whole is under the GNU Affero General Public License, version 3, in
+LICENSE.AGPL-3.0.txt. The parts under GPL-3.0 stay under GPL-3.0, and the other parts
+under the licenses named here and in the other license files.
+
+SOURCE.sd-server.json names the source sd-server was built from, and the patches,
+which are in
+https://github.com/timsexperiments/LocalBase/tree/RUNTIME_TAG/scripts/runtimes/sd-patches
+
+These are the code and data in sd-server that come from other projects, besides those
+with a license file of their own. Some are named only in the source files or in the
+pull requests of stable-diffusion.cpp.
+
+Under the MIT license below:
+
+- cpp-httplib, https://github.com/yhirose/cpp-httplib
+  Copyright (c) 2025 Yuji Hirose. All rights reserved.
+- Flexible and Economical UTF-8 Decoder, in JSON for Modern C++
+  Copyright (c) 2008-2009 Bjoern Hoehrmann <bjoern@hoehrmann.de>
+- Grisu2, in JSON for Modern C++
+  Copyright (c) 2009 Florian Loitsch
+- YaRN, https://github.com/jquesnelle/yarn
+  Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng
+- Arm Optimized Routines, https://github.com/ARM-software/optimized-routines
+  Copyright (c) 1999-2022, Arm Limited.
+- FP16, https://github.com/Maratyszcza/FP16
+  Copyright (c) 2017 Facebook Inc.
+  Copyright (c) 2017 Georgia Institute of Technology
+  Copyright 2019 Google LLC
+- miniz, https://github.com/richgel999/miniz
+  Copyright 2013-2014 RAD Game Tools and Valve Software
+  Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+  Copyright 2016 Martin Raiber
+  All Rights Reserved.
+- zip, https://github.com/kuba--/zip
+  All Rights Reserved.
+- NumCpp, https://github.com/dpilger26/NumCpp
+  Copyright (C) 2018-2023 David Pilger
+- k-diffusion, https://github.com/crowsonkb/k-diffusion
+  Copyright (c) 2022 Katherine Crowson
+- Latent Diffusion, https://github.com/CompVis/latent-diffusion
+  Copyright (c) 2022 Machine Vision and Learning Group, LMU Munich
+- guided-diffusion, in Latent Diffusion, https://github.com/openai/guided-diffusion
+  Copyright (c) 2021 OpenAI
+- TAESD and TAEHV, https://github.com/madebyollin/taesd and
+  https://github.com/madebyollin/taehv
+  Copyright (c) 2023 Ollin Boer Bohan
+  Copyright (c) 2025 Ollin Boer Bohan
+- Spectrum, https://github.com/hanjq17/Spectrum
+  Copyright (c) 2026 Jiaqi Han
+- BigVGAN, in the audio decoders of LTX and MiniMax-H3, https://github.com/NVIDIA/BigVGAN
+  Copyright (c) 2024 NVIDIA CORPORATION.
+- HiFi-GAN, in BigVGAN, https://github.com/jik876/hifi-gan
+  Copyright (c) 2020 Jungil Kong
+- Snake, in BigVGAN, https://github.com/EdwardDixon/snake
+  Copyright (c) 2020 Edward Dixon
+- Descript Audio Codec, in the audio encoder of MiniMax-H3,
+  https://github.com/descriptinc/descript-audio-codec
+  Copyright (c) 2023-present, Descript
+- HiDream-O1-Image, https://github.com/HiDream-ai/HiDream-O1-Image
+  Copyright (c) 2026 HiDream.ai
+- Lens, https://github.com/microsoft/Lens
+  Copyright (c) 2026 Microsoft
+- Mage, https://github.com/microsoft/Mage
+  Copyright (c) 2026 Microsoft
+- MiniT2I, https://github.com/Hope7Happiness/minit2i-torch
+  Copyright (c) 2026 MiniT2I contributors
+- SeFi-Image, https://github.com/jmliu206/SeFi-Image
+  Copyright (c) 2026 SeFi-Image Authors
+- Gradient estimation sampler,
+  https://github.com/ToyotaResearchInstitute/gradient-estimation-sampler
+  Copyright (c) 2023 Toyota Research Institute.
+- Stable Diffusion 3.5, https://github.com/Stability-AI/sd3.5
+  Copyright © 2024 Stability AI
+- The vocabulary of CLIP, https://github.com/openai/CLIP
+  Copyright (c) 2021 OpenAI
+- Vulkan-Headers and Vulkan-Hpp, in the Linux engine,
+  https://github.com/KhronosGroup/Vulkan-Headers
+  Copyright 2015-2024 The Khronos Group Inc.
+
+Under GPL-3.0, in LICENSE.GPL-3.0.txt:
+
+- The er_sde and res_multistep samplers, the ancestral Euler and DPM++ 2S samplers
+  for flow models, EasyCache and the UCache built on it, and the Anima, MiniMax-H3
+  and ControlNet models, which follow ComfyUI,
+  https://github.com/Comfy-Org/ComfyUI
+
+Under AGPL-3.0, in LICENSE.AGPL-3.0.txt:
+
+- Random numbers and prompt weights from Stable Diffusion web UI,
+  https://github.com/AUTOMATIC1111/stable-diffusion-webui
+  Copyright (c) 2023 AUTOMATIC1111
+
+Under Apache-2.0, in LICENSE.Apache-2.0.txt:
+
+- SentencePiece, https://github.com/google/sentencepiece
+- Schedulers and samplers from
+  https://github.com/ideogram-oss/ideogram4
+  https://github.com/zju-pi/diff-sampler
+  https://github.com/black-forest-labs/flux
+  https://github.com/black-forest-labs/flux2
+- Model code, tensor names and caching that follow
+  https://github.com/huggingface/diffusers
+  https://github.com/huggingface/transformers
+  https://github.com/huggingface/tokenizers
+  https://github.com/Alpha-VLLM/Lumina-Image-2.0
+  https://github.com/XPixelGroup/BasicSR
+  https://github.com/vipshop/cache-dit
+  https://github.com/ToTheBeginning/PuLID
+  https://github.com/nv-tlabs/PiD
+  https://github.com/OpenSenseNova/SenseNova-U1
+  https://github.com/junjun3518/alias-free-torch (in BigVGAN)
+  https://huggingface.co/MiniMaxAI/MiniMax-H3 (its audio and video VAE files)
+  https://github.com/Lightricks/LTX-2
+  https://github.com/Wan-Video/Wan2.2
+  https://github.com/QwenLM/Qwen-Image
+  https://github.com/krea-ai/krea-2
+  https://github.com/boogu-project/Boogu-Image
+  https://github.com/baidu/ERNIE-Image
+  https://github.com/Robbyant/lingbot-video
+  https://github.com/guoyww/AnimateDiff
+  https://github.com/tencent-ailab/IP-Adapter
+  https://github.com/TencentARC/PhotoMaker
+- The vocabularies of T5 and umT5 (Google), Qwen (Alibaba Cloud) and Mistral
+  (Mistral AI)
+
+Made freely available by its author:
+
+- The algorithm for the normal quantile function of the logit_normal scheduler, by
+  Peter J. Acklam
+
+--------------------------------------------------------------------------------
+MIT license
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+SPIRV-Headers, in the Linux engine, https://github.com/KhronosGroup/SPIRV-Headers
+
+Copyright (c) 2014-2024 The Khronos Group Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and/or associated documentation files (the "Materials"),
+to deal in the Materials without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Materials, and to permit persons to whom the
+Materials are furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Materials.
+
+MODIFICATIONS TO THIS FILE MAY MEAN IT NO LONGER ACCURATELY REFLECTS KHRONOS
+STANDARDS. THE UNMODIFIED, NORMATIVE VERSIONS OF KHRONOS SPECIFICATIONS AND
+HEADER INFORMATION ARE LOCATED AT https://www.khronos.org/registry/
+
+THE MATERIALS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM,OUT OF OR IN CONNECTION WITH THE MATERIALS OR THE USE OR OTHER DEALINGS
+IN THE MATERIALS.
+
+--------------------------------------------------------------------------------
+Real-ESRGAN, in the ESRGAN upscaler, https://github.com/xinntao/Real-ESRGAN
+
+Copyright (c) 2021, Xintao Wang
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--------------------------------------------------------------------------------
+PyTorch's random numbers, https://github.com/pytorch/pytorch
+
+From PyTorch:
+
+Copyright (c) 2016-     Facebook, Inc            (Adam Paszke)
+Copyright (c) 2014-     Facebook, Inc            (Soumith Chintala)
+Copyright (c) 2011-2014 Idiap Research Institute (Ronan Collobert)
+Copyright (c) 2012-2014 Deepmind Technologies    (Koray Kavukcuoglu)
+Copyright (c) 2011-2012 NEC Laboratories America (Koray Kavukcuoglu)
+Copyright (c) 2011-2013 NYU                      (Clement Farabet)
+Copyright (c) 2006-2010 NEC Laboratories America (Ronan Collobert, Leon Bottou, Iain Melvin, Jason Weston)
+Copyright (c) 2006      Idiap Research Institute (Samy Bengio)
+Copyright (c) 2001-2004 Idiap Research Institute (Ronan Collobert, Samy Bengio, Johnny Mariethoz)
+
+From Caffe2:
+
+Copyright (c) 2016-present, Facebook Inc. All rights reserved.
+
+All contributions by Facebook:
+Copyright (c) 2016 Facebook Inc.
+
+All contributions by Google:
+Copyright (c) 2015 Google Inc.
+All rights reserved.
+
+All contributions by Yangqing Jia:
+Copyright (c) 2015 Yangqing Jia
+All rights reserved.
+
+All contributions by Kakao Brain:
+Copyright 2019-2020 Kakao Brain
+
+All contributions by Cruise LLC:
+Copyright (c) 2022 Cruise LLC.
+All rights reserved.
+
+All contributions by Tri Dao:
+Copyright (c) 2024 Tri Dao.
+All rights reserved.
+
+All contributions by Arm:
+Copyright (c) 2021, 2023-2025 Arm Limited and/or its affiliates
+
+All contributions from Caffe:
+Copyright(c) 2013, 2014, 2015, the respective contributors
+All rights reserved.
+
+All other contributions:
+Copyright(c) 2015, 2016 the respective contributors
+All rights reserved.
+
+Caffe2 uses a copyright model similar to Caffe: each contributor holds
+copyright over their contributions to Caffe2. The project versioning records
+all such contribution and copyright details. If a contributor wants to further
+mark their specific copyright on a particular contribution, they should
+indicate their copyright solely in the commit message of the change when it is
+committed.
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+3. Neither the names of Facebook, Deepmind Technologies, NYU, NEC Laboratories America
+   and IDIAP Research Institute nor the names of its contributors may be
+   used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
