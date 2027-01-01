@@ -739,11 +739,18 @@ const claiming = (given: {
   quote: string
   claim: string
   title?: string
+  date?: string
   draft?: string
 }) =>
   setup({
     results: (w) => (w === "one" ? [site(1)] : []),
-    web: { [site(1)]: { text: given.text, ...(given.title === undefined ? {} : { title: given.title }) } },
+    web: {
+      [site(1)]: {
+        text: given.text,
+        ...(given.title === undefined ? {} : { title: given.title }),
+        ...(given.date === undefined ? {} : { date: given.date })
+      }
+    },
     answers: {
       plan: () => ({ question: given.question, parts: [{ question: given.question, searches: ["one"] }] }),
       notes: () => ({ notes: [{ claim: given.claim, quote: given.quote, when: "" }], links: [] }),
@@ -845,7 +852,19 @@ const SWAPPED: ReadonlyArray<Claim> = [
     "What is planned for 2026?",
     "«A fund was set up for the work». Nothing more is known.",
     "A fund was set up in 2026."
-  ]
+  ],
+  // A year that nobody asked about.
+  ["How was the fund set up?", "«A fund was set up for the work». It ends in 2030.", "A fund was set up in 2030."],
+  // A capital that makes no name.
+  ["The 27 firms agreed?", "«Most firms agreed to the plan». It has 27 pages.", "The 27 firms agreed to the plan."],
+  ["Over 90 people were hurt?", "«Many people were hurt by it». It had 90 rooms.", "Over 90 people were hurt by it."],
+  ["Was it signed on November 20?", "«It was signed on December 3». It has 20 pages.", "It was signed on November 20."],
+  [
+    "Was it signed on November 20?",
+    "«It was signed on 12 November». It has 20 pages.",
+    "It was signed on November 20."
+  ],
+  ["Did Group 12 agree?", "«Most firms agreed to the plan». It has 12 pages.", "A group 12 strong agreed to the plan."]
 ]
 for (const given of SWAPPED)
   test(`the page's words stand in for a claim that may have swapped them: ${given.join(" | ")}`, async () => {
@@ -887,6 +906,18 @@ for (const given of NAMED)
   test(`a claim may say the name or year its question asks about: ${given.join(" | ")}`, async () => {
     expect((await noted(given)).got).toEqual([given[2]])
   })
+
+test("a claim may say the year of its page's date", async () => {
+  const claim = "A fund was set up in 2025."
+  const quote = "A fund was set up for the work"
+  const given = { question: "How was the fund set up?", text: `${quote}.`, quote, claim }
+  const dated = claiming({ ...given, date: "2025-11-04" })
+  await dated.all()
+  expect(dated.s.notes.map((n) => n.claim)).toEqual([claim])
+  const undated = claiming(given)
+  await undated.all()
+  expect(undated.s.notes.map((n) => n.claim)).toEqual([quote])
+})
 
 test.each(["COP31", "COP 31"])("what a claim has from the question is no source's in the report: %p", async (name) => {
   const t = claiming({

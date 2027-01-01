@@ -125,6 +125,49 @@ const GAS = /^(?:[a-z]{0,2}co2(?:e|eq)?|ch4|n2o|no2|so2|h2o)$/i
 const YEAR = /^(?:19|20)\d\d$/
 /** The word right before a number, as in Windows 11. */
 const BEFORE = new RegExp(String.raw`(?<![${LETTER}\p{M}\p{Nd}])([${LETTER}][${LETTER}\p{M}]{1,19})[ -]$`, "u")
+/** Words that have a capital only for where they stand, or as a month or day, so "The 27" and "May 20" are no names. */
+const COMMON = new Set(
+  [
+    // English
+    "the an all any both each every no some these those this that and or but if than then when while where which who what how",
+    "about above across after against among around as at before behind below between beyond by down during for from in inside into",
+    "near of off on onto out outside over per since through till to toward towards under until up upon via with within without",
+    "almost nearly only just roughly approximately another more most less least fewer",
+    "is are was were be been am do does did has have had can could may might must shall should will would",
+    "get gets got give gives gave go goes went make makes made take takes took let lets say says said see sees saw",
+    "january february march april june july august september october november december",
+    "jan feb mar apr jun jul aug sep sept oct nov dec",
+    "monday tuesday wednesday thursday friday saturday sunday",
+    // German
+    "der die das den dem des ein eine einen einem einer eines alle diese dieser dieses und oder aber wenn als wie wer was wo",
+    "ab an am auf aus bei beim bis durch für gegen hinter im ins mit nach neben ohne seit über um unter vom von vor während zu zum zur zwischen",
+    "etwa fast rund nur mehr weniger ist sind war waren sein hat haben hatte hatten wird werden wurde wurden kann können konnte konnten",
+    "muss müssen soll sollen sollte will wollen gibt gab geht ging macht machte",
+    "januar februar märz mai juni juli oktober dezember mär okt dez",
+    "montag dienstag mittwoch donnerstag freitag samstag sonnabend sonntag",
+    // Dutch
+    "de het een deze dit dat die en of maar als dan wat wie waar hoe",
+    "aan achter bij binnen boven buiten door langs met na naar naast onder op over rond sinds te tegen tijdens tot tussen uit van vanaf voor zonder",
+    "ongeveer bijna slechts meer minder zijn heeft hebben had hadden wordt worden werd werden kan kunnen kon konden moet moeten zal zullen zou zouden",
+    "ga gaat gaan ging geeft gaf maakt maakte doet deed",
+    "januari februari maart mei juni juli augustus oktober mrt",
+    "maandag dinsdag woensdag donderdag vrijdag zaterdag zondag",
+    // French
+    "le la les un une des du ce cet cette ces et ou mais si que qui quand où comment",
+    "à après au aux avant avec chez contre dans de depuis derrière dès devant en entre hors jusque malgré par parmi pendant pour sans sauf selon sous sur vers",
+    "environ presque seulement plus moins est sont était étaient été être ont avait avaient avoir sera seront peut peuvent doit doivent fait font va vont",
+    "janvier février mars avril mai juin juillet août septembre octobre novembre décembre janv févr juil déc",
+    "lundi mardi mercredi jeudi vendredi samedi dimanche",
+    // Spanish
+    "el la los las un una unos unas este esta estos estas ese esa esos esas pero si que quien cuando donde cómo como qué",
+    "al ante bajo con contra de del desde durante en entre hacia hasta mediante para por según sin sobre tras",
+    "casi unos más menos es son era eran fue fueron ser está están ha han había habían hay hubo puede pueden debe deben hace hizo va van",
+    "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre ene abr ago dic",
+    "lunes martes miércoles jueves viernes sábado domingo"
+  ]
+    .join(" ")
+    .split(" ")
+)
 /** Stands for a digit that is no number of its own. */
 const MASK = "\ue002"
 
@@ -137,7 +180,7 @@ interface Figure {
   readonly bare: boolean
   /** The letters before the digits, or the word before a number that has no unit: "cop" for COP31 and for COP 31. */
   readonly stem?: string
-  /** Whether that word has a capital. */
+  /** Whether that word has a capital of its own, as Windows has and "The" hasn't. */
   readonly capital?: boolean
   readonly year?: boolean
   /** Whether the letters are an ordinary word, as in Over-65s. */
@@ -171,13 +214,14 @@ const figuresIn = (given: string): Array<Figure> => {
     const measured = MONEY.test(before.slice(-5)) || UNIT.test(after) || ATTACHED.test(after)
     // "A 12% rise" isn't the A12, and "COP 31 million" isn't COP31.
     const word = measured ? undefined : BEFORE.exec(before)?.[1]
+    const stem = word?.toLowerCase()
     found.push({
       n,
       name: false,
       bare: n.length < 2 && !measured,
       year: !measured && YEAR.test(n),
       at: m.index,
-      ...(word === undefined ? {} : { stem: word.toLowerCase(), capital: /\p{Lu}/u.test(word) })
+      ...(word === undefined || stem === undefined ? {} : { stem, capital: /\p{Lu}/u.test(word) && !COMMON.has(stem) })
     })
   }
   return found.sort((a, b) => a.at - b.at)
