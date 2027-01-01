@@ -150,7 +150,7 @@ export const takeNotes = (
   read: Plain
 ) => {
   const all = parts.map((p) => p.question).join(" ")
-  const { links } = relatedLinks(page, all, MAX_PAGE_LINKS)
+  const links = relatedLinks(page, all, MAX_PAGE_LINKS)
   const maxTokens = 1100
   const listed = links.map((l, i) => `${i + 1}. ${l.words} (${siteOf(l.url)})`).join("\n")
   return askObject(

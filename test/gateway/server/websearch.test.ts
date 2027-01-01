@@ -156,6 +156,22 @@ test("a page comes with its related links, which whoever read it can read too, a
   expect(g.logged()).not.toContain("planted")
 })
 
+test("a page comes with at most 10 links, and one that is mostly links with at most 60", async () => {
+  const g = await newGateway()
+  await setUp(g)
+  const token = await g.key("web:search")
+  const links = Array.from({ length: 70 }, (_, i) => `<p><a href="/crew-${i}">Crew ${i}</a></p>`).join("")
+  const pages: Record<string, string> = { [FOUND]: links }
+  sites(pages)
+  const { results } = (await g.post(QUERY, { query: WORDS }, token)).json
+  const read = async () => (await g.post(PAGE, { ref: results[0].ref, about: "crew" }, token)).json
+  const list = await read()
+  expect([list.list, list.links.length]).toEqual([true, 60])
+  pages[FOUND] = `<p>${"The ferry left late that year. ".repeat(200)}</p>${links}`
+  const text = await read()
+  expect([text.list, text.links.length]).toEqual([false, 10])
+})
+
 test("a search is 1 to 200 characters, on one line", async () => {
   const g = await newGateway()
   const service = searxng()

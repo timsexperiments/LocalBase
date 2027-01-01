@@ -62,7 +62,15 @@ const web = () => {
         const site = new URL(url).hostname
         if (site.startsWith("site3.")) return Effect.fail(webError("web_page_failed", "The site is closed (403)."))
         const text = `On ${site} it is written that ferries float.\nMore.`
-        return Effect.succeed({ url, title: `Page of ${site}`, text, cut: false, links: [], date: "2025-02-01" })
+        return Effect.succeed({
+          url,
+          title: `Page of ${site}`,
+          text,
+          cut: false,
+          links: [],
+          list: false,
+          date: "2025-02-01"
+        })
       })
   }
   return { searched, read, seam }

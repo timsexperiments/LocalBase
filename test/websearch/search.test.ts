@@ -205,6 +205,7 @@ describe("a page of the results", () => {
       text: "Words",
       cut: false,
       links: [],
+      list: false,
       date: ""
     })
     expect(asked).toEqual(["https://a.example/robots.txt", "https://a.example/x"])

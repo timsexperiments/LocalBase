@@ -141,6 +141,7 @@ const setup = (o: Setup = {}) => {
           cut: false,
           text: p.text,
           links: p.links ?? [],
+          list: false,
           date: p.date ?? ""
         }
       })

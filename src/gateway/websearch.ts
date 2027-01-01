@@ -155,13 +155,13 @@ export class WebSearch {
         )
       )
     const page = yield* readPage(url).pipe(Effect.mapError(answered))
-    const { links, list } = relatedLinks(page, start(about, MAX_ABOUT), MAX_LINKS, MAX_LIST)
+    const links = relatedLinks(page, start(about, MAX_ABOUT), MAX_LINKS, MAX_LIST)
     const answer = {
       url: page.url,
       title: page.title,
       text: page.text,
       cut: page.cut,
-      list,
+      list: page.list,
       links: links.map((l) => ({ ...l, ref: this.refs.make(owner, l.url) }))
     }
     return ApiError.json(200, answer, NO_STORE)

@@ -21,6 +21,8 @@ export interface PageLink {
 export interface WholePage extends PageText {
   /** The links in the text, in its order. */
   readonly links: ReadonlyArray<PageLink>
+  /** Whether most of its text is the words of links that lead to other pages. */
+  readonly list: boolean
   /** What the page's links are relative to, if it says so. */
   readonly base: string
   /** The day the page says it was published or changed, as YYYY-MM-DD, or "". */
@@ -160,6 +162,7 @@ const tagEnd = (html: string, from: number): number => {
 const read = (html: string, lower: string, dropped: (name: string) => boolean): WholePage => {
   const out: Array<string> = []
   const links: Array<PageLink> = []
+  let linked = 0
   const dates = new Map<string, string>()
   const dated = (key: string, given: string) => {
     const known = DATED.includes(key) ? day(given) : ""
@@ -177,7 +180,9 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
     if (link === undefined) return
     const { href, from } = link
     const inside = out.slice(from).map((s) => (/^\n+(?:#+ |- )?$/.test(s) ? " " : s))
-    const words = plainLine(decodeEntities(inside.join("")), MAX_LINK_WORDS)
+    const all = plainLine(decodeEntities(inside.join("")), Infinity)
+    if (!href.startsWith("#")) linked += all.length
+    const words = plainLine(all, MAX_LINK_WORDS)
     if (words !== "" && links.length < MAX_LINKS) {
       let before = ""
       for (let i = from - 1; i >= link.line && before.length < MAX_NEAR; i--) before = out[i]!.slice(-MAX_NEAR) + before
@@ -298,10 +303,12 @@ const read = (html: string, lower: string, dropped: (name: string) => boolean): 
   // Several times are those of events or other articles, and don't say which is the page's.
   times.delete("")
   if (times.size === 1) dated("time", [...times][0]!)
+  const text = tidy(decodeEntities(out.join("")))
   return {
     title: plainLine(decodeEntities(title), 300),
-    text: tidy(decodeEntities(out.join(""))),
+    text,
     links,
+    list: linked > text.length / 2,
     base,
     date: dates.get(DATED.find((key) => dates.has(key)) ?? "") ?? ""
   }

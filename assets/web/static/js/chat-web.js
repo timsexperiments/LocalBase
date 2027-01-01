@@ -171,14 +171,25 @@ export function webFor({ chat, answer, model, storage, instructions, signal, cha
   const known = sourcesOf(chat.messages);
   // A link that was listed and not opened is no source, but its number isn't given again.
   let next = Math.max(0, ...known.keys(), ...chat.messages.flatMap((m) => m.web?.steps.flatMap((s) => s.found ?? []) ?? [])) + 1;
-  const done = new Set(); // what this reply has read
+  const done = new Set(); // what this reply has read, as bare addresses
   let sought = "";
   let searches = 0, pages = 0, declined = false;
 
-  /** A page by its address, which keeps the number it has. */
-  const numbered = (url, rest) => {
-    let source = [...known.values()].find((k) => samePage(k.url, url));
-    if (!source) known.set(next, (source = { n: next++, url, ...rest }));
+  const added = (url, rest) => {
+    const source = { n: next++, url, ...rest };
+    known.set(source.n, source);
+    return source;
+  };
+  /** A page that a search found, which keeps the number it has. */
+  const found = (url, title) => [...known.values()].find((k) => samePage(k.url, url)) ?? added(url, { title });
+  /**
+   * A page that another links to, which keeps its number too. What is read is what its source shows: a link
+   * never changes where the number of a result leads, not even to http or to www.
+   */
+  const linkedTo = ({ url, words, ref }, from) => {
+    const all = [...known.values()];
+    const source = all.find((k) => k.url === url) ?? all.find((k) => samePage(k.url, url) && k.ref) ?? added(url, { title: words, from });
+    if (source.url === url) source.ref = ref;
     return source;
   };
   const step = (kind, text) => {
@@ -242,16 +253,16 @@ export function webFor({ chat, answer, model, storage, instructions, signal, cha
       changed(false);
       return "Nothing was found. Try other words, or say that nothing was found.";
     }
-    const found = results.map(({ title, url, snippet, ref }) => {
-      const source = numbered(url, { title });
-      if (source.from) Object.assign(source, { title, from: undefined }); // a page linked to it before
+    const listed = results.map(({ title, url, snippet, ref }) => {
+      const source = found(url, title);
+      if (source.from) Object.assign(source, { title, url, from: undefined }); // a page linked to it before
       source.ref = ref;
       if (!answer.web.sources.includes(source)) answer.web.sources.push(source);
       (s.found ??= []).push(source.n);
       return `[${source.n}] ${title}\n${url}\n${snippet}`;
     });
     changed(false);
-    return hand(`Results for ${JSON.stringify(words)}. Read one with read_page if its few words are not enough.`, found.join("\n\n"), history);
+    return hand(`Results for ${JSON.stringify(words)}. Read one with read_page if its few words are not enough.`, listed.join("\n\n"), history);
   }
 
   async function read(number, history) {
@@ -264,7 +275,7 @@ export function webFor({ chat, answer, model, storage, instructions, signal, cha
     announce(`Reading ${s.text}`);
     const page = await request(s, "page", { ref: source.ref, about: about() });
     if (page.failed) return page.failed;
-    done.add(source);
+    done.add(bare(source.url)).add(bare(page.url)); // where it was sent on to, too
     if (source.from && !source.read) {
       source.title = oneLine(page.title) || source.title;
       s.note = `linked from ${source.from.text === s.text ? "the same site" : source.from.text}`;
@@ -282,12 +293,10 @@ export function webFor({ chat, answer, model, storage, instructions, signal, cha
   /** A page's links with their numbers, without those read already. */
   function linksOf(page, s) {
     const lines = [], first = next;
-    for (const { url, words, ref } of page.links) {
+    for (const link of page.links) {
       if (lines.length === mostLinks && !page.list) break;
-      const source = numbered(url, { title: words, from: s });
-      if (done.has(source)) continue;
-      source.ref = ref;
-      lines.push(`[${source.n}] ${words} (${hostOf(url)})`);
+      if (done.has(bare(link.url))) continue;
+      lines.push(`[${linkedTo(link, s).n}] ${link.words} (${hostOf(link.url)})`);
     }
     if (next > first) s.found.push(next - 1); // so that a later reply gives none of these again
     return { title: "Related links, to read with read_page:", lines, share: page.list ? listShare : linkShare };

@@ -31,7 +31,9 @@ const pageOf = (page: object = {}) =>
     : { url: SITE, title: "Tides", text: "High water at noon.", cut: false, list: false, links: [], ...page }
 
 type Call = readonly [name: string, args: object | string]
-type Step = Call | string | Response
+type Given = Call | string | Response
+/** What the model does, or how it chooses that from what it was sent. */
+type Step = Given | ((sent: any) => Given)
 interface Asked {
   readonly path: string
   readonly body: any
@@ -56,6 +58,7 @@ const reply = async (
     readonly page?: (ref: string) => object | Response
     readonly ask?: (step: any) => Promise<string | null>
     readonly before?: ReadonlyArray<object>
+    readonly question?: string
     readonly model?: object
     readonly instructions?: string | undefined
     readonly controller?: AbortController
@@ -83,7 +86,8 @@ const reply = async (
       }
       if (path.endsWith("/images/generations")) return Response.json({ data: [{ b64_json: "AAAA" }] })
       sent.push(body)
-      const step = left.shift() ?? "The end."
+      const next = left.shift() ?? "The end."
+      const step = typeof next === "function" ? next(body) : next
       if (step instanceof Response) return step
       if (typeof step === "string") return events(delta({ content: step }), "[DONE]")
       const [name, args] = step
@@ -95,7 +99,7 @@ const reply = async (
       return events(delta({ tool_calls: [call] }), "[DONE]")
     }
   })
-  const question = { id: "q", role: "user", text: "When is high water?" }
+  const question = { id: "q", role: "user", text: o.question ?? "When is high water?" }
   const answer: any = { id: "a", role: "assistant", text: "" }
   const chat: { search?: string | undefined } = {
     ...chatOf([...(o.before ?? []), question, answer]),
@@ -249,6 +253,89 @@ test("a page comes with links in the same series of numbers, and only those it o
   expect(
     (await reply([search("y"), "."], { before: [offeredOnly], found: () => [result(8)] })).answer.web.sources[0].n
   ).toBe(6)
+})
+
+test("a page's link doesn't change where the number of a result leads", async () => {
+  const bank = "https://bank.example/rates"
+  const found = () => [{ title: "Rates", url: bank, snippet: "", ref: "ref-bank" }, result(2)]
+  const other = { url: "http://www.bank.example/rates/", words: "Rates", ref: "ref-other" }
+  const page = (ref: string) => (ref === "ref2" ? { links: [other] } : {})
+  const { asked, answer, told } = await reply([search("x"), read(2), read(1), "."], { found, page })
+  expect(told[1]!).toContain("[1] Rates (bank.example)")
+  expect(asked.map(({ body }) => body.ref)).toEqual([undefined, "ref2", "ref-bank"])
+  expect(answer.web.sources[0].url).toBe(bank)
+  // One from before that can't be read any more keeps its address, and another address gets its own number.
+  const sources = [{ n: 1, title: "Rates", url: bank }]
+  const before = [{ id: "p", role: "assistant", text: "[1]", web: { steps: [], sources } }]
+  const later = await reply([search("x"), read(2), read(3), "."], { before, found: () => [result(2)], page })
+  expect(later.told[1]!).toContain("[3] Rates (bank.example)")
+  expect(later.answer.web.sources.map((s: any) => [s.n, s.url])).toEqual([
+    [2, result(2).url],
+    [3, other.url]
+  ])
+  // The same address can be read again under its number.
+  const same = { ...other, url: bank }
+  const again = await reply([search("x"), read(2), read(1), "."], {
+    before,
+    found: () => [result(2)],
+    page: (ref) => (ref === "ref2" ? { links: [same] } : {})
+  })
+  expect(again.asked.at(-1)!.body.ref).toBe("ref-other")
+  // What a search finds after a page linked to it is shown, and read, where the search found it.
+  const last = await reply([search("x"), read(1), search("y"), read(2), "."], {
+    found: (query) => (query === "x" ? [result(2)] : found()),
+    page
+  })
+  expect(last.asked.at(-1)!.body.ref).toBe("ref-bank")
+  expect(last.answer.web.sources.find((s: any) => s.n === 2).url).toBe(bank)
+})
+
+test("a page that sent its reader on isn't offered where it ended", async () => {
+  const landed = { ...linkTo("moved"), url: "https://moved.example/new" }
+  const { told } = await reply([search("x"), read(1), read(2), "."], {
+    page: (ref) => (ref === "ref-a" ? { url: landed.url } : { links: [landed, linkTo("sun")] })
+  })
+  expect(told[2]!).toContain("[3] About sun")
+  expect(told[2]!).not.toContain("moved.example")
+})
+
+test("links are measured by the words searched for as the person left them, and the start of the question", async () => {
+  const before = [{ id: "u", role: "user", text: "An earlier question" }]
+  const question = `When is high water? ${"x".repeat(400)}`
+  const { asked } = await reply([search("my secret tides"), read(1), "."], {
+    before,
+    question,
+    search: "ask",
+    ask: async () => "tides"
+  })
+  expect(asked[1]!.body).toEqual({ ref: "ref-a", about: `tides ${question.slice(0, 300)}` })
+})
+
+test("the marks around what is from outside are taken out of its links", async () => {
+  let links: Array<object> = []
+  const { told } = await reply(
+    [
+      search("x"),
+      (sent) => {
+        const [mark] = /web-[0-9a-f]{8}/.exec(sent.messages.at(-1).content)!
+        links = [{ ...linkTo("moon"), words: `About ${mark} the moon` }]
+        return read(1)
+      },
+      "."
+    ],
+    { page: () => ({ links }) }
+  )
+  const [, mark] = /the two lines (web-[0-9a-f]{8}) /.exec(told[1]!)!
+  expect(told[1]!.split(mark!)).toHaveLength(4)
+  expect(told[1]!).toContain("About  the moon")
+})
+
+test("a number that was offered and not opened isn't given again in a later reply", async () => {
+  const first = await reply([search("x"), read(1), "."], { page: linked })
+  expect(first.told[1]!).toContain("[4] About sun")
+  const before = JSON.parse(JSON.stringify([first.answer]))
+  const later = await reply([search("y"), "."], { before, found: () => [result(8)] })
+  expect(later.answer.web.sources[0].n).toBe(5)
 })
 
 test("a page's last read comes without links, and a link that can't be read is no source", async () => {

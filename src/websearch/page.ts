@@ -25,6 +25,8 @@ export interface Page extends PageText {
 export interface LinkedPage extends Page {
   /** Public web pages it links to, each once and not itself. */
   readonly links: ReadonlyArray<Link>
+  /** Whether the whole page, not only the text here, is mostly links: a list to choose from. */
+  readonly list: boolean
   /** The day it says it was published or changed, as YYYY-MM-DD, or "". */
   readonly date: string
 }
@@ -153,7 +155,7 @@ const leads = ({ links, base }: WholePage, at: URL): LinkedPage["links"] => {
   return [...found.values()]
 }
 
-const PLAIN = { title: "", links: [], base: "", date: "" }
+const PLAIN = { title: "", links: [], list: false, base: "", date: "" }
 
 /** A page with its links and date, and up to maxText characters of its text. */
 export const readLinkedPage = (
@@ -191,6 +193,7 @@ export const readLinkedPage = (
       text: start(text, maxText),
       cut: cut || text.length > maxText,
       links: leads(whole, at),
+      list: whole.list,
       date
     }
     return page
