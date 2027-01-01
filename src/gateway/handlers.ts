@@ -131,6 +131,7 @@ const handlers = (p: Parts): Record<HandlerKey, Route> => {
     researchStart: p.research.start,
     researchFinish: p.research.finish,
     researchStop: p.research.stop,
+    researchDelivered: p.research.delivered,
     accessManagement: keys.accessManagement,
     apiKeys: keys.apiKeys,
     hfToken: keys.hfToken,

@@ -76,7 +76,9 @@ export const Record = Schema.Struct({
   report: text,
   error: text,
   /** The gateway stopped while it went. */
-  interrupted: flag
+  interrupted: flag,
+  /** A chat has the report and has kept it. */
+  delivered: flag
 })
 export type Record = typeof Record.Type
 

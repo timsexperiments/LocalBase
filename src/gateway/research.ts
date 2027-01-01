@@ -313,6 +313,7 @@ export class Research {
       most: { parts: limits.parts, searches: limits.searches, pages: limits.pages },
       report: s.report,
       error: s.error,
+      delivered: s.delivered,
       // What was found can still be written up.
       can_write: (s.status === "stopped" || s.status === "failed") && s.notes.length > 0,
       created_at: s.createdAt,
@@ -517,8 +518,8 @@ export class Research {
       const owner = yield* this.o.owner
       if (method === "GET") {
         const data = this.mine(owner).map((j) => {
-          const { id, version, status, question, created_at, elapsed_ms } = this.view(j)
-          return { id, version, status, question, created_at, elapsed_ms }
+          const { id, version, status, question, delivered, created_at, elapsed_ms } = this.view(j)
+          return { id, version, status, question, delivered, created_at, elapsed_ms }
         })
         return ApiError.json(200, { object: "list", data }, NO_STORE)
       }
@@ -539,7 +540,10 @@ export class Research {
       const [...others] = this.mine(owner)
       // A plan nobody started is replaced by the next.
       for (const j of others.filter((j) => j.state.status === "planned")) this.drop(j)
-      for (const j of others.filter((j) => j.state.status !== "planned").slice(KEPT_PER_OWNER - 1)) this.drop(j)
+      // Then those go that a chat has, before any that nobody has read.
+      const over = others.filter((j) => j.state.status !== "planned")
+      const [read, unread] = [over.filter((j) => j.state.delivered), over.filter((j) => !j.state.delivered)]
+      for (const j of [...unread, ...read].slice(KEPT_PER_OWNER - 1)) this.drop(j)
       const j = this.hold({
         id: "research_" + randomBytes(16).toString("hex"),
         owner,
@@ -560,7 +564,8 @@ export class Research {
         unanswered: [],
         report: "",
         error: "",
-        interrupted: false
+        interrupted: false,
+        delivered: false
       })
       yield* this.work(j, "planned", (w) => makePlan(j.state, visible(given.context).slice(-MAX_CHAT), w))
       return this.answer(j, 202)
@@ -634,6 +639,18 @@ export class Research {
     Effect.gen({ self: this }, function* () {
       const j = yield* this.named
       yield* this.halt(j)
+      return this.answer(j)
+    })
+  )
+
+  /** POST /_localbase/research/{id}/delivered: a chat has kept the report, so it isn't offered any more. */
+  readonly delivered: Effect.Effect<Response, never, Request> = this.handled(
+    Effect.gen({ self: this }, function* () {
+      const j = yield* this.named
+      if (j.state.status === "done" && !j.state.delivered) {
+        j.state.delivered = true
+        this.touch(j)
+      }
       return this.answer(j)
     })
   )

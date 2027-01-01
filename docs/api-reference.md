@@ -2323,6 +2323,28 @@ Stops it if it is going.
 - `404`: No such research (`research_not_found`), or somebody else's.
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
 
+### `POST /_localbase/research/{research_id}/delivered`
+
+Say that a chat has the report.
+
+A chat that has kept the report says so. The research then isn't offered to other pages, and goes first when more than 5 are kept. It changes nothing for one that isn't `done`.
+
+**Needs:** `web:search`.
+
+**Parameters:**
+
+| Name | In | Type | Required | About |
+|---|---|---|---|---|
+| `research_id` | path | string | yes | The research's `id`. |
+
+**Responses:**
+
+- `200`: The research.
+- `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
+- `403`: The key lacks the permission this route needs (`insufficient_permissions`).
+- `404`: No such research (`research_not_found`), or somebody else's.
+- `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
+
 ### `POST /_localbase/research/{research_id}/finish`
 
 Write the report now.

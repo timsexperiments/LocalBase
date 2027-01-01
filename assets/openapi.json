@@ -4286,10 +4286,11 @@
                             "description": "`planned` waits for its start. `looking` searches and reads. `writing` writes the report."
                           },
                           "question": {"type": "string"},
+                          "delivered": {"type": "boolean"},
                           "created_at": {"type": "integer"},
                           "elapsed_ms": {"type": "integer"}
                         },
-                        "required": ["id", "version", "status", "question", "created_at", "elapsed_ms"]
+                        "required": ["id", "version", "status", "question", "delivered", "created_at", "elapsed_ms"]
                       }
                     }
                   },
@@ -4485,6 +4486,38 @@
               }
             }
           }
+        }
+      }
+    },
+    "/_localbase/research/{research_id}/delivered": {
+      "parameters": [
+        {
+          "name": "research_id",
+          "in": "path",
+          "required": true,
+          "schema": {"type": "string"},
+          "description": "The research's `id`."
+        }
+      ],
+      "post": {
+        "operationId": "deliveredResearch",
+        "summary": "Say that a chat has the report",
+        "tags": ["Research"],
+        "description": "A chat that has kept the report says so. The research then isn't offered to other pages, and goes first when more than 5 are kept. It changes nothing for one that isn't `done`.",
+        "x-localbase-permission": "web:search",
+        "x-localbase-stability": "unstable",
+        "responses": {
+          "200": {
+            "description": "The research.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Research"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {
+            "description": "No such research (`research_not_found`), or somebody else's.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "405": {"$ref": "#/components/responses/MethodNotAllowed"}
         }
       }
     },
@@ -7701,6 +7734,7 @@
           },
           "report": {"type": "string", "description": "Markdown. Empty until `done`."},
           "error": {"type": "string", "description": "Why it `failed` or `stopped`, or empty."},
+          "delivered": {"type": "boolean", "description": "A chat has the report."},
           "can_write": {
             "type": "boolean",
             "description": "It ended early, and `finish` can still write up what it found."
@@ -7728,6 +7762,7 @@
           "most",
           "report",
           "error",
+          "delivered",
           "can_write",
           "created_at",
           "elapsed_ms"

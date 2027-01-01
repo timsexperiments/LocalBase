@@ -150,11 +150,13 @@ const ownToolsState = Effect.fnUntraced(function* (u: UI, r: Req) {
   return has ? "ready" : "none"
 })
 
-/** Whether the gateway holds research of this person's, which Chat then looks for a chat of. */
+/** Whether the gateway holds research of this person's that no chat has yet, which Chat then looks for a chat of. */
 const hasResearch = (u: UI, r: Req) =>
   u
     .api(r, "GET", "/_localbase/research", undefined, (v) =>
-      isObject(v) && Array.isArray(v["data"]) ? v["data"].length > 0 : undefined
+      isObject(v) && Array.isArray(v["data"])
+        ? v["data"].some((r) => isObject(r) && r["delivered"] !== true)
+        : undefined
     )
     .pipe(Effect.orElseSucceed(() => false))
 

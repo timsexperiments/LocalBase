@@ -81,7 +81,8 @@ const newState = (): State => ({
   unanswered: [],
   report: "",
   error: "",
-  interrupted: false
+  interrupted: false,
+  delivered: false
 })
 
 const site = (n: number) => `https://site${n}.example/page`

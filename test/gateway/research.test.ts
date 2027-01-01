@@ -94,9 +94,11 @@ const make = async ({ says, ...o }: Setup = {}) => {
           ? research.start
           : path.endsWith("/finish")
             ? research.finish
-            : path.endsWith("/stop")
-              ? research.stop
-              : research.one
+            : path.endsWith("/delivered")
+              ? research.delivered
+              : path.endsWith("/stop")
+                ? research.stop
+                : research.one
     const sent = new Request(`http://localhost${PATH}${path}`, {
       method,
       ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) })
@@ -254,6 +256,24 @@ test("a person's latest five are kept", async () => {
   }
   expect(new Set((await me.list()).map((r) => r.id))).toEqual(new Set(ids.slice(1)))
   expect(await other.list()).toHaveLength(1)
+})
+
+test("one whose report a chat has stays, says so, and makes room before any nobody has read", async () => {
+  const dir = tempDir("lb-research-")
+  const old = Date.now() - 60_000
+  for (const i of [1, 2, 3, 4, 5]) put(dir, record(`research_${i}`, { createdAt: old + i }))
+  put(dir, record("research_s", { owner: "other", status: "stopped" }))
+  const t = await make({ dir })
+  const me = t.as("me")
+  expect((await me.post("research_5", "delivered")).json).toMatchObject({ delivered: true, report: "R [1]." })
+  expect((await t.as("other").post("research_5", "delivered")).status).toBe(404)
+  expect((await t.as("other").post("research_s", "delivered")).json.delivered).toBe(false)
+  const list = (await me.list()) as Array<{ id: string; delivered?: boolean }>
+  expect(list.filter((r) => r.delivered).map((r) => r.id)).toEqual(["research_5"])
+  const { id } = (await me.plan()).json
+  expect(new Set((await me.list()).map((r) => r.id))).toEqual(
+    new Set([id, "research_1", "research_2", "research_3", "research_4"])
+  )
 })
 
 // --- what it is given -------------------------------------------------------------------

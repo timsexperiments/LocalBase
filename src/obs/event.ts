@@ -31,6 +31,7 @@ export const API_ROUTES: ReadonlyArray<string> = [
   "/_localbase/research/{id}/start",
   "/_localbase/research/{id}/finish",
   "/_localbase/research/{id}/stop",
+  "/_localbase/research/{id}/delivered",
   "/_localbase/runs",
   "/_localbase/runs/{rest}",
   "/_localbase/tools",

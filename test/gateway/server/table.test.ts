@@ -95,6 +95,7 @@ DELETE /_localbase/research/ID
 POST /_localbase/research/ID/start
 POST /_localbase/research/ID/finish
 POST /_localbase/research/ID/stop
+POST /_localbase/research/ID/delivered
 POST /_localbase/runs/v1/chat/completions
 POST /_localbase/runs/v1/systemone
 POST /_localbase/runs/v1/images/generations
