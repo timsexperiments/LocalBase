@@ -89,14 +89,37 @@ In a trial at the end of 2026, with a new SearXNG and at least 20 seconds betwee
 
 Which engines refuse changes from week to week, and depends on your address and how often you search.
 
-Research also asks your SearXNG's `news` engines when a question is about something recent, and its `science` engines when it is about what studies found. If it has none, only the general ones are asked.
+**Give the better engines more weight.** With equal weights, Bing's general results pushed better ones out: a question about heat pumps found the film *Heat*. Mwmbl gave most of the list. With these weights in SearXNG's `settings.yml`, the first 8 results were all on the subject, and the weaker engines still fill in when a better one refuses:
+
+```yaml
+use_default_settings: true
+engines:
+  - name: duckduckgo
+    disabled: false
+    weight: 4
+  - name: google cse
+    disabled: false
+    weight: 4
+  - name: bing
+    disabled: false
+    weight: 0.2
+  - name: mwmbl
+    disabled: false
+    weight: 0.3
+```
+
+Restart SearXNG after a change.
+
+Research also asks your SearXNG's `news` engines when a question is about something recent, and its `science` engines when it is about what studies found. SearXNG has some of both on by default, such as Reuters, Brave News, Wikinews, Europe PMC, OpenAIRE and PDBe. If it has none, only the general ones are asked.
+
+**Whoever runs SearXNG decides which engines get the search words.** LocalBase doesn't change its settings. To keep the words from an engine, set `disabled: true` for it there.
 
 ## What leaves this computer
 
 | Who | Gets |
 | --- | --- |
 | Your SearXNG | The search words, up to 200 characters each time, and the address of the computer LocalBase runs on |
-| The search engines SearXNG asks | The search words, and SearXNG's address |
+| The search engines SearXNG asks, which whoever runs it chooses. Research may also ask its `news` and `science` engines | The search words, and SearXNG's address |
 | Each site a page is read from | The page's address, and the address of the computer LocalBase runs on |
 
 LocalBase makes these requests, not your browser, with no cookies, referrer or account, and without its name. The chat itself isn't sent, but the model writes the search words, so **they can repeat something you said**. Use "Ask me first" in a chat where that matters.

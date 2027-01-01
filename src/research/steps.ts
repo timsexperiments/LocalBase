@@ -133,7 +133,7 @@ export interface Taken {
 }
 
 /** The links of a page that have most to do with a question, in the page's order. */
-const nearLinks = (links: LinkedPage["links"], question: string): LinkedPage["links"] => {
+export const nearLinks = (links: LinkedPage["links"], question: string): LinkedPage["links"] => {
   const wanted = terms(question)
   return links
     .map((link, at) => {
