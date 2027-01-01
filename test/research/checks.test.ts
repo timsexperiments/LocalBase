@@ -222,11 +222,12 @@ test.each([
 })
 
 test("a figure of the question's stands beside one of the source's, and never alone", () => {
-  const asked = { question: new Set(["90", "4"]), year: "2026" }
+  const asked = { question: new Set(["90", "4"]), years: new Set(["2026", "2025"]) }
   const given = (s: string) => checkedText(s, new Set([1]), () => new Set(["980"]), asked)
   for (const kept of [
     "For a 90 m² home it is £980 [1].",
     "It is so in 2026 [1].",
+    "It was so in 2025 [1].",
     "It is £980 in 2026 [1].",
     "You asked about 90 m²."
   ])
@@ -234,6 +235,7 @@ test("a figure of the question's stands beside one of the source's, and never al
   for (const dropped of [
     "It is 90 m² [1].",
     "It is 90 m² in 2026 [1].",
+    "It was so in 2024 [1].",
     "It rose 4% [1].",
     "For a 90 m² home it is £970 [1].",
     "For a 90 m² home it is £980 and £970 [1]."

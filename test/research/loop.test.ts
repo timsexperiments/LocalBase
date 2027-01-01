@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { Deferred, Effect } from "effect"
+import { Deferred, Effect, Fiber } from "effect"
 import { expect, test } from "bun:test"
 import { AskError, type Question } from "../../src/research/ask.ts"
 import { citations } from "../../src/research/checks.ts"
@@ -735,11 +735,11 @@ test("a figure of the question or of today is no source's, but the year is", asy
   const t = setup({
     answers: {
       plan: () => ({ question: "Is it 4321 in 2019?", parts: [{ question: "First part?", searches: ["one"] }] }),
-      section: () => `It is 4321 [1]. It was so in 2019 [1]. It is so in ${new Date().toISOString().slice(0, 4)} [1].`
+      section: () => `It is 4321 [1]. It was so in 2019 [1]. It is so in ${new Date().getFullYear()} [1].`
     }
   })
   await t.all()
-  expect(t.s.report).toContain(`### First part?\n\nIt is so in ${new Date().toISOString().slice(0, 4)} [1].\n`)
+  expect(t.s.report).toContain(`### First part?\n\nIt is so in ${new Date().getFullYear()} [1].\n`)
 })
 
 test("a model that is gone ends the research and keeps what was found", async () => {
@@ -781,4 +781,33 @@ test("a note's figures are looked for once, however many sentences cite it", () 
   expect(looked).toBe(2)
   expect([...known(notes, [1])].sort()).toEqual(["10", "2025", "2026", "3", "4", "5"])
   expect([...known([notes[1]!], [1])]).toEqual([])
+})
+
+test.each([
+  ["America/Chicago", "2027-01-01T02:35:00Z", "2026-12-31", ["2025", "2026"]],
+  ["America/Chicago", "2027-01-01T06:05:00Z", "2027-01-01", ["2026", "2027"]],
+  ["Asia/Tokyo", "2026-12-31T15:05:00Z", "2027-01-01", ["2026", "2027"]]
+])("in %p at %p it is %p", async (zone, now, date, years) => {
+  const before = process.env["TZ"]
+  process.env["TZ"] = zone
+  try {
+    const t = setup({
+      answers: { section: () => ["2024", "2025", "2026", "2027"].map((y) => `It is so in ${y} [1].`).join(" ") }
+    })
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(now))
+        yield* makePlan(t.s, "", t.world)
+        const going = yield* Effect.forkScoped(run(t.s, t.world, Effect.never))
+        for (let i = 0; i < 200 && t.s.report === ""; i++) yield* TestClock.adjust("1 second")
+        yield* Fiber.join(going)
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer()))
+    )
+    const told = t.asked.flatMap(({ q }) => /Today is ([\d-]+)/.exec(q.system)?.[1] ?? [])
+    expect([told.length > 3, [...new Set(told)]]).toEqual([true, [date]])
+    expect(t.s.report).toContain(`### First part?\n\n${years.map((y) => `It is so in ${y} [1].`).join(" ")}\n`)
+  } finally {
+    if (before === undefined) delete process.env["TZ"]
+    else process.env["TZ"] = before
+  }
 })

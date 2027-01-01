@@ -152,7 +152,8 @@ export const numbersGiven = (s: string): Array<string> => [
 export interface Asked {
   /** Those of the question. */
   readonly question: ReadonlySet<string>
-  readonly year: string
+  /** This one and the last: around New Year a model means either. */
+  readonly years: ReadonlySet<string>
 }
 
 /**
@@ -160,9 +161,9 @@ export interface Asked {
  * that is said again ("for a home of 90 m²") from a finding, so such a figure needs another that the sources have.
  * A sentence with no source to cite may say the question's.
  */
-const borneOut = (s: string, known: ReadonlySet<string>, cites: boolean, { question, year }: Asked): boolean => {
+const borneOut = (s: string, known: ReadonlySet<string>, cites: boolean, { question, years }: Asked): boolean => {
   const figures = figuresIn(s).filter(({ bare }) => !bare)
-  const rest = figures.filter(({ n }) => !known.has(n) && n !== year)
+  const rest = figures.filter(({ n }) => !known.has(n) && !years.has(n))
   return (
     rest.every(({ n }) => question.has(n)) && (rest.length === 0 || !cites || figures.some(({ n }) => known.has(n)))
   )
@@ -287,7 +288,7 @@ export const checkedText = (
   s: string,
   allowed: ReadonlySet<number>,
   known: (sources: ReadonlyArray<number>) => ReadonlySet<string>,
-  asked: Asked = { question: new Set(), year: "" }
+  asked: Asked = { question: new Set(), years: new Set() }
 ): string =>
   settled(
     start(visible(s), MAX_TEXT)

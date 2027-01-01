@@ -112,7 +112,7 @@ export const write = (m: Model, s: State, p: Pieces, today: string, changed: Eff
     const sources = new Map(s.sources.map((x) => [x.n, x]))
     const asked = {
       question: new Set(numbersIn(`${s.question} ${s.parts.map((x) => x.question).join(" ")}`)),
-      year: today.slice(0, 4)
+      years: new Set([0, 1].map((ago) => String(Number(today.slice(0, 4)) - ago)))
     }
     const known = figuresBySource(s.notes, sources)
     const check = (text: string, notes: ReadonlyArray<Note>) =>

@@ -27,7 +27,11 @@ export interface World {
   readonly changed: Effect.Effect<void>
 }
 
-const today = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString().slice(0, 10))
+/** The date where this computer is. */
+const today = Effect.map(Clock.currentTimeMillis, (ms) => {
+  const d = new Date(ms)
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-")
+})
 
 /** Fills in the plan. chat is what of the chat the question may refer to. */
 export const makePlan = (s: State, chat: string, w: World) =>
