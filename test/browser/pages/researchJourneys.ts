@@ -39,13 +39,17 @@ export const RESEARCH_JOURNEYS: ReadonlyArray<Journey> = [
       await ask(tab, "fake:pause 8000 When is high water?")
       need(web.searches.length === before, "it searched before the plan was started")
       need((await tab.evaluate(`${QUESTIONS}.length`)) === 2, "the plan doesn't show its two questions")
+      await cardSays(tab, "Searches first for “known things”")
       await inEachTheme(tab, "research-plan")
       await press(tab, "Add a question")
       need(
         await tab.evaluate(`document.activeElement === ${QUESTIONS}.at(-1)`),
         "the new question doesn't have the focus"
       )
-      await tab.evaluate(`${QUESTIONS}.at(-1).value = "news from the harbor"`)
+      await tab.evaluate(
+        `(() => { const q = ${QUESTIONS}.at(-1); q.value = "news from the harbor"; q.dispatchEvent(new Event("input", { bubbles: true })) })()`
+      )
+      await cardSays(tab, "Searches first for the question as you wrote it")
       await tab.evaluate(`${CARD}.querySelector("[aria-label='Remove question 2']").click()`)
       await press(tab, "Start research")
       await cardSays(tab, "1 page read")

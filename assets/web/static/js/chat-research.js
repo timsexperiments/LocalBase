@@ -90,7 +90,7 @@ function cardOf({ id, stop, look }) {
 
   const planning = () => show("planning", make("p", "font-semibold", "Making a plan…"), make("div", "flex", stopButton("Cancel")));
 
-  const planned = ({ parts, most }) => {
+  const planned = ({ parts, first_searches: first, most }) => {
     const list = make("ol", "grid gap-2");
     const add = button("btn btn-quiet", "Add a question");
     const renumber = () => {
@@ -102,13 +102,21 @@ function cardOf({ id, stop, look }) {
       }
       add.hidden = all.length >= most.parts;
     };
-    const row = (text) => {
+    const row = (text, searches) => {
       const words = Object.assign(make("textarea", "input min-w-0 flex-1"), { value: text, maxLength: 300 });
       // As tall as its text. A browser that can't do that gets enough rows for the narrowest phone.
       if (CSS.supports("field-sizing", "content")) words.style.setProperty("field-sizing", "content");
       else words.rows = Math.max(1, Math.ceil(text.length / 20));
       const away = button("btn btn-quiet size-11 shrink-0 border-0 p-0", "✕");
-      const li = make("li", "flex items-start gap-1", words, away);
+      // The model wrote these after it saw the chat. A question that is changed is searched for as it stands.
+      const sent = make("p", "text-sm text-muted wrap-anywhere");
+      const say = () => {
+        const asked = words.value.trim();
+        sent.textContent = !asked ? "" : asked === text ? `Searches first for ${searches.map((s) => `“${s}”`).join(" and ")}` : "Searches first for the question as you wrote it";
+      };
+      words.addEventListener("input", say);
+      say();
+      const li = make("li", "grid gap-1", make("div", "flex items-start gap-1", words, away), sent);
       away.addEventListener("click", () => {
         const next = li.nextElementSibling ?? li.previousElementSibling;
         li.remove();
@@ -117,7 +125,7 @@ function cardOf({ id, stop, look }) {
       });
       return li;
     };
-    list.append(...parts.map(row));
+    list.append(...parts.map((text, i) => row(text, first[i])));
     add.addEventListener("click", () => {
       list.append(row(""));
       renumber();

@@ -301,6 +301,7 @@ export class Research {
       model: s.model,
       question: s.question,
       parts: s.parts.map((p) => p.question),
+      first_searches: s.parts.map((p) => p.searches),
       level: s.level,
       doing: s.status === "looking" ? s.doing : "",
       steps: s.steps,

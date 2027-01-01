@@ -7645,6 +7645,11 @@
           "model": {"type": "string"},
           "question": {"type": "string", "description": "Once planned, the question as it reads without the chat."},
           "parts": {"type": "array", "items": {"type": "string"}, "description": "The sub-questions."},
+          "first_searches": {
+            "type": "array",
+            "items": {"type": "array", "items": {"type": "string"}},
+            "description": "For each sub-question, the words it is searched for with first. The model wrote them after it saw the chat. A sub-question changed at the start is searched for with its own words."
+          },
           "level": {"type": "integer", "description": "The round of searching and reading it is in, or was in last."},
           "doing": {
             "type": "string",
@@ -7711,6 +7716,7 @@
           "model",
           "question",
           "parts",
+          "first_searches",
           "level",
           "doing",
           "unanswered",

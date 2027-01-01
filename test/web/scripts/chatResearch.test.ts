@@ -63,6 +63,7 @@ const LOOKING = {
   doing: "reading",
   question: "When?",
   parts: ["When?"],
+  first_searches: [["tides harbor", "high water"]],
   most: { parts: 6, searches: 24, pages: 24 },
   steps: [{ kind: "search", text: "tides" }],
   sources: [],

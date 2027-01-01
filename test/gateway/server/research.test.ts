@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Research over HTTP: whose it is, its limits, stopping it, and what is left of it after a restart. */
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { Effect } from "effect"
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -37,6 +37,9 @@ import {
 const RESEARCH = "/_localbase/research"
 const SCOPES = ["web:search", "inference:chat"]
 const SECRET = "planted-words-k3"
+
+// Each loads a model, and a busy computer takes its time.
+setDefaultTimeout(60_000)
 
 const undo = cleanupStack()
 afterEach(undo.run)
@@ -105,6 +108,8 @@ test("a plan waits, can be edited, and ends in a report whose sources were read"
   const plan = await me.planned("Do ferries float?", { context: "We spoke of boats.", first_source: 5 })
   expect(plan).toMatchObject({ question: "Do ferries float?", elapsed_ms: 0, steps: [], report: "", can_write: false })
   expect(plan.parts).toEqual(["What is known: Do ferries float?", "What speaks against it: Do ferries float?"])
+  // What would be sent first can be seen before anything is.
+  expect(plan.first_searches).toEqual([["known things"], ["other side"]])
   expect(searched).toEqual([])
   const parts = [plan.parts[0], "My own question about ferries"]
   expect((await me.post(`/${plan.id}/start`, { parts })).json).toMatchObject({ status: "looking", parts })
