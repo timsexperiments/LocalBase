@@ -94,12 +94,23 @@ const proofread = (m: Model, text: string, given: string, check: (s: string) => 
       .trim()
   })
 
-/** The figures of the notes that some sources gave. Each note is looked through once, however often this is asked. */
+/**
+ * The figures of the notes that some sources gave. Each note is looked through once, however often this is asked. What
+ * a claim has only from the question isn't the source's.
+ */
 export const figuresBySource = (notes: ReadonlyArray<Note>, sources: ReadonlyMap<number, Source>) => {
   const all = new Map(
     notes.map((n) => {
       const { date, title } = sources.get(n.source)!
-      return [n, [...numbersGiven(`${n.claim} ${n.quote} ${n.when} ${date.replaceAll("-", " ")}`), ...namesIn(title)]]
+      const own = new Set(numbersGiven(`${title}\n${n.quote}`))
+      return [
+        n,
+        [
+          ...numbersGiven(`${n.quote}\n${n.when}\n${date.replaceAll("-", " ")}`),
+          ...numbersGiven(n.claim).filter((x) => own.has(x)),
+          ...namesIn(title)
+        ]
+      ]
     })
   )
   return (among: ReadonlyArray<Note>, cited: ReadonlyArray<number>): Set<string> =>

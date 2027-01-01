@@ -84,7 +84,8 @@ const shortest = (whole: string, decimals: string): string => {
 }
 
 /** What makes a digit a figure that somebody measured, and not a count of the writer's own. */
-const MONEY = /(?:[$€£¥₹₩]|\b(?:USD|EUR|GBP|CHF|JPY|SEK|NOK|DKK|kr\.?|US\$))\s?$/
+const MONEY =
+  /(?:[$€£¥₹₩]|\b(?:USD|EUR|GBP|CHF|JPY|SEK|NOK|DKK|INR|AUD|CAD|NZD|PLN|BRL|ZAR|CNY|RMB|Rs\.?|R|kr\.?|US\$))\s?$/
 const UNIT = new RegExp(
   String.raw`^[\s\u00a0-]?(?:[%‰°$€£¥₹]|[万億亿兆割円元年]|(?:${[
     "per ?cent(?:age)?|prozent(?:punkten?)?|procent(?:punt(?:en)?)?|pour cent|por ciento",
@@ -114,15 +115,26 @@ const NAME = new RegExp(
   "gu"
 )
 /** One digit with a capital, as in 3D and 5G. */
-const SHORT_NAME = new RegExp(String.raw`(?<![${LETTER}\p{M}\p{Nd}.,$€£¥-])\p{Nd}[DG](?![${LETTER}\p{Nd}])`, "gu")
-/** What stands before a number without making it a name. */
-const NO_NAME = /^(?:USD|EUR|GBP|CHF|JPY|SEK|NOK|DKK|kr|x)$/i
+const SHORT_NAME = new RegExp(String.raw`(?<![${LETTER}\p{M}\p{Nd}.,$€£¥-])(\p{Nd}) ?([DG])(?![${LETTER}\p{Nd}])`, "gu")
+/** What stands before a number without making it a name: currencies, and the x of a multiple. */
+const NO_NAME = /^(?:USD|EUR|GBP|CHF|JPY|SEK|NOK|DKK|INR|AUD|CAD|NZD|PLN|BRL|ZAR|CNY|RMB|Rs?|kr|x)$/i
 const BEFORE_HYPHEN = /^(?:mid|pre|post|early|late|non|sub|since|until)$/i
-/** Units and substances that end in a digit. They say nothing that a source must have. */
-const NO_FIGURE = /^(?:[kcdmμn]?m[23]|(?:ft|in)[23]|[a-z]{0,2}co2(?:e|eq)?|ch4|n2o|no2|so2|h2o)$/
+/** Units and gases that end in a digit say nothing that a source must have. M3 in capitals is a name. */
+const UNIT_NAME = /^(?:[kcdmμn]?m|ft|in)[23]$/
+const GAS = /^(?:[a-z]{0,2}co2(?:e|eq)?|ch4|n2o|no2|so2|h2o)$/i
 const YEAR = /^(?:19|20)\d\d$/
-/** A capitalised word right before a number, as in Windows 11. */
-const WORD = new RegExp(String.raw`(?<![${LETTER}\p{M}\p{Nd}])([${LETTER}][${LETTER}\p{M}]{0,19}) $`, "u")
+/** The word right before a number, and the one right after it. */
+const BEFORE = new RegExp(String.raw`(?<![${LETTER}\p{M}\p{Nd}])([${LETTER}][${LETTER}\p{M}]{0,19})([ -])$`, "u")
+const AFTER = /^[\s-]?([\p{L}\p{M}]{1,30})/u
+/** What a number of these counts is told by the word after it. */
+const MANY = /^(?:k|thousand|mi|bi|bn|mln|tri)/
+/** A year, and no count: "in 2026" and "November 22, 2026". */
+const IN_YEAR = /(?:(?<!\p{L})(?:in|since|during|im|seit|sinds|en|depuis)|\p{L}{3,} \p{Nd}{1,2},?) $/iu
+
+/** A digit that is no number of its own, as a character that isn't one. */
+const masked = (s: string) =>
+  s.replace(/\d/g, (d) => String.fromCharCode(0xe010 + Number(d))).replace(/\p{Nd}/gu, "\ue010")
+const MASKED = /^[\ue010-\ue019]+/
 
 interface Figure {
   /** The number, or the whole name in small letters. */
@@ -132,44 +144,92 @@ interface Figure {
   readonly bare: boolean
   /** The same written the other way: "cop 31" for COP31, and "cop31" for COP 31. */
   readonly also?: string
+  /** The number of a name that starts with an ordinary word, as in Over-65s. */
+  readonly number?: string
+  /** The word before a number, and with it the number, as a name could have them. */
+  readonly word?: string
+  readonly spaced?: string
+  /** What is counted or measured: the unit, or else the next word. */
+  readonly thing?: string
+  readonly measured?: boolean
+  readonly money?: string
+  readonly asYear?: boolean
 }
 
 const figuresIn = (given: string): Array<Figure> => {
   const found: Array<Figure & { readonly at: number }> = []
-  const named = (all: string, at: number, also?: string) => {
-    found.push({ n: all, name: true, bare: false, at, ...(also === undefined ? {} : { also }) })
-  }
   const s = given
     .normalize("NFKC")
     .replace(NAME, (all: string, word: string, hyphen: string, rest: string, at: number) => {
       if (NO_NAME.test(word) || YEAR.test(rest)) return all
       if (hyphen !== "" && (!/\p{Lu}/u.test(word) || BEFORE_HYPHEN.test(word))) return all
-      const name = (word + rest).toLowerCase().replace(/(?<=\p{Nd})s$/u, "")
-      // A unit before its digit still makes a figure of what stands before it, as in 8 m2.
-      if (NO_FIGURE.test(name)) return all.replace(/\p{Nd}/gu, "\ue002")
-      named(name, at, /^\p{Nd}+$/u.test(rest) ? `${word.toLowerCase()} ${rest}` : undefined)
-      // Keeps every place, and no digit that would be read again.
-      return "\ue002".repeat(all.length)
+      const n = (word + rest).toLowerCase().replace(/(?<=\p{Nd})s$/u, "")
+      // A unit still makes a figure of what stands before it, as in 8 m2.
+      if (!UNIT_NAME.test(word + rest) && !GAS.test(word + rest)) {
+        const number = /^\p{Nd}+(?:\.\p{Nd}+)?(?=s?$)/u.exec(rest)?.[0]
+        found.push({
+          n,
+          name: true,
+          bare: false,
+          at,
+          ...(number === undefined ? {} : { also: `${word.toLowerCase()} ${number}` }),
+          ...(number !== undefined && hyphen !== "" && /^\p{L}\p{Ll}+$/u.test(word) ? { number } : {})
+        })
+      }
+      return masked(all)
     })
-    .replace(SHORT_NAME, (all, at: number) => {
-      named(all.toLowerCase(), at)
-      return "\ue002\ue002"
+    .replace(SHORT_NAME, (all: string, digit: string, letter: string, at: number) => {
+      found.push({ n: (digit + letter).toLowerCase(), name: true, bare: false, at })
+      return masked(digit) + " ".repeat(all.length - 1)
     })
   for (const m of s.matchAll(NUMBER)) {
     const n = shortest(m[1]!, m[2] ?? "")
     const end = m.index + m[0].length
-    const before = s.slice(Math.max(0, m.index - 22), m.index)
-    const after = s.slice(end, end + 20)
-    const measured = MONEY.test(before.slice(-5)) || UNIT.test(after) || ATTACHED.test(after)
-    const word = WORD.exec(before)?.[1]
-    const also = word !== undefined && /\p{Lu}/u.test(word) ? { also: (word + n).toLowerCase() } : {}
-    found.push({ n, name: false, bare: n.length < 2 && !measured, at: m.index, ...also })
+    const before = s.slice(Math.max(0, m.index - 30), m.index)
+    const after = s.slice(end, end + 60)
+    const money = MONEY.exec(before.slice(-5))?.[0].trim()
+    const unit = (UNIT.exec(after) ?? ATTACHED.exec(after))?.[0]
+    const next = (rest: string) => AFTER.exec(rest)?.[1]!.toLowerCase() ?? ""
+    const of =
+      unit === undefined
+        ? ""
+        : unit.replace(/^[\s-]/, "").toLowerCase() + (MASKED.exec(after.slice(unit.length))?.[0] ?? "")
+    const measured = money !== undefined || unit !== undefined
+    const word = BEFORE.exec(before)?.[1]
+    // "A 12% rise" isn't the A12, and "COP 31 million" isn't COP31.
+    const joins = word !== undefined && word.length > 1 && !measured
+    found.push({
+      n,
+      name: false,
+      bare: n.length < 2 && !measured,
+      at: m.index,
+      thing: unit === undefined ? next(after) : MANY.test(of) ? `${of} ${next(after.slice(unit.length))}` : of,
+      measured,
+      asYear: !measured && YEAR.test(n) && IN_YEAR.test(before),
+      ...(money === undefined ? {} : { money }),
+      ...(word === undefined ? {} : { word }),
+      ...(joins ? { spaced: `${word} ${n}`.toLowerCase() } : {}),
+      ...(joins && /\p{Lu}/u.test(word) ? { also: (word + n).toLowerCase() } : {})
+    })
   }
   return found.sort((a, b) => a.at - b.at)
 }
 
 /** Whether a figure or name is among those known. */
-const has = (known: ReadonlySet<string>, { n, also }: Figure) => known.has(n) || (also !== undefined && known.has(also))
+const has = (known: ReadonlySet<string>, { n, also, number }: Figure) =>
+  known.has(n) || (also !== undefined && known.has(also)) || (number !== undefined && known.has(number))
+
+/**
+ * Whether a figure says what a question's says: the same number of the same thing, a year as a year, or the number of
+ * a name, as in Windows 11. "90%" isn't what a question about 90 m² has.
+ */
+const sameAsAsked = (f: Figure, asked: ReadonlyArray<Figure>) =>
+  asked.some((q) => {
+    if (f.name || q.name || q.n !== f.n || q.money !== f.money) return false
+    const sameWord = f.word !== undefined && f.word.toLowerCase() === q.word?.toLowerCase()
+    if (YEAR.test(f.n) && !f.measured) return sameWord || f.asYear === true
+    return (f.thing !== "" && f.thing === q.thing) || (sameWord && !f.measured && f.also !== undefined)
+  })
 
 /**
  * The numbers in a text, each without what groups its digits, and the names that hold digits. "1,200" and "1.200" are
@@ -177,10 +237,9 @@ const has = (known: ReadonlySet<string>, { n, also }: Figure) => known.has(n) ||
  */
 export const numbersIn = (s: string): Array<string> => figuresIn(s).map(({ n }) => n)
 
-/** Those of a text that are names, as in COP31, also when it puts a space into them. */
+/** Those of a text that are names, as in COP31, also when it puts a space or a hyphen into them. */
 export const namesIn = (s: string): Array<string> =>
-  figuresIn(s).flatMap(({ n, name, also }) => (name ? [n] : also === undefined ? [] : [spaced(also, n)]))
-const spaced = (word: string, n: string) => `${word.slice(0, word.length - n.length)} ${n}`
+  figuresIn(s).flatMap(({ n, name, spaced }) => (name ? [n] : spaced === undefined ? [] : [spaced]))
 
 /** Small numbers as words, in some languages: a model writes "three percent" as 3%. */
 const SMALL = [
@@ -237,9 +296,19 @@ const borneOut = (s: string, known: ReadonlySet<string>, cites: boolean, { quest
   )
 }
 
-/** Whether each figure and name of a text is among those known. One digit alone is as often a count of the model's own. */
-export const numbersKnown = (s: string, known: ReadonlySet<string>): boolean =>
-  figuresIn(s).every((f) => f.bare || has(known, f))
+/**
+ * Whether each figure and name of a text is among those known, or is what a question says of a number that is among
+ * those found anywhere. One digit alone is as often a count of the model's own.
+ */
+export const numbersKnown = (
+  s: string,
+  known: ReadonlySet<string>,
+  question = "",
+  anywhere: ReadonlySet<string> = known
+): boolean => {
+  const asked = figuresIn(question)
+  return figuresIn(s).every((f) => f.bare || has(known, f) || (anywhere.has(f.n) && sameAsAsked(f, asked)))
+}
 
 const URLS = /(?:https?:\/\/|mailto:|\bwww\.)[^\s)\]>]+/gi
 

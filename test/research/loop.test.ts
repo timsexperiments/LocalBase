@@ -766,6 +766,125 @@ test("a claim may name what its question asks about, and no figure or name that 
   expect(claims).toEqual([...right, ...wrong.map(() => quote)])
 })
 
+/** Research on one question with one page, whose note makes a claim. */
+const claiming = (question: string, text: string, quote: string, claim: string, draft = "It is so [1].") =>
+  setup({
+    results: (w) => (w === "one" ? [site(1)] : []),
+    web: { [site(1)]: { text } },
+    answers: {
+      plan: () => ({ question, parts: [{ question, searches: ["one"] }] }),
+      notes: () => ({ notes: [{ claim, quote, when: "" }], links: [] }),
+      section: () => draft
+    }
+  })
+const GAS = "Running costs are lower than with gas"
+
+test.each([
+  [
+    "Is it cheaper in a 90 m² home?",
+    `${GAS}. 90 people reviewed this.`,
+    GAS,
+    "Running costs are 90% lower than with gas."
+  ],
+  ["Is it cheaper in a 90 m² home?", `${GAS}. It has 90 m².`, GAS, "Running costs are 90 m lower than with gas."],
+  [
+    "Is it cheaper for 4 people?",
+    "Prices went up in all four homes. They rose again later.",
+    "They rose again later",
+    "Prices went up 4%."
+  ],
+  [
+    "What happens by 2030?",
+    "A fund was set up for the work. It ends in 2030.",
+    "A fund was set up for the work",
+    "It is a fund of £2030 million."
+  ],
+  [
+    "What happens by 2030?",
+    "A fund was set up for the work. It ends in 2030.",
+    "A fund was set up for the work",
+    "It is a fund of 2030 million."
+  ],
+  [
+    "Which plan is cheaper?",
+    "The first plan is the cheaper one. The other is R500.",
+    "The first plan is the cheaper one",
+    "The first plan is R500."
+  ],
+  [
+    "Which plan is cheaper?",
+    "The first plan is the cheaper one. The other is Rs500.",
+    "The first plan is the cheaper one",
+    "The first plan is Rs500."
+  ],
+  [
+    "Is it €90 million?",
+    "The price is not known yet. It had 90 bids.",
+    "The price is not known yet",
+    "The price is £90 million."
+  ],
+  [
+    "What of the A12?",
+    "The A12 had a rise in traffic this year.",
+    "The A12 had a rise in traffic",
+    "A 12% rise in traffic."
+  ],
+  [
+    "What of the A320?",
+    "The A320 was sold in a large deal.",
+    "The A320 was sold in a large deal",
+    "A 320 million euro deal."
+  ],
+  [
+    "What did COP31 cost?",
+    "COP31 had a cost that nobody gave.",
+    "COP31 had a cost that nobody gave",
+    "COP 31 million was the cost."
+  ],
+  ["What is new?", "The first phone is out now. The Z9 is not.", "The first phone is out now", "The Z9 is out now."]
+])("the page's words stand in for a claim that isn't its quote's: %p, %p", async (question, text, quote, claim) => {
+  const t = claiming(question, text, quote, claim)
+  await t.all()
+  expect(t.s.notes.map((n) => n.claim)).toEqual([quote])
+})
+
+test.each([
+  ["Is it cheaper in a 90 m² home?", `${GAS}. It has 90 m².`, GAS, "In a 90 m² home running costs are lower."],
+  [
+    "Does Windows 11 need a chip?",
+    "Windows 11 is here. It needs a chip to start.",
+    "It needs a chip to start",
+    "Windows 11 needs a chip."
+  ],
+  [
+    "What happens by 2030?",
+    "A fund was set up for the work. It ends in 2030.",
+    "A fund was set up for the work",
+    "A fund was set up by 2030."
+  ]
+])("a claim may say of its question what the page has too: %p", async (question, text, quote, claim) => {
+  const t = claiming(question, text, quote, claim)
+  await t.all()
+  expect(t.s.notes.map((n) => n.claim)).toEqual([claim])
+})
+
+test.each(["COP31", "COP 31"])(
+  "a figure that a claim has from the question is no source's in the report: %p",
+  async (name) => {
+    const t = claiming(
+      `Is it cheaper in a 90 m² home after ${name}?`,
+      `${GAS}. It has 90 m².`,
+      GAS,
+      "In a 90 m² home running costs are lower.",
+      "Running costs are 90% lower [1]. They fell after COP31 [1]. They fell after COP30 [1]."
+    )
+    await t.all()
+    expect(t.s.notes[0]!.claim).toContain("90 m²")
+    expect(t.s.report).toContain("They fell after COP31 [1].")
+    expect(t.s.report).not.toMatch(/90%|COP30/)
+  }
+)
+
 test("a figure of the question or of today is no source's, but the year is", async () => {
   const t = setup({
     answers: {
@@ -805,9 +924,9 @@ test("a note's figures are looked for once, however many sentences cite it", () 
     source,
     get claim() {
       looked++
-      return `It is ${source}0 km.`
+      return `It is ${source}0 km and 77 kg.`
     },
-    quote: "three",
+    quote: `three, ${source}0 km`,
     when: "2025"
   }))
   const source = (n: number) => ({ n, url: `https://${n}.example/`, title: "", date: "2026-05-04", copyOf: 0 })

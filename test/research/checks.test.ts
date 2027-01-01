@@ -103,13 +103,29 @@ test("a single digit with a unit or a currency is a figure, and one that only co
     expect([wrong, numbersKnown(wrong, known)]).toEqual([wrong, false])
 })
 
-test.each(["8m²", "8kg", "8km", "8mg", "8pm", "8am", "8k", "8bn", "8x", "8%", "£8k", "€8", "USD8", "x8 m"])(
-  "a unit without a space still makes a figure: %p",
-  (wrong) => {
-    expect(numbersKnown(wrong, new Set(["3"]))).toBe(false)
-    expect(numbersKnown(wrong, new Set(["8"]))).toBe(true)
-  }
-)
+test.each([
+  "8m²",
+  "8kg",
+  "8km",
+  "8mg",
+  "8pm",
+  "8am",
+  "8k",
+  "8bn",
+  "8x",
+  "8%",
+  "£8k",
+  "€8",
+  "USD8",
+  "x8 m",
+  "Rs8",
+  "R8",
+  "INR 8",
+  "ZAR8"
+])("a unit without a space still makes a figure: %p", (wrong) => {
+  expect(numbersKnown(wrong, new Set(["3"]))).toBe(false)
+  expect(numbersKnown(wrong, new Set(["8"]))).toBe(true)
+})
 
 test.each([
   ["COP31", "At COP31 they met.", "At COP30 they met.", "31 states met."],
@@ -121,7 +137,19 @@ test.each([
   ["H5N1", "h5n1 spreads", "H7N9 spreads", "5 km"],
   ["SARS-CoV-2", "CoV-2", "CoV-1", "2%"],
   ["GPT-3.5", "GPT-3.5", "GPT-3.7", "3.5 kg"],
-  ["5G", "a 5G mast", "a 4G mast", "5 kg"]
+  ["5G", "a 5G mast", "a 4G mast", "5 kg"],
+  ["5 G", "a 5G mast", "a 4G mast", "5 kg"],
+  ["5G", "a 5 G mast", "a 4 G mast", ""],
+  ["PM 2.5", "PM2.5", "PM2.7", ""],
+  ["PM2.5", "PM 2.5", "PM 2.7", ""],
+  ["covid-19", "COVID-19", "COVID-18", ""],
+  ["the M3 chip", "The M3 is fast.", "The M2 is fast.", "3 m³"],
+  ["over 65s", "Over-65s get it.", "Over-60s get it.", ""],
+  ["people aged 65 or more", "Over-65s get it.", "Over-60s get it.", ""],
+  ["under-18s", "Under-18s can't.", "Under-16s can't.", ""],
+  ["the top 10 and type 2", "Top-10 of Type-2.", "Top-20", ""],
+  ["a 12 person team", "a 12 person team", "the A12 team", ""],
+  ["scope 3 emissions", "Scope-3 emissions", "Scope-2 emissions", ""]
 ])("digits joined to letters are a name: %p", (source, right, wrong, figure) => {
   const known = new Set(numbersGiven(source))
   expect([right, numbersKnown(right, known)]).toEqual([right, true])
