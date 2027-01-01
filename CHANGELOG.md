@@ -142,6 +142,7 @@ See the [versioning policy](docs/versioning.md) for what is stable before 1.0.
 - **One person's recordings and pictures no longer push out someone else's** in Studio. The 48 results kept are now counted for each person. When memory for all of them is full, whoever holds the most loses their oldest.
 - **The commands that put back a secret work as printed.** After a restore, and in `local-base secrets status`, they left out the data directory, so one for another directory changed the default one. Those for a sign-in provider and for email left out options they need.
 - **One reply can no longer keep a chat from opening.** A reply with thousands of nested quotes left the chat and the list of chats empty, also after a reload. Such chats open again, and what is nested too deep to show is plain text. A long paragraph with many bold words no longer freezes the page either.
+- **On Linux, the service starts when the data folder's path has a space, a quote or a backslash in it,** and when the program's path has a `$`. systemd looked for a folder or program that didn't exist. If yours failed, run `local-base start` again. `start` now says so when systemd can't use a path at all, such as a program in a folder with a quote in its name.
 
 ## [0.0.1] - Unreleased
 

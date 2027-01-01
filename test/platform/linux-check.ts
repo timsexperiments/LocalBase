@@ -249,7 +249,7 @@ const isolatedJourney = (image: string, arch: Arch, releases: string) => {
       /LOCALBASE_INSTALL_DIR/
     )
     c.succeeds("the installer", local)
-    c.refuses("start without systemd", "local-base start", /doesn't run systemd.*local-base serve/s)
+    c.refuses("start without systemd", "local-base start", /doesn't run systemd.*local-base --root '.+' serve/s)
     c.succeeds(
       "saving a change without systemd",
       "local-base config show 2>/dev/null | sed 's/^percent = 15/percent = 14/' > a.toml; local-base config apply --file a.toml"

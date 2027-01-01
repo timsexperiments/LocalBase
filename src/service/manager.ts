@@ -22,7 +22,7 @@ import type { Root } from "../root/root.ts"
 import { hash } from "../root/canonical.ts"
 import * as Store from "../store/store.ts"
 import { ServiceError, StillRunningError } from "./errors.ts"
-import { domain, type Metadata, parseLaunchctl, parseLaunchdEnabled, target } from "./render.ts"
+import { domain, type Metadata, parseLaunchctl, parseLaunchdEnabled, serveCommand, target } from "./render.ts"
 import {
   type Definition,
   fingerprint,
@@ -78,7 +78,7 @@ export const systemRunner =
   (argv) => {
     const [cmd = "", ...args] = argv
     const cannotStart = new ServiceError({
-      message: `Could not start ${cmd}. Use foreground "local-base serve" if the user service manager is unavailable.`
+      message: `Could not start ${cmd}. If the user service manager is unavailable, use "serve" instead, with the same --root.`
     })
     return Effect.scoped(
       Effect.gen(function* () {
@@ -112,10 +112,10 @@ export const systemRunner =
 export const SYSTEMD = "/run/systemd/system"
 
 /** What to do when systemctl can't reach this user's manager. */
-const systemdUnavailable = (): string =>
+const systemdUnavailable = (rootDir: string): string =>
   fs.existsSync(SYSTEMD)
-    ? `The systemd user manager for this account isn't running. Sign in as this user directly, not through su or sudo, or run "sudo loginctl enable-linger $USER", then try again. To run without a service: local-base serve`
-    : "This system doesn't run systemd, so there is no service to manage. Run LocalBase in the foreground, or from whatever starts your programs: local-base serve"
+    ? `The systemd user manager for this account isn't running. Sign in as this user directly, not through su or sudo, or run "sudo loginctl enable-linger $USER", then try again. To run without a service: ${serveCommand(rootDir)}`
+    : `This system doesn't run systemd, so there is no service to manage. Run LocalBase in the foreground, or from whatever starts your programs: ${serveCommand(rootDir)}`
 
 export const executable = (m: Pick<Metadata, "manager">): string =>
   m.manager === TASK_MANAGER ? powershell() : m.manager === "launchd" ? "/bin/launchctl" : "/usr/bin/systemctl"
@@ -276,8 +276,7 @@ export class Manager {
         if (d._tag === "Failure") return yield* d.failure
         if (d.success.code !== 0) {
           return yield* new ServiceError({
-            message:
-              'The launchd GUI user domain is unavailable. Sign in to a macOS user session or use foreground "local-base serve".'
+            message: `The launchd GUI user domain is unavailable. Sign in to a macOS user session, or run LocalBase in the foreground: ${serveCommand(m.root)}`
           })
         }
         const r = yield* g.run(m, "print", target(m))
@@ -319,7 +318,7 @@ export class Manager {
       )
       if (shown._tag === "Failure" && fs.existsSync(SYSTEMD)) return yield* shown.failure
       if (shown._tag === "Failure" || shown.success.code !== 0) {
-        return yield* new ServiceError({ message: systemdUnavailable() })
+        return yield* new ServiceError({ message: systemdUnavailable(m.root) })
       }
       const rec = new Map<string, string>()
       for (const line of shown.success.stdout.trim().split("\n")) {
