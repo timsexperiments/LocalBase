@@ -123,37 +123,25 @@ const BEFORE_HYPHEN = /^(?:mid|pre|post|early|late|non|sub|since|until)$/i
 const UNIT_NAME = /^(?:[kcdmμn]?m|ft|in)[23]$/
 const GAS = /^(?:[a-z]{0,2}co2(?:e|eq)?|ch4|n2o|no2|so2|h2o)$/i
 const YEAR = /^(?:19|20)\d\d$/
-/** The word right before a number, and the one right after it. */
-const BEFORE = new RegExp(String.raw`(?<![${LETTER}\p{M}\p{Nd}])([${LETTER}][${LETTER}\p{M}]{0,19})([ -])$`, "u")
-const AFTER = /^[\s-]?([\p{L}\p{M}]{1,30})/u
-/** What a number of these counts is told by the word after it. */
-const MANY = /^(?:k|thousand|mi|bi|bn|mln|tri)/
-/** A year, and no count: "in 2026" and "November 22, 2026". */
-const IN_YEAR = /(?:(?<!\p{L})(?:in|since|during|im|seit|sinds|en|depuis)|\p{L}{3,} \p{Nd}{1,2},?) $/iu
-
-/** A digit that is no number of its own, as a character that isn't one. */
-const masked = (s: string) =>
-  s.replace(/\d/g, (d) => String.fromCharCode(0xe010 + Number(d))).replace(/\p{Nd}/gu, "\ue010")
-const MASKED = /^[\ue010-\ue019]+/
+/** The word right before a number, as in Windows 11. */
+const BEFORE = new RegExp(String.raw`(?<![${LETTER}\p{M}\p{Nd}])([${LETTER}][${LETTER}\p{M}]{1,19})[ -]$`, "u")
+/** Stands for a digit that is no number of its own. */
+const MASK = "\ue002"
 
 interface Figure {
-  /** The number, or the whole name in small letters. */
+  /** The number as it is compared, or a name's digits with what follows them. */
   readonly n: string
+  /** Whether the digits are joined to letters, as in COP31. */
   readonly name: boolean
   /** One digit that counts something, with no unit or currency. */
   readonly bare: boolean
-  /** The same written the other way: "cop 31" for COP31, and "cop31" for COP 31. */
-  readonly also?: string
-  /** The number of a name that starts with an ordinary word, as in Over-65s. */
-  readonly number?: string
-  /** The word before a number, and with it the number, as a name could have them. */
-  readonly word?: string
-  readonly spaced?: string
-  /** What is counted or measured: the unit, or else the next word. */
-  readonly thing?: string
-  readonly measured?: boolean
-  readonly money?: string
-  readonly asYear?: boolean
+  /** The letters before the digits, or the word before a number that has no unit: "cop" for COP31 and for COP 31. */
+  readonly stem?: string
+  /** Whether that word has a capital. */
+  readonly capital?: boolean
+  readonly year?: boolean
+  /** Whether the letters are an ordinary word, as in Over-65s. */
+  readonly ordinary?: boolean
 }
 
 const figuresIn = (given: string): Array<Figure> => {
@@ -163,83 +151,62 @@ const figuresIn = (given: string): Array<Figure> => {
     .replace(NAME, (all: string, word: string, hyphen: string, rest: string, at: number) => {
       if (NO_NAME.test(word) || YEAR.test(rest)) return all
       if (hyphen !== "" && (!/\p{Lu}/u.test(word) || BEFORE_HYPHEN.test(word))) return all
-      const n = (word + rest).toLowerCase().replace(/(?<=\p{Nd})s$/u, "")
+      const n = rest.toLowerCase().replace(/(?<=\p{Nd})s$/u, "")
       // A unit still makes a figure of what stands before it, as in 8 m2.
       if (!UNIT_NAME.test(word + rest) && !GAS.test(word + rest)) {
-        const number = /^\p{Nd}+(?:\.\p{Nd}+)?(?=s?$)/u.exec(rest)?.[0]
-        found.push({
-          n,
-          name: true,
-          bare: false,
-          at,
-          ...(number === undefined ? {} : { also: `${word.toLowerCase()} ${number}` }),
-          ...(number !== undefined && hyphen !== "" && /^\p{L}\p{Ll}+$/u.test(word) ? { number } : {})
-        })
+        const ordinary = hyphen !== "" && /^\p{L}\p{Ll}+$/u.test(word)
+        found.push({ n, name: true, bare: false, stem: word.toLowerCase(), ordinary, at })
       }
-      return masked(all)
+      return all.replace(/\p{Nd}/gu, MASK)
     })
     .replace(SHORT_NAME, (all: string, digit: string, letter: string, at: number) => {
-      found.push({ n: (digit + letter).toLowerCase(), name: true, bare: false, at })
-      return masked(digit) + " ".repeat(all.length - 1)
+      found.push({ n: digit, name: true, bare: false, stem: "-" + letter.toLowerCase(), at })
+      return MASK + " ".repeat(all.length - 1)
     })
   for (const m of s.matchAll(NUMBER)) {
     const n = shortest(m[1]!, m[2] ?? "")
     const end = m.index + m[0].length
-    const before = s.slice(Math.max(0, m.index - 30), m.index)
-    const after = s.slice(end, end + 60)
-    const money = MONEY.exec(before.slice(-5))?.[0].trim()
-    const unit = (UNIT.exec(after) ?? ATTACHED.exec(after))?.[0]
-    const next = (rest: string) => AFTER.exec(rest)?.[1]!.toLowerCase() ?? ""
-    const of =
-      unit === undefined
-        ? ""
-        : unit.replace(/^[\s-]/, "").toLowerCase() + (MASKED.exec(after.slice(unit.length))?.[0] ?? "")
-    const measured = money !== undefined || unit !== undefined
-    const word = BEFORE.exec(before)?.[1]
+    const before = s.slice(Math.max(0, m.index - 22), m.index)
+    const after = s.slice(end, end + 20)
+    const measured = MONEY.test(before.slice(-5)) || UNIT.test(after) || ATTACHED.test(after)
     // "A 12% rise" isn't the A12, and "COP 31 million" isn't COP31.
-    const joins = word !== undefined && word.length > 1 && !measured
+    const word = measured ? undefined : BEFORE.exec(before)?.[1]
     found.push({
       n,
       name: false,
       bare: n.length < 2 && !measured,
+      year: !measured && YEAR.test(n),
       at: m.index,
-      thing: unit === undefined ? next(after) : MANY.test(of) ? `${of} ${next(after.slice(unit.length))}` : of,
-      measured,
-      asYear: !measured && YEAR.test(n) && IN_YEAR.test(before),
-      ...(money === undefined ? {} : { money }),
-      ...(word === undefined ? {} : { word }),
-      ...(joins ? { spaced: `${word} ${n}`.toLowerCase() } : {}),
-      ...(joins && /\p{Lu}/u.test(word) ? { also: (word + n).toLowerCase() } : {})
+      ...(word === undefined ? {} : { stem: word.toLowerCase(), capital: /\p{Lu}/u.test(word) })
     })
   }
   return found.sort((a, b) => a.at - b.at)
 }
 
+/** A name with its number, one way for COP31, COP-31 and COP 31. */
+const keyOf = ({ stem, n }: Figure) => `${stem} ${n}`
+
 /** Whether a figure or name is among those known. */
-const has = (known: ReadonlySet<string>, { n, also, number }: Figure) =>
-  known.has(n) || (also !== undefined && known.has(also)) || (number !== undefined && known.has(number))
+const has = (known: ReadonlySet<string>, f: Figure) =>
+  f.name
+    ? known.has(keyOf(f)) || (f.ordinary === true && known.has(f.n))
+    : known.has(f.n) || (f.capital === true && known.has(keyOf(f)))
 
 /**
- * Whether a figure says what a question's says: the same number of the same thing, a year as a year, or the number of
- * a name, as in Windows 11. "90%" isn't what a question about 90 m² has.
+ * The numbers in a text, each without what groups its digits. "1,200" and "1.200" are both 1200, and a number written
+ * with a point or a comma is the same number.
  */
-const sameAsAsked = (f: Figure, asked: ReadonlyArray<Figure>) =>
-  asked.some((q) => {
-    if (f.name || q.name || q.n !== f.n || q.money !== f.money) return false
-    const sameWord = f.word !== undefined && f.word.toLowerCase() === q.word?.toLowerCase()
-    if (YEAR.test(f.n) && !f.measured) return sameWord || f.asYear === true
-    return (f.thing !== "" && f.thing === q.thing) || (sameWord && !f.measured && f.also !== undefined)
-  })
+export const numbersIn = (s: string): Array<string> => figuresIn(s).flatMap((f) => (f.name ? [] : [f.n]))
 
-/**
- * The numbers in a text, each without what groups its digits, and the names that hold digits. "1,200" and "1.200" are
- * both 1200, and a number written with a point or a comma is the same number.
- */
-export const numbersIn = (s: string): Array<string> => figuresIn(s).map(({ n }) => n)
-
-/** Those of a text that are names, as in COP31, also when it puts a space or a hyphen into them. */
+/** The names with digits in a text, as "cop 31", and every other word with the number after it. */
 export const namesIn = (s: string): Array<string> =>
-  figuresIn(s).flatMap(({ n, name, spaced }) => (name ? [n] : spaced === undefined ? [] : [spaced]))
+  figuresIn(s).flatMap((f) => (f.stem === undefined ? [] : [keyOf(f)]))
+
+/** Whether those known have one that fits and that the text doesn't say: COP30, where it says only COP31. */
+const another = (known: ReadonlySet<string>, said: ReadonlyArray<Figure>, fits: (k: string) => boolean) =>
+  [...known].some((k) => fits(k) && !said.some((f) => f.n === k || keyOf(f) === k))
+const anotherName = (known: ReadonlySet<string>, said: ReadonlyArray<Figure>, { stem }: Figure) =>
+  another(known, said, (k) => k.startsWith(stem + " "))
 
 /** Small numbers as words, in some languages: a model writes "three percent" as 3%. */
 const SMALL = [
@@ -287,27 +254,52 @@ export interface Asked {
  */
 const borneOut = (s: string, known: ReadonlySet<string>, cites: boolean, { question, years }: Asked): boolean => {
   const all = figuresIn(s).filter(({ bare }) => !bare)
+  const ours = (f: Figure) => question.has(keyOf(f)) && !anotherName(known, all, f)
   const figures = all.filter(({ name }) => !name)
   const rest = figures.filter((f) => !has(known, f) && !years.has(f.n))
   return (
-    all.every((f) => !f.name || has(known, f) || has(question, f)) &&
+    all.every((f) => !f.name || has(known, f) || ours(f)) &&
     rest.every(({ n }) => question.has(n)) &&
     (rest.length === 0 || !cites || figures.some((f) => has(known, f)))
   )
 }
 
+/** Whether each figure and name of a text is among those known. One digit alone is as often a count of the model's own. */
+export const numbersKnown = (s: string, known: ReadonlySet<string>): boolean =>
+  figuresIn(s).every((f) => f.bare || has(known, f))
+
 /**
- * Whether each figure and name of a text is among those known, or is what a question says of a number that is among
- * those found anywhere. One digit alone is as often a count of the model's own.
+ * Whether the figures of a claim are those of its quote and its page's title and date. Beside them it may say a name
+ * or a year of the question's, since a quote often leaves out what it is about. It may not when the quote or title
+ * has that name with another number, or another year, and the claim doesn't say so: then it may have swapped them.
+ * The same goes for a page that only has the name with another number.
  */
-export const numbersKnown = (
-  s: string,
-  known: ReadonlySet<string>,
-  question = "",
-  anywhere: ReadonlySet<string> = known
+export const claimFits = (
+  claim: string,
+  from: {
+    readonly quote: string
+    readonly title: string
+    readonly date: string
+    readonly question: string
+    /** The numbers and names anywhere in the page. */
+    readonly page: ReadonlySet<string>
+  }
 ): boolean => {
-  const asked = figuresIn(question)
-  return figuresIn(s).every((f) => f.bare || has(known, f) || (anywhere.has(f.n) && sameAsAsked(f, asked)))
+  const own = new Set(numbersGiven(`${from.title}\n${from.quote}`))
+  const known = new Set([...own, ...numbersGiven(from.date)])
+  const said = figuresIn(claim)
+  const asked = figuresIn(from.question)
+  const askedFor = (f: Figure) => {
+    if (f.year === true)
+      return from.page.has(f.n) && asked.some((q) => q.year && q.n === f.n) && !another(own, said, (k) => YEAR.test(k))
+    if (
+      f.stem === undefined ||
+      !asked.some((q) => keyOf(q) === keyOf(f) && (f.name || (f.capital && (q.capital || q.name))))
+    )
+      return false
+    return !anotherName(own, said, f) && (from.page.has(keyOf(f)) || !anotherName(from.page, said, f))
+  }
+  return said.every((f) => f.bare || has(known, f) || askedFor(f))
 }
 
 const URLS = /(?:https?:\/\/|mailto:|\bwww\.)[^\s)\]>]+/gi

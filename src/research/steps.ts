@@ -6,7 +6,7 @@ import { kindOf, KINDS, MAX_WORDS } from "./search.ts"
 import { plainLine, start } from "../websearch/text.ts"
 import type { LinkedPage } from "../websearch/page.ts"
 import { askObject, type Model, numbers, objects, room, shape, strings, words } from "./ask.ts"
-import { claimLine, namesIn, numbersGiven, numbersKnown, plain, quoted } from "./checks.ts"
+import { claimFits, claimLine, numbersGiven, numbersKnown, plain, quoted } from "./checks.ts"
 import { MAX_PART, MAX_QUESTION } from "./limits.ts"
 import { passages, terms } from "./passages.ts"
 import { siteOf } from "./sites.ts"
@@ -195,19 +195,18 @@ export const takeNotes = (
     (o): Taken | undefined => {
       if (o["fits"] === false) return { notes: [], links: [] }
       if (!Array.isArray(o["notes"])) return undefined
-      const about = `${page.title}\n${page.date.replaceAll("-", " ")}`
-      const inPage = new Set(numbersGiven(`${about}\n${page.text}`))
-      const named = namesIn(all)
+      const { title } = page
+      const date = page.date.replaceAll("-", " ")
+      const inPage = new Set(numbersGiven(`${title}\n${date}\n${page.text}`))
       const seen = new Set<string>()
       const notes = objects(o["notes"]).flatMap((n) => {
         const quote = quoted(read, words(n["quote"]))
         if (quote === undefined || seen.has(quote)) return []
         seen.add(quote)
         const said = claimLine(words(n["claim"]), MAX_CLAIM)
-        // A claim with a figure its quote doesn't have is replaced by the quote, wherever else the page has it. It may
-        // name what the questions ask about, and say their figures of the same thing if the page has them at all.
+        // A claim with a figure its quote doesn't have is replaced by the quote, wherever else the page has it.
         const claim =
-          said !== "" && numbersKnown(said, new Set([...named, ...numbersGiven(`${about}\n${quote}`)]), all, inPage)
+          said !== "" && claimFits(said, { quote, title, date, question: all, page: inPage })
             ? said
             : claimLine(quote, MAX_CLAIM)
         const when = claimLine(words(n["when"]), 40)
