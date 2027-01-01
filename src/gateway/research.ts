@@ -17,7 +17,7 @@ import { LIMITS, type Limits, MAX_PART, MAX_QUESTION } from "../research/limits.
 import { makePlan, run, type World } from "../research/loop.ts"
 import { Record, type State } from "../research/state.ts"
 import { plainPart } from "../research/steps.ts"
-import { FileSystemError, isNotExist, readOwnedRegular } from "../safefile/safefile.ts"
+import { FileSystemError } from "../safefile/safefile.ts"
 import { isObject } from "../shared/guards.ts"
 import { parse } from "../shared/json.ts"
 import { jsonReader, text, texts, whole } from "../shared/schema.ts"
@@ -33,6 +33,7 @@ import * as ApiError from "./httpx/errors.ts"
 import { bodyReader, readBounded } from "./httpx/json.ts"
 import { CurrentPrincipal } from "./httpx/principal.ts"
 import type { CallResult } from "./inprocess.ts"
+import { LeftFiles } from "./runs/leftFiles.ts"
 import { CheckpointStore } from "./runs/store.ts"
 
 type Request = HttpServerRequest.HttpServerRequest
@@ -122,14 +123,6 @@ const sound = ({ sources, notes, parts }: Record) => {
   )
 }
 
-const writtenAt = (path: string): number | undefined => {
-  try {
-    return fs.lstatSync(path).mtimeMs
-  } catch {
-    return undefined
-  }
-}
-
 interface Job {
   readonly state: State
   /** Grows with each change, over restarts too. */
@@ -163,8 +156,7 @@ const errorIn = (sent: Uint8Array): { readonly code: string; readonly message: s
 export class Research {
   private readonly jobs = new Map<string, Job>()
   private readonly files = new CheckpointStore()
-  /** Files that couldn't be read at the start, and when each was written (epoch ms). */
-  private readonly unread = new Map<string, number>()
+  private readonly left = new LeftFiles(this.files)
   private readonly searching = Semaphore.makeUnsafe(1)
   private readonly limits: Limits
   private readonly now: () => number
@@ -189,26 +181,19 @@ export class Research {
     const { dir } = this.o
     return Effect.gen({ self: this }, function* () {
       if (dir === "") return
-      const codes = new Set<string>()
       let names: Array<string> = []
       try {
         names = fs.readdirSync(dir)
       } catch (e) {
-        const { code } = FileSystemError.from(dir, e)
-        if (code !== "ENOENT") codes.add(code)
+        const failed = FileSystemError.from(dir, e)
+        if (failed.code !== "ENOENT") this.left.failed(failed)
       }
       const now = this.now()
       for (const name of names) {
         const path = join(dir, name)
-        const bytes = yield* Effect.result(readOwnedRegular(path))
-        if (bytes._tag === "Failure" && bytes.failure._tag === "FileSystemError") {
-          // It may be readable the next time.
-          if (isNotExist(bytes.failure)) continue
-          codes.add(bytes.failure.code)
-          this.unread.set(path, Math.min(writtenAt(path) ?? now, now))
-          continue
-        }
-        const read = bytes._tag === "Success" ? Result.getOrUndefined(readRecord(bytes.success)) : undefined
+        const bytes = yield* this.left.read(path, now)
+        if (bytes === undefined) continue
+        const read = Result.getOrUndefined(readRecord(bytes))
         if (read === undefined || read.id + ".json" !== name || read.owner === "" || !sound(read)) {
           this.files.remove(path)
           continue
@@ -226,10 +211,7 @@ export class Research {
           this.touch(j)
         }
       }
-      if (codes.size > 0)
-        yield* Effect.logWarning("Some of the kept research can't be read.").pipe(
-          Effect.annotateLogs({ event: "research.unreadable", category: "run", codes: [...codes].join(",") })
-        )
+      yield* this.left.warn("research.unreadable", "Some of the kept research can't be read.")
       this.sweep()
     })
   }
@@ -270,11 +252,7 @@ export class Research {
     const old = this.now() - KEPT_MS
     for (const j of [...this.jobs.values()])
       if (!active(j) && (j.state.endedAt || j.state.createdAt) < old) this.drop(j)
-    for (const [path, written] of this.unread)
-      if (written < old) {
-        this.unread.delete(path)
-        this.files.remove(path)
-      }
+    this.left.sweep(old)
   }
 
   private mine(owner: string): Array<Job> {
