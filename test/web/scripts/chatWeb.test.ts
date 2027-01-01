@@ -290,6 +290,43 @@ test("a page's link doesn't change where the number of a result leads", async ()
   expect(last.answer.web.sources.find((s: any) => s.n === 2).url).toBe(bank)
 })
 
+test("a search doesn't change where a number leads, whichever address came first", async () => {
+  const at = (url: string, ref: string) => ({ title: ref, url, snippet: "", ref })
+  const [safe, plain] = [
+    at("https://bank.example/rates", "ref-safe"),
+    at("http://www.bank.example/rates/", "ref-plain")
+  ]
+  for (const [first, second] of [
+    [safe, plain],
+    [plain, safe]
+  ] as const) {
+    const twice = await reply([search("x"), search("y"), read(1), read(2), "."], {
+      found: (query) => [query === "x" ? first : second]
+    })
+    expect(twice.asked.slice(2).map(({ body }) => body.ref)).toEqual([first.ref, second.ref])
+    expect(twice.answer.web.sources.map((s: any) => [s.n, s.url])).toEqual([
+      [1, first.url],
+      [2, second.url]
+    ])
+    // A page linked to and read stays as it was read, and the one found is another result.
+    const linkedFirst = await reply([search("x"), read(1), read(2), search("y"), read(3), "."], {
+      found: (query) => [query === "x" ? result(1) : second],
+      page: (ref) => (ref === "ref1" ? { links: [{ ...first, words: "Rates" }] } : { title: `Read ${ref}` })
+    })
+    expect(linkedFirst.asked.at(-1)!.body.ref).toBe(second.ref)
+    expect(linkedFirst.answer.web.sources.slice(1).map((s: any) => [s.n, s.title, s.url])).toEqual([
+      [2, `Read ${first.ref}`, first.url],
+      [3, second.title, second.url]
+    ])
+  }
+  // Found again at the address it was read at, it keeps its number and its title.
+  const again = await reply([search("x"), read(1), read(2), search("y"), "."], {
+    found: (query) => [query === "x" ? result(1) : { ...safe, title: "Other" }],
+    page: (ref) => (ref === "ref1" ? { links: [{ ...safe, words: "Rates" }] } : { title: "Rates today" })
+  })
+  expect(again.answer.web.sources.slice(1).map((s: any) => [s.n, s.title])).toEqual([[2, "Rates today"]])
+})
+
 test("a page that sent its reader on isn't offered where it ended", async () => {
   const landed = { ...linkTo("moved"), url: "https://moved.example/new" }
   const { told } = await reply([search("x"), read(1), read(2), "."], {

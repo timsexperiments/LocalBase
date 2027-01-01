@@ -43,9 +43,16 @@ const MAX_LINES = 4
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]*/, "")
 
 const LANGUAGES = new Intl.DisplayNames("en", { type: "language", fallback: "none" })
+/** Which two letters are a language's, as far as they were asked about. */
+const known = new Map<string, boolean>()
 /** da, en-GB or zh-Hans. */
-const isLanguage = (part: string) =>
-  /^[a-z]{2}(?:[-_][a-z]{2,4})?$/i.test(part) && /^[a-z]{2}/.test(part) && LANGUAGES.of(part.slice(0, 2)) !== undefined
+const isLanguage = (part: string): boolean => {
+  if (!/^[a-z]{2}(?:[-_][A-Za-z]{2,4})?$/.test(part)) return false
+  const code = part.slice(0, 2)
+  const answer = known.get(code) ?? LANGUAGES.of(code) !== undefined
+  known.set(code, answer)
+  return answer
+}
 const VERSION = /^(?:(?:latest-)?v\d+(?:[.-][\dx]+)*|\d+(?:\.(?:\d+|x))+|latest|stable|current|devel)$/i
 /** A whole number is a version where those stand, and elsewhere a chapter, a season or an item. */
 const NUMBER = /^\d{1,3}$/
@@ -59,12 +66,15 @@ const DOCS = /^(?:docs?|documentation|manual|guide|reference|api)$/i
 const pageOf = (url: string): string => {
   const [path = "", query = ""] = pathOf(`https://${pageKey(url)}`).split("?")
   const parts = path.split("/").filter((part) => part !== "")
+  // The part before this one, without languages.
+  let before: string | undefined
   const kept = parts.filter((part, i) => {
-    if (i === parts.length - 1) return i > 0 || !isLanguage(part)
-    const before = parts.slice(0, i).findLast((p) => !isLanguage(p))
-    return (
-      !isLanguage(part) && !VERSION.test(part) && !(NUMBER.test(part) && (before === undefined || DOCS.test(before)))
-    )
+    const isLast = i === parts.length - 1
+    if (isLast && i > 0) return true
+    if (isLanguage(part)) return false
+    const isVersion = VERSION.test(part) || (NUMBER.test(part) && (before === undefined || DOCS.test(before)))
+    before = part
+    return isLast || !isVersion
   })
   const asked = query.split("&").filter((pair) => !/^(?:lang|language|locale|hl|uselang|version)=/i.test(pair))
   return `${kept.join("/")}?${asked.join("&")}`

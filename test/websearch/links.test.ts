@@ -148,6 +148,30 @@ test("only a page's own translations and versions are left out, not its neighbou
   expect(same.filter(([page, to]) => isOffered(page, to))).toEqual([])
 })
 
+test("each part of an address is looked at once, however many it has", () => {
+  const parts = 600
+  const links = Array.from({ length: 20 }, (_, i) => link("Ferry", `${"/en".repeat(parts)}/p${i}`))
+  const { test: was } = RegExp.prototype
+  const { of } = Intl.DisplayNames.prototype
+  let [tests, asked] = [0, 0]
+  RegExp.prototype.test = function (s) {
+    tests++
+    return was.call(this, s)
+  }
+  Intl.DisplayNames.prototype.of = function (code) {
+    asked++
+    return of.call(this, code)
+  }
+  try {
+    expect(offered(links, "ferry")).toHaveLength(8)
+  } finally {
+    RegExp.prototype.test = was
+    Intl.DisplayNames.prototype.of = of
+  }
+  expect(asked).toBeLessThanOrEqual(1)
+  expect(tests).toBeLessThan(links.length * (parts * 2 + 1000))
+})
+
 test("the site of what is asked about is found by its name, or by the line it is in", () => {
   const about = "ferry museum opening hours When does the Ferry Museum open?"
   const links = [

@@ -180,12 +180,15 @@ export function webFor({ chat, answer, model, storage, instructions, signal, cha
     known.set(source.n, source);
     return source;
   };
-  /** A page that a search found, which keeps the number it has. */
-  const found = (url, title) => [...known.values()].find((k) => samePage(k.url, url)) ?? added(url, { title });
-  /**
-   * A page that another links to, which keeps its number too. What is read is what its source shows: a link
-   * never changes where the number of a result leads, not even to http or to www.
-   */
+  // What is read is what its source shows, so where a number leads doesn't change, not even to http or to www.
+  /** A page that a search found, by its exact address. One that was only linked to, and not read, becomes this result. */
+  const found = ({ url, title, ref }) => {
+    const all = [...known.values()];
+    const isOffer = (k) => k.from && !k.read;
+    const source = all.find((k) => k.url === url) ?? all.find((k) => isOffer(k) && samePage(k.url, url)) ?? added(url, { title });
+    return Object.assign(source, isOffer(source) ? { title, url, from: undefined, ref } : { ref });
+  };
+  /** A page that another links to. It is listed under the number the page has, which goes on leading where it did. */
   const linkedTo = ({ url, words, ref }, from) => {
     const all = [...known.values()];
     const source = all.find((k) => k.url === url) ?? all.find((k) => samePage(k.url, url) && k.ref) ?? added(url, { title: words, from });
@@ -253,10 +256,9 @@ export function webFor({ chat, answer, model, storage, instructions, signal, cha
       changed(false);
       return "Nothing was found. Try other words, or say that nothing was found.";
     }
-    const listed = results.map(({ title, url, snippet, ref }) => {
-      const source = found(url, title);
-      if (source.from) Object.assign(source, { title, url, from: undefined }); // a page linked to it before
-      source.ref = ref;
+    const listed = results.map((result) => {
+      const { title, url, snippet } = result;
+      const source = found(result);
       if (!answer.web.sources.includes(source)) answer.web.sources.push(source);
       (s.found ??= []).push(source.n);
       return `[${source.n}] ${title}\n${url}\n${snippet}`;
