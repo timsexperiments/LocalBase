@@ -6,6 +6,7 @@ import { AskError, type Question } from "../../src/research/ask.ts"
 import { citations } from "../../src/research/checks.ts"
 import { type Limits, LIMITS } from "../../src/research/limits.ts"
 import { makePlan, run, type World } from "../../src/research/loop.ts"
+import { figuresBySource } from "../../src/research/report.ts"
 import type { State } from "../../src/research/state.ts"
 import { TestClock } from "effect/testing"
 import { type WebSearchError, webError } from "../../src/websearch/errors.ts"
@@ -760,4 +761,24 @@ test("a page counts for whichever sub-question it answers, not only the one it w
   await t.all()
   expect(t.jobs("notes")[0]!.user).toContain("1. First part?\n2. Second part?")
   expect(t.s.notes.map((n) => n.part)).toEqual([1])
+})
+
+test("a note's figures are looked for once, however many sentences cite it", () => {
+  let looked = 0
+  const notes = [1, 2].map((source) => ({
+    part: 0,
+    source,
+    get claim() {
+      looked++
+      return `It is ${source}0 km.`
+    },
+    quote: "three",
+    when: "2025"
+  }))
+  const source = (n: number) => ({ n, url: `https://${n}.example/`, title: "", date: "2026-05-04", copyOf: 0 })
+  const known = figuresBySource(notes, new Map([1, 2].map((n) => [n, source(n)])))
+  for (let i = 0; i < 100; i++) known(notes, [1, 2])
+  expect(looked).toBe(2)
+  expect([...known(notes, [1])].sort()).toEqual(["10", "2025", "2026", "3", "4", "5"])
+  expect([...known([notes[1]!], [1])]).toEqual([])
 })

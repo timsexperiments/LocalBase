@@ -10,7 +10,7 @@ import { Effect } from "effect"
 import { askObject, askText, type AskError, type Model, numbers, objects, room, shape, strings, words } from "./ask.ts"
 import { checkedText, citations, claimLine, MAX_QUOTE, numbersGiven, numbersIn, sentences } from "./checks.ts"
 import { independent, inTurn, noteLine, NOT_ORDERS, SOME_QUOTE } from "./steps.ts"
-import type { Note, State } from "./state.ts"
+import type { Note, Source, State } from "./state.ts"
 import { start } from "../websearch/text.ts"
 
 const { integer, list, object, string } = shape
@@ -94,6 +94,18 @@ const proofread = (m: Model, text: string, given: string, check: (s: string) => 
       .trim()
   })
 
+/** The figures of the notes that some sources gave. Each note is looked through once, however often this is asked. */
+export const figuresBySource = (notes: ReadonlyArray<Note>, sources: ReadonlyMap<number, Source>) => {
+  const all = new Map(
+    notes.map((n) => [
+      n,
+      numbersGiven(`${n.claim} ${n.quote} ${n.when} ${sources.get(n.source)!.date.replaceAll("-", " ")}`)
+    ])
+  )
+  return (among: ReadonlyArray<Note>, cited: ReadonlyArray<number>): Set<string> =>
+    new Set(among.flatMap((n) => (cited.includes(n.source) ? all.get(n)! : [])))
+}
+
 /** Fills p piece by piece, so that whatever is there when time runs out can be used. */
 export const write = (m: Model, s: State, p: Pieces, today: string, changed: Effect.Effect<void>) =>
   Effect.gen(function* () {
@@ -102,19 +114,9 @@ export const write = (m: Model, s: State, p: Pieces, today: string, changed: Eff
       question: new Set(numbersIn(`${s.question} ${s.parts.map((x) => x.question).join(" ")}`)),
       year: today.slice(0, 4)
     }
-    const known = (notes: ReadonlyArray<Note>) =>
-      new Set(
-        notes.flatMap((n) =>
-          numbersGiven(`${n.claim} ${n.quote} ${n.when} ${sources.get(n.source)!.date.replaceAll("-", " ")}`)
-        )
-      )
+    const known = figuresBySource(s.notes, sources)
     const check = (text: string, notes: ReadonlyArray<Note>) =>
-      checkedText(
-        text,
-        new Set(notes.map((n) => n.source)),
-        (cited) => known(notes.filter((n) => cited.includes(n.source))),
-        asked
-      )
+      checkedText(text, new Set(notes.map((n) => n.source)), (cited) => known(notes, cited), asked)
     const proof = (text: string, notes: ReadonlyArray<Note>, more = "") => {
       const used = citations(text)
       // What the text cites comes first, in case not all of it fits.

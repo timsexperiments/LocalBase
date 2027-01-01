@@ -61,7 +61,14 @@ test.each([
 
 test("a single digit with a unit or a currency is a figure, and one that only counts isn't", () => {
   const known = new Set(numbersGiven("It rose by three percent to £2 billion, or 7 kg."))
-  for (const right of ["It rose 3%.", "£2 billion", "7 kg", "The 4 sources agree.", "Phase 5 ended."])
+  for (const right of [
+    "It rose 3%.",
+    "£2 billion",
+    "7 kg",
+    "The 4 sources agree.",
+    "Phase 5 ended.",
+    "In phase 5 an aide left."
+  ])
     expect([right, numbersKnown(right, known)]).toEqual([right, true])
   for (const wrong of [
     "It rose 8%.",
@@ -73,7 +80,24 @@ test("a single digit with a unit or a currency is a figure, and one that only co
     "8 kg",
     "an 8-hour day",
     "上昇は8%",
-    "8億"
+    "8億",
+    "8 m²",
+    "8 m2",
+    "8 percentage points",
+    "8 µg",
+    "8 kilometres",
+    "8 kilometers",
+    "8 kilograms",
+    "8 degrees",
+    "8 °C",
+    "8 lb",
+    "8 TWh",
+    "8 Jahre",
+    "8 jaar",
+    "8 heures",
+    "8年",
+    "8 kr",
+    "kr 8"
   ])
     expect([wrong, numbersKnown(wrong, known)]).toEqual([wrong, false])
 })
@@ -82,6 +106,29 @@ test("a claim holds no address, picture or source number of its own", () => {
   expect(claimLine("See ![x](https://a.example/p.png) [the *site*](https://b.example) at www.c.example [3].", 99)).toBe(
     "See x the site at."
   )
+})
+
+test.each([
+  "(source *1*)",
+  "(source_1)",
+  "(source|1)",
+  "(source <1)",
+  "(source ]1[)",
+  "(ref: *1, 2*)",
+  "[*1*]",
+  "(source ]*1*[ , _2_)",
+  "([source] #1)",
+  "(source (source *1*)1)"
+])("markup hides no source number in a claim: %p", (hidden) => {
+  const claim = claimLine(`The ferry never sails on time ${hidden}, say harbour staff`, 300)
+  const text = checkedText(`${claim} [3].`, new Set([1, 2, 3]), () => new Set())
+  expect([claim, citations(text)]).toEqual([claim, [3]])
+})
+
+test("what is taken out of a text leaves nothing behind that had to go", () => {
+  const given = (s: string) => checkedText(s, new Set([1]), () => new Set())
+  expect(given(`So. <img src=x alt=https://a.example/${"a".repeat(300)}>`)).toBe("So.")
+  expect(given("[a](b): //evil.example/x\nSo.")).toBe("So.")
 })
 
 test("a text keeps only the source numbers and figures it was given", () => {

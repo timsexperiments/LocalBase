@@ -84,9 +84,24 @@ const shortest = (whole: string, decimals: string): string => {
 }
 
 /** What makes a digit a figure that somebody measured, and not a count of the writer's own. */
-const MONEY = /(?:[$€£¥₹₩]|\b(?:USD|EUR|GBP|CHF|JPY|US\$))\s?$/
-const UNIT =
-  /^[\s\u00a0-]?(?:[%‰°$€£¥₹]|(?:per ?cent|percent|prozent|procent|pour cent|por ciento|USD|EUR|GBP|CHF|dollars?|euros?|pounds?|thousand|million(?:en|es|s)?|mln|mio|billion(?:en|es|s)?|bn|trillion|miljoen|miljard|milliarden?|milliards?|millones|[kmµ]?g|[kcmµn]?m[²³]?|km\/h|mph|miles?|feet|ft|[cm]?l|lit(?:er|re)s?|ton(?:ne)?s?|[kMG]?Wh?|[kMG]?Hz|[kMGT]B|[kM]?J|k?cal|kcal|[kM]?Pa|bar|m?mol|hours?|minutes?|seconds?|days?|weeks?|months?|years?|h|min)(?![\p{L}\p{Nd}])|[万億亿兆割円元])/iu
+const MONEY = /(?:[$€£¥₹₩]|\b(?:USD|EUR|GBP|CHF|JPY|SEK|NOK|DKK|kr\.?|US\$))\s?$/
+const UNIT = new RegExp(
+  String.raw`^[\s\u00a0-]?(?:[%‰°$€£¥₹]|[万億亿兆割円元年]|(?:${[
+    "per ?cent(?:age)?|prozent(?:punkten?)?|procent(?:punt(?:en)?)?|pour cent|por ciento",
+    "USD|EUR|GBP|CHF|SEK|NOK|DKK|kr|dollars?|euros?|pounds?",
+    "thousand|million(?:en|es|s)?|mln|mio|billion(?:en|es|s)?|bn|trillion|miljoen|miljard|milliarden?|milliards?|millones",
+    // Compatibility forms are resolved by now: m² is m2, and the micro sign a mu.
+    "[kmμ]?g|[kcmμn]?m[23]?|km/h|mph|[cm]?l|[kMGT]?Wh?|[kMG]?Hz|[kMGT]B|[kM]?J|k?cal|[kM]?Pa|bar|m?mol|lbs?|oz",
+    "(?:kilo|centi|milli)?(?:met(?:er|re)s?|gram(?:me)?s?)|kilos?|lit(?:er|re)s?|ton(?:ne)?s?|miles?|feet|foot|ft|inch(?:es)?",
+    "degrees?|grad celsius|graden|degrés?|grados?",
+    "h|min|hours?|minutes?|seconds?|days?|weeks?|months?|years?",
+    "stunden?|minuten?|sekunden?|tagen?|wochen?|monate?n?|jahre?n?",
+    "uur|uren|seconden?|dag(?:en)?|week|weken|maand(?:en)?|jaar|jaren",
+    "heures?|secondes?|jours?|semaines?|mois|ans|années?",
+    "horas?|minutos?|segundos?|días?|semanas?|mes(?:es)?|años?"
+  ].join("|")})(?![\p{L}\p{Nd}]))`,
+  "iu"
+)
 
 interface Figure {
   readonly n: string
@@ -195,22 +210,24 @@ const isYear = (n: number) => n >= 1900 && n <= 2100
 /** More than any claim has, and little enough to look through again and again. */
 const MAX_GIVEN = 4000
 
+/** Without addresses, pictures, markup and source numbers. Markup goes first, as it can hide a source number. */
+const unmarked = (s: string) =>
+  settled(s, (t) =>
+    t
+      .replace(/!\[/g, "[")
+      .replace(/\]\([^)]*\)/g, "]")
+      .replace(URLS, "")
+      .replace(/[`*_#|<>]+/g, " ")
+      .replace(/\s+/g, " ")
+      .replace(/ ([.,;!?])/g, "$1")
+      .replace(CITED, (all) => (cites(all) ? " " : all))
+      .replace(/\[[\d\s,;]*\]/g, " ")
+  )
+
 /** One line that may be shown and handed on: no address, picture, markup or source number, whoever wrote it. */
 export const claimLine = (s: string, max: number): string =>
-  plainLine(
-    settled(start(visible(s).replace(/\s+/g, " "), MAX_GIVEN), (t) =>
-      t
-        .replace(/!\[/g, "[")
-        .replace(/\]\([^)]*\)/g, "]")
-        .replace(URLS, "")
-        .replace(CITED, (all) => (cites(all) ? " " : all))
-        .replace(/\[[\d\s,;]*\]/g, " ")
-    )
-      .replace(BRACKETS, " ")
-      .replace(/[`*_#|<>]+/g, " ")
-      .replace(/ +([.,;!?])/g, "$1"),
-    max
-  )
+  // A bracket left over can hide one too, as in "(source ]1[)".
+  plainLine(unmarked(unmarked(start(visible(s), MAX_GIVEN)).replace(BRACKETS, " ")), max)
 
 /** Stand for the brackets of a source number that may stay. */
 const [OPEN, CLOSE] = ["\ue000", "\ue001"]
