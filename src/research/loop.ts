@@ -59,6 +59,8 @@ const look = (s: State, w: World) =>
     /** Found and not looked at yet, and links in pages, which wait until the results have been read. */
     let fresh: Array<Candidate> = []
     let links: Array<Candidate> = []
+    /** Searches asked for, each time one is: a refused one goes out again. */
+    let sent = 0
     let answered = 0
     let refusals = 0
     /** Searching is over for this research, or rests after a refusal. */
@@ -101,6 +103,7 @@ const look = (s: State, w: World) =>
     const search = (queue: Array<Wanted>) =>
       Effect.gen(function* () {
         while (queue.length > 0 && !over) {
+          sent++
           const q = queue[0]!
           const got = yield* Effect.result(w.search(q.words, kindOf(q.where)))
           queue.shift()
@@ -116,6 +119,7 @@ const look = (s: State, w: World) =>
             queue.push(q)
             over = !got.failure.later || ++refusals > limits.pausesMs.length
           }
+          over ||= queue.length > 0 && sent >= limits.searches
           s.unanswered = queue.filter((x) => over || x.refusedAt !== undefined).map((x) => x.words)
           resting = !ok && !over && queue.length > 0
           yield* w.changed
@@ -242,10 +246,10 @@ const look = (s: State, w: World) =>
     )
     for (s.level = 1; ; s.level++) {
       const before = s.notes.length
-      const left = Math.max(0, Math.min(limits.searchesPerLevel, limits.searches - searched.size))
+      const left = Math.max(0, Math.min(limits.searchesPerLevel, limits.searches - sent))
       const queue = wanted.filter(({ words }) => {
         const key = plain(words).text
-        if (searched.has(key) || searched.size >= limits.searches) return false
+        if (searched.has(key)) return false
         searched.add(key)
         return true
       })
@@ -269,7 +273,7 @@ const look = (s: State, w: World) =>
       if (over || s.level >= limits.levels || pages >= limits.pages || tried >= limits.tried) return
       // The first level may only have met pages that refuse their readers.
       if (s.notes.length === before && (s.level > 1 || before > 0)) return
-      const most = Math.min(limits.searchesPerLevel, limits.searches - searched.size)
+      const most = Math.min(limits.searchesPerLevel, limits.searches - sent)
       yield* doing("checking")
       const now = yield* next(model, s, Math.max(1, most), date)
       s.missing = [...now.missing]

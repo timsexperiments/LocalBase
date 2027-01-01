@@ -481,6 +481,17 @@ test("searches given up are named in the report, and what was found still stands
   expect(t.s.report).toContain("The search engines refused, so not everything was searched for: “two”, “one more”.")
 })
 
+test("searches sent again count towards the limit", async () => {
+  const t = setup({ ...endless, refuses: (nth) => (nth % 2 === 1 ? refused : undefined) })
+  await t.all()
+  expect(t.searched).toHaveLength(LIMITS.searches)
+  expect(new Set(t.searched).size).toBeLessThan(LIMITS.searches)
+  const one = setup({ ...endless, limits: { searches: 3 }, refuses: (nth) => (nth === 0 ? undefined : refused) })
+  await one.all()
+  expect(one.searched).toEqual(["one", "two", "one more"])
+  expect(one.s.report).toContain("not everything was searched for: “two”, “one more”.")
+})
+
 test("a search nobody answers while others are answered has found nothing", async () => {
   const t = setup({ refuses: (_, words) => (words === "two" ? refused : undefined) })
   await t.all()
