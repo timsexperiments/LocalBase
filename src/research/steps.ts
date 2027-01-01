@@ -6,7 +6,7 @@ import { kindOf, KINDS, MAX_WORDS } from "./search.ts"
 import { plainLine, start } from "../websearch/text.ts"
 import type { LinkedPage } from "../websearch/page.ts"
 import { askObject, type Model, numbers, objects, room, shape, strings, words } from "./ask.ts"
-import { claimLine, numbersGiven, numbersKnown, plain, quoted } from "./checks.ts"
+import { claimLine, namesIn, numbersGiven, numbersIn, numbersKnown, plain, quoted } from "./checks.ts"
 import { MAX_PART, MAX_QUESTION } from "./limits.ts"
 import { passages, terms } from "./passages.ts"
 import { siteOf } from "./sites.ts"
@@ -197,15 +197,17 @@ export const takeNotes = (
       if (!Array.isArray(o["notes"])) return undefined
       const about = `${page.title}\n${page.date.replaceAll("-", " ")}`
       const inPage = new Set(numbersGiven(`${about}\n${page.text}`))
+      // What a claim may say though its quote doesn't: names, and the questions' figures if the page has them at all.
+      const beside = [...namesIn(`${about}\n${page.text}\n${all}`), ...numbersIn(all).filter((n) => inPage.has(n))]
       const seen = new Set<string>()
       const notes = objects(o["notes"]).flatMap((n) => {
         const quote = quoted(read, words(n["quote"]))
         if (quote === undefined || seen.has(quote)) return []
         seen.add(quote)
         const said = claimLine(words(n["claim"]), MAX_CLAIM)
-        // A claim with a figure its quote doesn't have is replaced by the quote, wherever else the page has it.
+        // A claim with another figure that its quote doesn't have is replaced by the quote, wherever else the page has it.
         const claim =
-          said !== "" && numbersKnown(said, new Set(numbersGiven(`${about}\n${quote}`)))
+          said !== "" && numbersKnown(said, new Set([...beside, ...numbersGiven(`${about}\n${quote}`)]))
             ? said
             : claimLine(quote, MAX_CLAIM)
         const when = claimLine(words(n["when"]), 40)

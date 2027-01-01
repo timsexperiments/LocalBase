@@ -8,7 +8,7 @@
  */
 import { Effect } from "effect"
 import { askObject, askText, type AskError, type Model, numbers, objects, room, shape, strings, words } from "./ask.ts"
-import { checkedText, citations, claimLine, MAX_QUOTE, numbersGiven, numbersIn, sentences } from "./checks.ts"
+import { checkedText, citations, claimLine, MAX_QUOTE, namesIn, numbersGiven, numbersIn, sentences } from "./checks.ts"
 import { independent, inTurn, noteLine, NOT_ORDERS, SOME_QUOTE } from "./steps.ts"
 import type { Note, Source, State } from "./state.ts"
 import { start } from "../websearch/text.ts"
@@ -97,10 +97,10 @@ const proofread = (m: Model, text: string, given: string, check: (s: string) => 
 /** The figures of the notes that some sources gave. Each note is looked through once, however often this is asked. */
 export const figuresBySource = (notes: ReadonlyArray<Note>, sources: ReadonlyMap<number, Source>) => {
   const all = new Map(
-    notes.map((n) => [
-      n,
-      numbersGiven(`${n.claim} ${n.quote} ${n.when} ${sources.get(n.source)!.date.replaceAll("-", " ")}`)
-    ])
+    notes.map((n) => {
+      const { date, title } = sources.get(n.source)!
+      return [n, [...numbersGiven(`${n.claim} ${n.quote} ${n.when} ${date.replaceAll("-", " ")}`), ...namesIn(title)]]
+    })
   )
   return (among: ReadonlyArray<Note>, cited: ReadonlyArray<number>): Set<string> =>
     new Set(among.flatMap((n) => (cited.includes(n.source) ? all.get(n)! : [])))
@@ -110,8 +110,9 @@ export const figuresBySource = (notes: ReadonlyArray<Note>, sources: ReadonlyMap
 export const write = (m: Model, s: State, p: Pieces, today: string, changed: Effect.Effect<void>) =>
   Effect.gen(function* () {
     const sources = new Map(s.sources.map((x) => [x.n, x]))
+    const question = `${s.question} ${s.parts.map((x) => x.question).join(" ")}`
     const asked = {
-      question: new Set(numbersIn(`${s.question} ${s.parts.map((x) => x.question).join(" ")}`)),
+      question: new Set([...numbersIn(question), ...namesIn(question)]),
       years: new Set([0, 1].map((ago) => String(Number(today.slice(0, 4)) - ago)))
     }
     const known = figuresBySource(s.notes, sources)

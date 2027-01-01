@@ -731,6 +731,41 @@ test("one quote given twice is one note, and a claim has no figure its own quote
   expect(t.s.notes.map((n) => n.claim)).toEqual(["The pump costs £980 a year", "Gas costs £1,030."])
 })
 
+test("a claim may name what its question asks about, and no figure or name that is another's", async () => {
+  const text =
+    "They met in Antalya in 2026. They also adopted a separate decision on money. It took 12 days and 90 votes."
+  const quote = "They also adopted a separate decision on money"
+  const right = [
+    "COP31 adopted a separate decision on money.",
+    "In November 2026 COP 31 adopted a decision on money.",
+    "A decision on money got 90 votes at COP31."
+  ]
+  const wrong = [
+    "COP30 adopted a separate decision on money.",
+    "COP31 adopted it in 12 days.",
+    "COP31 adopted it for Windows 11."
+  ]
+  const claims: Array<string> = []
+  for (const claim of [...right, ...wrong]) {
+    const t = setup({
+      results: (w) => (w === "one" ? [site(1)] : []),
+      web: { [site(1)]: { text } },
+      answers: {
+        plan: () => ({
+          question: "What did COP31 decide in November 2026 with 90 votes on Windows 11?",
+          parts: [
+            { question: "What did COP31 decide in November 2026 with 90 votes on Windows 11?", searches: ["one"] }
+          ]
+        }),
+        notes: () => ({ notes: [{ claim, quote, when: "" }], links: [] })
+      }
+    })
+    await t.all()
+    claims.push(t.s.notes[0]!.claim)
+  }
+  expect(claims).toEqual([...right, ...wrong.map(() => quote)])
+})
+
 test("a figure of the question or of today is no source's, but the year is", async () => {
   const t = setup({
     answers: {
@@ -776,11 +811,20 @@ test("a note's figures are looked for once, however many sentences cite it", () 
     when: "2025"
   }))
   const source = (n: number) => ({ n, url: `https://${n}.example/`, title: "", date: "2026-05-04", copyOf: 0 })
-  const known = figuresBySource(notes, new Map([1, 2].map((n) => [n, source(n)])))
+  const titled = { ...source(2), title: "COP31 ended after 12 days" }
+  const known = figuresBySource(
+    notes,
+    new Map([
+      [1, source(1)],
+      [2, titled]
+    ])
+  )
   for (let i = 0; i < 100; i++) known(notes, [1, 2])
   expect(looked).toBe(2)
   expect([...known(notes, [1])].sort()).toEqual(["10", "2025", "2026", "3", "4", "5"])
   expect([...known([notes[1]!], [1])]).toEqual([])
+  // A page's title gives the name it is about, and no figure.
+  expect([...known(notes, [2])].filter((n) => ["cop31", "31", "12"].includes(n))).toEqual(["cop31"])
 })
 
 test.each([

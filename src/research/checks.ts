@@ -103,27 +103,84 @@ const UNIT = new RegExp(
   "iu"
 )
 
+/** Units that are only units right after the number, as in 3pm, 10k and 2x. */
+const ATTACHED = /^(?:am|pm|[kxpcf])(?![\p{L}\p{Nd}])/iu
+
+/** Letters of scripts that put spaces between words. In others a number stands right beside any word. */
+const LETTER = String.raw`\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}`
+/** Letters with digits after them, as in COP31, H5N1 and GPT-4. */
+const NAME = new RegExp(
+  String.raw`(?<![${LETTER}\p{M}\p{Nd}])([${LETTER}][${LETTER}\p{M}]{0,19})([-‐]?)(\p{Nd}[${LETTER}\p{M}\p{Nd}]*(?:\.\p{Nd}+)?)`,
+  "gu"
+)
+/** One digit with a capital, as in 3D and 5G. */
+const SHORT_NAME = new RegExp(String.raw`(?<![${LETTER}\p{M}\p{Nd}.,$€£¥-])\p{Nd}[DG](?![${LETTER}\p{Nd}])`, "gu")
+/** What stands before a number without making it a name. */
+const NO_NAME = /^(?:USD|EUR|GBP|CHF|JPY|SEK|NOK|DKK|kr|x)$/i
+const BEFORE_HYPHEN = /^(?:mid|pre|post|early|late|non|sub|since|until)$/i
+/** Units and substances that end in a digit. They say nothing that a source must have. */
+const NO_FIGURE = /^(?:[kcdmμn]?m[23]|(?:ft|in)[23]|[a-z]{0,2}co2(?:e|eq)?|ch4|n2o|no2|so2|h2o)$/
+const YEAR = /^(?:19|20)\d\d$/
+/** A capitalised word right before a number, as in Windows 11. */
+const WORD = new RegExp(String.raw`(?<![${LETTER}\p{M}\p{Nd}])([${LETTER}][${LETTER}\p{M}]{0,19}) $`, "u")
+
 interface Figure {
+  /** The number, or the whole name in small letters. */
   readonly n: string
+  readonly name: boolean
   /** One digit that counts something, with no unit or currency. */
   readonly bare: boolean
+  /** The same written the other way: "cop 31" for COP31, and "cop31" for COP 31. */
+  readonly also?: string
 }
 
 const figuresIn = (given: string): Array<Figure> => {
-  const s = given.normalize("NFKC")
-  return [...s.matchAll(NUMBER)].map((m) => {
+  const found: Array<Figure & { readonly at: number }> = []
+  const named = (all: string, at: number, also?: string) => {
+    found.push({ n: all, name: true, bare: false, at, ...(also === undefined ? {} : { also }) })
+  }
+  const s = given
+    .normalize("NFKC")
+    .replace(NAME, (all: string, word: string, hyphen: string, rest: string, at: number) => {
+      if (NO_NAME.test(word) || YEAR.test(rest)) return all
+      if (hyphen !== "" && (!/\p{Lu}/u.test(word) || BEFORE_HYPHEN.test(word))) return all
+      const name = (word + rest).toLowerCase().replace(/(?<=\p{Nd})s$/u, "")
+      // A unit before its digit still makes a figure of what stands before it, as in 8 m2.
+      if (NO_FIGURE.test(name)) return all.replace(/\p{Nd}/gu, "\ue002")
+      named(name, at, /^\p{Nd}+$/u.test(rest) ? `${word.toLowerCase()} ${rest}` : undefined)
+      // Keeps every place, and no digit that would be read again.
+      return "\ue002".repeat(all.length)
+    })
+    .replace(SHORT_NAME, (all, at: number) => {
+      named(all.toLowerCase(), at)
+      return "\ue002\ue002"
+    })
+  for (const m of s.matchAll(NUMBER)) {
     const n = shortest(m[1]!, m[2] ?? "")
     const end = m.index + m[0].length
-    const measured = () => MONEY.test(s.slice(Math.max(0, m.index - 5), m.index)) || UNIT.test(s.slice(end, end + 20))
-    return { n, bare: n.length < 2 && !measured() }
-  })
+    const before = s.slice(Math.max(0, m.index - 22), m.index)
+    const after = s.slice(end, end + 20)
+    const measured = MONEY.test(before.slice(-5)) || UNIT.test(after) || ATTACHED.test(after)
+    const word = WORD.exec(before)?.[1]
+    const also = word !== undefined && /\p{Lu}/u.test(word) ? { also: (word + n).toLowerCase() } : {}
+    found.push({ n, name: false, bare: n.length < 2 && !measured, at: m.index, ...also })
+  }
+  return found.sort((a, b) => a.at - b.at)
 }
 
+/** Whether a figure or name is among those known. */
+const has = (known: ReadonlySet<string>, { n, also }: Figure) => known.has(n) || (also !== undefined && known.has(also))
+
 /**
- * The numbers in a text, each without what groups its digits. "1,200" and "1.200" are both 1200, and a
- * number written with a point or a comma is the same number.
+ * The numbers in a text, each without what groups its digits, and the names that hold digits. "1,200" and "1.200" are
+ * both 1200, and a number written with a point or a comma is the same number.
  */
 export const numbersIn = (s: string): Array<string> => figuresIn(s).map(({ n }) => n)
+
+/** Those of a text that are names, as in COP31, also when it puts a space into them. */
+export const namesIn = (s: string): Array<string> =>
+  figuresIn(s).flatMap(({ n, name, also }) => (name ? [n] : also === undefined ? [] : [spaced(also, n)]))
+const spaced = (word: string, n: string) => `${word.slice(0, word.length - n.length)} ${n}`
 
 /** Small numbers as words, in some languages: a model writes "three percent" as 3%. */
 const SMALL = [
@@ -148,6 +205,7 @@ const fromHan = (c: string) => String(c === "零" ? 0 : c === "两" || c === "�
 /** The numbers that texts give somebody who reads them, also as words. */
 export const numbersGiven = (s: string): Array<string> => [
   ...numbersIn(s),
+  ...namesIn(s),
   ...plain(s)
     .text.split(" ")
     .flatMap((w) => SPOKEN.get(w) ?? []),
@@ -165,19 +223,23 @@ export interface Asked {
 /**
  * Whether the figures of a sentence may stand beside what it cites. Code can't tell a condition of the question's
  * that is said again ("for a home of 90 m²") from a finding, so such a figure needs another that the sources have.
+ * A name with digits is no finding, and only has to be one that the sources or the question use.
  * A sentence with no source to cite may say the question's.
  */
 const borneOut = (s: string, known: ReadonlySet<string>, cites: boolean, { question, years }: Asked): boolean => {
-  const figures = figuresIn(s).filter(({ bare }) => !bare)
-  const rest = figures.filter(({ n }) => !known.has(n) && !years.has(n))
+  const all = figuresIn(s).filter(({ bare }) => !bare)
+  const figures = all.filter(({ name }) => !name)
+  const rest = figures.filter((f) => !has(known, f) && !years.has(f.n))
   return (
-    rest.every(({ n }) => question.has(n)) && (rest.length === 0 || !cites || figures.some(({ n }) => known.has(n)))
+    all.every((f) => !f.name || has(known, f) || has(question, f)) &&
+    rest.every(({ n }) => question.has(n)) &&
+    (rest.length === 0 || !cites || figures.some((f) => has(known, f)))
   )
 }
 
-/** Whether each figure of a text is among those known. One digit alone is as often a count of the model's own. */
+/** Whether each figure and name of a text is among those known. One digit alone is as often a count of the model's own. */
 export const numbersKnown = (s: string, known: ReadonlySet<string>): boolean =>
-  figuresIn(s).every(({ n, bare }) => bare || known.has(n))
+  figuresIn(s).every((f) => f.bare || has(known, f))
 
 const URLS = /(?:https?:\/\/|mailto:|\bwww\.)[^\s)\]>]+/gi
 
