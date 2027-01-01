@@ -51,18 +51,18 @@ Turning the switch off during a reply ends its searching.
 
 For a question that one search doesn't settle, choose the globe, then **Research my next message**, and send the question. It uses the chat's model, which doesn't need to be able to use tools, and the same permission, `web:search`.
 
-1. **It makes a plan** of up to 6 smaller questions. Change, add or remove them, then choose **Start research**. Nothing is searched for before that.
+1. **It makes a plan** of up to 6 smaller questions. Change, add or remove them, then choose **Start research**. Under each are the first words it will search for. The model writes them after it sees the end of the chat, so look whether they say something you don't want to send. A question you change is searched for as you wrote it. Nothing is searched for before you start.
 2. **It searches, reads and takes notes.** From each page the model keeps short claims with the words that support them. LocalBase drops a note whose words aren't on the page. A page about something else of the same name gives no notes.
 3. **It looks for what is missing,** and searches again for that or follows links in the pages, up to 4 rounds.
 4. **It writes a report:** the answer and how sure it is, the findings, what they come to together, where sources disagree, and what it couldn't find. Each part is then checked against the notes, and corrected.
 
-You see what it is doing. **Finish now** writes the report from what it has. **Stop** ends it without one. It goes on when you close the page, and the report is there when you come back. You can use other chats meanwhile, though their replies are slower, because they share the model.
+You see what it is doing. **Finish now** writes the report from what it has. **Stop** ends it without one. It goes on when you close the page, and the report is there when you come back. You can use other chats meanwhile, though their replies are slower, because they share the model. A chat on another model makes LocalBase change models for each message and back again, which can take long. It waits for the page or text that research is on, and may be told that the model is busy.
 
-**You approve the plan, not each search.** What it finds decides what it searches for next, also in a chat that is set to "Ask me first".
+**You approve the plan and its first searches, not each later one.** What it finds decides what it searches for next, also in a chat that is set to "Ask me first".
 
 | For one research | At most |
 | --- | --- |
-| Searches | 12, at least 20 seconds apart |
+| Searches sent | 12, at least 20 seconds apart. One that is refused and sent again counts again |
 | Pages read | 24, and 4 from one site |
 | Searching and reading | 20 minutes |
 | All of it, after you start it | 35 minutes |
@@ -101,7 +101,7 @@ Research also asks your SearXNG's `news` engines when a question is about someth
 
 LocalBase makes these requests, not your browser, with no cookies, referrer or account, and without its name. The chat itself isn't sent, but the model writes the search words, so **they can repeat something you said**. Use "Ask me first" in a chat where that matters.
 
-**Research** sends more: up to 12 searches, whose words come from your question, the last messages of the chat and the pages it reads.
+**Research** sends more: up to 12 searches, counting those sent again after a refusal, whose words come from your question, the last messages of the chat and the pages it reads.
 
 Searches aren't logged, counted or exported. The words can be in the [run file](privacy.md#what-is-stored-and-where) that holds a reply while it is made, for up to 30 minutes after. A research is kept in [a file of its own](privacy.md#what-is-stored-and-where), for up to a day after it ends. A saved chat holds its searches and sources as it holds its messages.
 
@@ -112,6 +112,7 @@ Searches aren't logged, counted or exported. The words can be in the [run file](
 | What it says or shows | What to do |
 | --- | --- |
 | A research found nothing usable | The sites may refuse automated reading. Look at what it has done, and ask in other words |
+| Web search was turned off, or you may no longer do research | Whoever runs this LocalBase changed that while it went. No more is searched or read. What was found can still be written up if you may still use research |
 | Searches were refused | Wait an hour or so, and turn on [more engines](#give-it-enough-search-engines). Ordinary searches are refused too meanwhile |
 | Your other research must end first | One at a time for each person. Chat offers one whose chat is gone when you open a chat |
 | The service doesn't answer in JSON | Add `json` to `search.formats`, as above |

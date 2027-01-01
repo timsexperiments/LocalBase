@@ -33,7 +33,7 @@ Everything is under the data directory, `~/.local/share/local-base` by default, 
 | **Usage totals** | `local-base.db` | **On by default.** Hourly counts, tokens and durations per key or person, route, model and status, kept 30 days. Never prompts, replies, IP addresses or request bodies. See [usage and activity](usage.md), which also shows how to turn it off or clear it |
 | **Backups** | Where you write them, on this computer | **With a password, a backup is encrypted. Without one it isn't, and leaves your secrets out unless you ask for them.** It's written only to this computer, and nothing uploads it. Keep it private. See [backup and restore](backup.md) |
 | **Detached run checkpoints** | `runs/<id>.json` (0600) | **Model output in plaintext.** Prompts aren't stored. Deleted when dismissed, or 30 minutes after the run ends |
-| **Research in Chat** | `research/<id>.json` (0600) | **In plaintext:** the question, the last messages it was given to understand it, the plan, search words, addresses, notes with short quotes, and the report. Never whole pages. Deleted once the page has the report, when you stop it, or a day after it ends. Never in a backup |
+| **Research in Chat** | `research/<id>.json` (0600) | **In plaintext:** the question, the plan, search words, addresses, notes with short quotes, and the report. Never whole pages, and never the chat, though the plan can repeat something in it. Chat deletes it once it has the report, or when you stop it there. Otherwise, and when it is stopped over the API, it goes a day after it ends, or when it is deleted. Never in a backup |
 | Custom voices | `voices/` (0700, files 0600) | The reference audio you added |
 | Models and runtimes | `models/`, `bin/runtimes/` | Downloaded files |
 

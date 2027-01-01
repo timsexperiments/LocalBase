@@ -112,13 +112,14 @@ A [research](../web-search.md#research-a-question) reads more pages and follows 
 | Have the model tell it about the chat | The request that holds a page holds only that page and the questions of the plan. No tools are offered, and only notes and link numbers are taken from the answer |
 | Put orders into later steps | Only notes go on: up to 6 a page, each a short claim whose quote code finds on that page. They are marked as data, as pages are |
 | Lead the reader somewhere | A link is chosen by its number among those on the page. It goes through `netguard/` and `robots.txt` like any page, at most 2 links from a search result |
-| Get itself cited for what it doesn't say | Code removes a source number the notes don't have, and a sentence with a figure that isn't in the notes it cites |
+| Get itself cited for what it doesn't say | Code takes brackets, addresses and source numbers out of every claim and quote before the model that writes sees them. It removes a source number the notes don't have, and a sentence with a figure that isn't in the notes it cites |
 | Pass as many voices | Sites that belong together count once, and so do pages with mostly the same text. How sure the report sounds is capped by how many are left |
-| Keep it going | The gateway counts searches, pages, pages a site and time, whatever the model says |
+| Keep it going | The gateway counts searches, also those sent again, pages, pages a site and time, whatever the model says. A page or an answer made to be slow to look through is cut and read in one pass |
+| Go on for somebody who may not any more | The key, or the person's permissions, are looked up again before each request to the model, each search and each page. So is whether web search is still on. What is under way then is finished |
 
 What remains:
 
-- **Search words come from the question, the chat's last messages and the notes,** so a page can influence what is searched for next, and those words can repeat something from the question. The person sees the plan, not these words, before they are sent.
+- **Search words come from the question, the chat's last messages and the notes,** so a page can influence what is searched for next, and those words can repeat something from the question. The person sees the plan and its first search words before they are sent, not those that follow.
 - **A false claim that is really on a page passes the checks.** They show that a page says something, not that it is true.
 - **The question, notes and report are on the disk in plain text** until the research is deleted.
 
