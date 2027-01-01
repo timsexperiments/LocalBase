@@ -363,9 +363,12 @@ export const platformVariable = (
   name: "HOME" | "USERPROFILE" | "LOCALAPPDATA" | "TMPDIR" | "XDG_CACHE_HOME" | "XDG_CONFIG_HOME" | "XDG_RUNTIME_DIR"
 ): Effect.Effect<string> => namedVariable(name)
 
+/** ggml's switch against card memory that the processor can write to; runtime/gpuPin.ts says what LocalBase does with it. */
+export const CARD_MEMORY_ONLY = "GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM"
+
 /** Whether a service definition may set a variable. */
 export const isForService = (name: string): boolean =>
-  name.startsWith("OTEL_") || name === environment.secretsKeyFile.name
+  name.startsWith("OTEL_") || name === environment.secretsKeyFile.name || name === CARD_MEMORY_ONLY
 
 /** The account's systemd runtime directory, or "". su and cron leave XDG_RUNTIME_DIR unset while it exists. */
 export const linuxRuntimeDir: Effect.Effect<string> = Effect.map(platformVariable("XDG_RUNTIME_DIR"), (set) => {
@@ -373,7 +376,10 @@ export const linuxRuntimeDir: Effect.Effect<string> = Effect.map(platformVariabl
   return set !== "" ? set : existsSync(standard) ? standard : ""
 })
 
-/** The variables a service definition carries, if they are set: OTEL_*, as written, and where the key to stored secrets is. */
+/**
+ * The variables a service definition carries, if they are set: OTEL_* and the card memory switch, as written,
+ * and where the key to stored secrets is.
+ */
 export const variablesForService: Effect.Effect<Record<string, string>> = Effect.gen(function* () {
   const set: Record<string, string> = {}
   for (const { name } of variables.filter(isOtel)) {
@@ -383,5 +389,7 @@ export const variablesForService: Effect.Effect<Record<string, string>> = Effect
   const keyFile = yield* namedVariable(environment.secretsKeyFile.name)
   // A service starts in another directory.
   if (keyFile !== "") set[environment.secretsKeyFile.name] = resolve(keyFile)
+  const cardMemory = yield* namedVariable(CARD_MEMORY_ONLY)
+  if (cardMemory !== "") set[CARD_MEMORY_ONLY] = cardMemory
   return set
 })

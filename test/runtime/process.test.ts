@@ -226,10 +226,18 @@ test("only closed connections on the port itself, with no listener, leave it fre
 })
 
 test("a backend gets what it is launched with, and nothing else the gateway was started with", async () => {
-  setEnv({ DATABASE_URL: "planted-url", LLAMA_API_KEY: "planted-key", GGML_INHERITED: "inherited-value" })
+  setEnv({
+    DATABASE_URL: "planted-url",
+    LLAMA_API_KEY: "planted-key",
+    GGML_INHERITED: "inherited-value",
+    GGML_OUT: "planted-out"
+  })
   const lines: Array<string> = []
   const onLine = (line: string) => Effect.sync(() => lines.push(line))
-  await ends(await start("/usr/bin/env", [], { env: { LLAMA_API_KEY: "launch-key" }, onLine }), 60_000)
+  await ends(
+    await start("/usr/bin/env", [], { env: { LLAMA_API_KEY: "launch-key", GGML_OUT: undefined }, onLine }),
+    60_000
+  )
   expect(lines.join("\n")).not.toContain("planted-")
   expect(lines).toContain("GGML_INHERITED=inherited-value")
   expect(lines).toContain("LLAMA_API_KEY=launch-key")

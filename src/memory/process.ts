@@ -8,7 +8,7 @@ export type Spawner = ChildProcessSpawner.ChildProcessSpawner["Service"]
 
 export interface RunOptions {
   /** The child's whole environment; the gateway's own when not given. */
-  readonly env?: Record<string, string>
+  readonly env?: Record<string, string | undefined>
   /** stdout and stderr together. */
   readonly combined?: boolean
   /** Also what a program printed that exited with an error. */

@@ -10,6 +10,7 @@ import { definition } from "../../src/backends/definition.ts"
 import { plannedGpu } from "../../src/memory/specs.ts"
 import { bearerKey } from "../../src/runtime/access.ts"
 import type { LaunchCommand } from "../../src/runtime/backend.ts"
+import { askProgram } from "../../src/runtime/command.ts"
 import { onPlannedGpu } from "../../src/runtime/gpuPin.ts"
 import { unusableGpu } from "../../src/runtime/hostPlacement.ts"
 import type { Target } from "../../src/runtime/target.ts"
@@ -67,6 +68,67 @@ test.each<[string, string, string, ReadonlyArray<string>]>([
   expect(pinned.env).toMatchObject({ KEPT: "1", CUDA_VISIBLE_DEVICES: a10.uuid })
   const cannotChoose = accelerator === "vulkan" && args.length === 0
   expect(logs.events("runtime.gpu-not-chosen")).toHaveLength(cannotChoose ? 1 : 0)
+})
+
+const MAPPED_OFF = "GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM"
+test.each<[string, string, NodeJS.Platform, string | undefined, string | undefined]>([
+  ["llama-server/v1", "vulkan", "linux", undefined, "1"],
+  ["tts-server/v1", "vulkan", "linux", undefined, "1"],
+  ["whisper-server/v1", "vulkan", "linux", undefined, "1"],
+  ["sd-server/v1", "vulkan", "linux", undefined, "1"],
+  ["crispasr/v1", "vulkan", "linux", undefined, "1"],
+  ["sd-server/v1", "vulkan", "linux", "yes", "yes"],
+  ["sd-server/v1", "vulkan", "linux", "0", undefined],
+  ["sd-server/v1", "vulkan", "linux", "", undefined],
+  ["sd-server/v1", "vulkan", "win32", undefined, undefined],
+  ["sd-server/v1", "cuda", "linux", undefined, undefined],
+  ["crispasr/v1", "rocm", "linux", undefined, undefined]
+])("%s on %s on %s, set to %p by the person, starts with card memory unmapped: %p", async (...row) => {
+  const [adapter, accelerator, platform, own, expected] = row
+  const capability = { "whisper-server/v1": WHISPER, "sd-server/v1": IMAGE }[adapter]
+  setEnv({ GGML_FAKE_GPUS: VULKAN_ORDER, GGML_FAKE_CAPABILITIES: capability, [MAPPED_OFF]: own })
+  const target = targetOn(adapter, accelerator)
+  const { env } = await run(onPlannedGpu([a10], target, true, command(), platform))
+  const printed = (await run(askProgram({ bin: "/usr/bin/env", env }, [])))!.split("\n")
+  const seen = printed.find((line) => line.startsWith(MAPPED_OFF))
+  expect(seen).toBe(expected === undefined ? undefined : `${MAPPED_OFF}=${expected}`)
+})
+
+test.each(["", "-1", "MIG-1", "9"])(
+  "CUDA_VISIBLE_DEVICES=%p names no GPU to hold a backend to, but Vulkan may still open the card",
+  async (visible) => {
+    setEnv({ CUDA_VISIBLE_DEVICES: visible, [MAPPED_OFF]: undefined })
+    const launch = (accelerator: string) =>
+      run(onPlannedGpu(gpus, targetOn("sd-server/v1", accelerator), true, command(), "linux"))
+    const { args, env } = await launch("vulkan")
+    expect({ args, env }).toEqual({ args: ["-m", "x"], env: { KEPT: "1", [MAPPED_OFF]: "1" } })
+    expect((await launch("cuda")).env).toEqual({ KEPT: "1" })
+  }
+)
+
+test.each<[string, string | undefined]>([
+  ["0", undefined],
+  ["yes", "yes"]
+])("a backend's own %p for card memory wins over the person's", async (own, expected) => {
+  setEnv({ [MAPPED_OFF]: "person" })
+  const plain = { ...command(), env: { [MAPPED_OFF]: own } }
+  const { env } = await run(onPlannedGpu([a10], targetOn("crispasr/v1", "vulkan"), true, plain, "linux"))
+  expect(env?.[MAPPED_OFF]).toBe(expected)
+})
+
+test.each<[NodeJS.Platform, string | undefined]>([
+  ["linux", "1"],
+  ["win32", undefined]
+])("on a %s computer, card memory is unmapped: %p", async (platform, expected) => {
+  setEnv({ [MAPPED_OFF]: undefined })
+  const real = Object.getOwnPropertyDescriptor(process, "platform")!
+  Object.defineProperty(process, "platform", { ...real, value: platform })
+  try {
+    const { env } = await run(onPlannedGpu([a10], targetOn("crispasr/v1", "vulkan"), true, command()))
+    expect(env?.[MAPPED_OFF]).toBe(expected)
+  } finally {
+    Object.defineProperty(process, "platform", real)
+  }
 })
 
 test("a CPU backend, and a computer without an NVIDIA GPU, start as they are", async () => {

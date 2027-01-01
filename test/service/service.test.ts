@@ -91,14 +91,18 @@ describe("a definition", () => {
     { program: PROGRAM, arguments: ["--root", ROOT, "serve"] },
     ROOT,
     "tok",
-    { OTEL_TRACES_SAMPLER: "always_on", OTEL_EXPORTER_OTLP_HEADERS: "authorization=Bearer $a %b" }
+    {
+      GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM: "0\r\nExecStartPre=/x",
+      OTEL_TRACES_SAMPLER: "always_on",
+      OTEL_EXPORTER_OTLP_HEADERS: "authorization=Bearer $a %b"
+    }
   ] as const
 
   test("for systemd quotes what systemd would read as its own", () => {
     const unit = renderSystemd(...parts)
     const lines = unit
       .split("\n")
-      .filter((line) => /^(ExecStart|WorkingDirectory|Environment|UMask|Restart)=/.test(line))
+      .filter((line) => /^(ExecStart|ExecStartPre|WorkingDirectory|Environment|UMask|Restart)=/.test(line))
     expect(lines).toEqual([
       `ExecStart="/opt/a$$b%%h \\"c\\"/<lb>&" "--root" "/r 1/%%i;x/q\\"uo'te\\\\back/zoë" "serve"`,
       `WorkingDirectory=/r\\x201/%%i;x/q\\x22uo'te\\x5cback/zoë`,
@@ -106,6 +110,7 @@ describe("a definition", () => {
       "UMask=0077",
       `Environment="LOCALBASE_SERVICE_ID=com.localbase.gateway.x"`,
       `Environment="LOCALBASE_SERVICE_TOKEN=tok"`,
+      `Environment="GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=0\\r\\nExecStartPre=/x"`,
       `Environment="OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer $a %%b"`,
       `Environment="OTEL_TRACES_SAMPLER=always_on"`
     ])
@@ -139,11 +144,12 @@ describe("a definition", () => {
     ok(newDefinition(root, { program: "/p", arguments: ["--root", root, "serve"] }, "tok"))
 
   test("is written with a manifest that says what the service runs", async () => {
-    resetEnv({ OTEL_TRACES_SAMPLER: "always_on" })
+    resetEnv({ OTEL_TRACES_SAMPLER: "always_on", GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM: "0" })
     const { dir } = await newRoot()
     const d = await defined(dir)
     await ok(writeDefinition(d, dir))
     expect(d.contents).toContain("OTEL_TRACES_SAMPLER")
+    expect(d.contents).toMatch(/GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM(=0"|<\/key><string>0<)/)
     expect(fs.readFileSync(d.metadata.definitionPath, "utf8")).toBe(d.contents)
     expect(readManifest(dir)).toEqual({ state: "valid", manifest: d.manifest })
     expect(installedInvocation(dir)).toEqual({ program: "/p", arguments: ["--root", dir, "serve"] })

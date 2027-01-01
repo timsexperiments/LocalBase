@@ -50,6 +50,16 @@ When `--list-devices` doesn't show the planned GPU, NVIDIA's Vulkan driver is mi
 
 On Vulkan this has run on one computer with one NVIDIA GPU, and not with two of the same model. On CUDA it has run on none.
 
+## Card memory on NVIDIA and Linux
+
+ggml prefers card memory that the processor can write to directly. Our llama.cpp build does so only with a large BAR1 window (resizable BAR), the other engines without that check. On an RTX 4070 SUPER with driver 615.78.08, the driver refused some of those mappings when sd-server loaded a model, and wrote hundreds of kernel log lines with `NV_ERR_NO_MEMORY`. The pictures were still right. Others have reported similar lines before a lockup, for example in [open-gpu-kernel-modules#1396](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1396).
+
+`src/runtime/gpuPin.ts` therefore sets `GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM=1` for every Vulkan backend on Linux when `nvidia-smi` lists a GPU, also when `CUDA_VISIBLE_DEVICES` names none, because Vulkan ignores that. It asks ggml not to use such memory but to upload through a buffer in system memory. Memory that the processor can also see may still be chosen. Tried once on that card, with the variable set by hand: one 256x256 picture of one step, and no driver line during it or in the hour after. Earlier runs without it wrote 822 lines at the first picture. **Why the log stayed quiet is unknown:** BAR1 use still rose with card memory, to 7,077 MiB against 7,074 MiB. LocalBase setting the variable itself hasn't run on a card yet, and nobody has measured the speed.
+
+- **Your own value wins.** Put it before `local-base serve`. For a service, put it before any command that starts or restarts the service, such as `start`, `restart`, `upgrade`, `upgrade rollback`, `config apply` or a model setup. The service loses the value when one of them runs without it, so set it in your shell's profile if you want it to stay. ggml takes any value as on, even `0`, so for `0` LocalBase starts the backend without the variable. An empty value does the same with `serve`, but a service never gets it.
+- **Several makes of GPU:** it applies to the backend's whole process, not to one card. That is harmless where the backend is held to the NVIDIA GPU. One that can't be held to it, such as CrispASR, may upload more slowly to an AMD or Intel card.
+- **Without `nvidia-smi`,** LocalBase doesn't know about the card and sets nothing.
+
 ## Release a runtime
 
 A change that needs a new runtime can merge first if its backend definition has `runtime.since`, the first release that can run it. Until the pin reaches that release, LocalBase doesn't offer the backend.

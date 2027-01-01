@@ -40,7 +40,7 @@ const QUESTION_TIMEOUT = "10 seconds"
 
 /** What a backend's program prints for args such as --help, or undefined when it fails or hangs. */
 export const askProgram = Effect.fnUntraced(function* (
-  program: { readonly bin: string; readonly env?: Readonly<Record<string, string>> | undefined },
+  program: { readonly bin: string; readonly env?: Readonly<Record<string, string | undefined>> | undefined },
   args: ReadonlyArray<string>,
   options: Omit<RunOptions, "env"> = {}
 ) {

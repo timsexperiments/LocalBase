@@ -107,4 +107,4 @@ These are for LocalBase itself and its developers. A release build ignores the `
 
 <!-- End of generated tables. -->
 
-The service doesn't read your shell's environment. `start` and `restart` pass on only the `OTEL_*` variables, so save other settings instead.
+The service doesn't read your shell's environment. Any command that starts or restarts the service, such as `start`, `restart`, `upgrade` or `config apply`, passes on only the `OTEL_*` variables, `LOCALBASE_SECRETS_KEY_FILE` and [`GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM`](internals/native-runtimes.md#card-memory-on-nvidia-and-linux). The service loses such a value when one of these commands runs without it. Save other settings instead.
