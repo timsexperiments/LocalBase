@@ -228,7 +228,8 @@ export const labTranscriptEdit = (u: UI, r: Req, w: Res) => transcriptFields(u, 
 
 const transcriptFields = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const run = yield* findRun(u, r, r.pathValue("id"))
-  if (run === undefined) return yield* transcriptGone(u, r, w)
+  if (run === "later") return yield* transcriptError(u, r, w, LATER)
+  if (run === "gone") return yield* transcriptGone(u, r, w)
   const v = yield* labItem(u, r, run)
   if ((v.Segments?.length ?? 0) > TRANSCRIPT_LINES) {
     const most = TRANSCRIPT_LINES.toLocaleString("en-US")
@@ -243,6 +244,8 @@ const transcriptError = (u: UI, r: Req, w: Res, message: string) => {
   w.headers.set("HX-Retarget", "#lab-result")
   return labOutcome(u, r, w, { Error: message })
 }
+
+const LATER = "This transcript couldn’t be loaded. Try again."
 
 const transcriptGone = (u: UI, r: Req, w: Res) =>
   transcriptError(u, r, w, "This transcript is no longer here. Transcripts stay for 30 minutes.")
@@ -261,8 +264,9 @@ export const labTranscriptSave = Effect.fnUntraced(function* (u: UI, r: Req, w: 
   }
   const lines = (form.get("line") ?? []).map((p) => (p.isFile ? "" : p.value))
   const run = yield* findRun(u, r, id)
+  if (run === "later") return yield* transcriptError(u, r, w, LATER)
   const d = notesOf(u).get(ownerOf(u, r), id)?.data
-  if (run === undefined || d === undefined || d.text === "") return yield* transcriptGone(u, r, w)
+  if (run === "gone" || d === undefined || d.text === "") return yield* transcriptGone(u, r, w)
   if (lines.length !== Math.max(d.segments.length, 1)) {
     return yield* transcriptError(u, r, w, "This transcript was changed in another tab, so nothing was saved here.")
   }

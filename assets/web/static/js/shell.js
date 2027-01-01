@@ -125,9 +125,10 @@ document.addEventListener("htmx:afterSettle", syncKeyboard);
 // Results are kept for a while. A picture that doesn't come shows its drawing and words instead
 // of a broken-image icon. Its address is asked once more, for whether the picture is gone.
 async function pictureGone(img) {
-  const gone = img.parentElement?.querySelector("[data-result-gone]");
-  if (img.hidden || !gone) return;
+  if (img.hidden) return;
   img.hidden = true;
+  const gone = img.parentElement?.querySelector("[data-result-gone]");
+  if (!gone) return;
   gone.hidden = false;
   const answer = await fetch(img.src).catch(() => {});
   if (answer?.status === 404) gone.querySelector("b").textContent = "No longer available";

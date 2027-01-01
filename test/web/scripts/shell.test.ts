@@ -7,7 +7,7 @@ import { MemoryStorage, script, useGlobals } from "./support.ts"
 const use = useGlobals()
 
 /** shell.js on a page with one picture that failed to load, whose address now answers like this. */
-const openShell = async (answer: () => Promise<Response>) => {
+const openShell = async (answer: () => Promise<Response>, hasWords = true) => {
   const words = { textContent: "Couldn’t be loaded" }
   const gone = { hidden: true, querySelector: () => words }
   const img = {
@@ -15,7 +15,7 @@ const openShell = async (answer: () => Promise<Response>) => {
     complete: true,
     naturalWidth: 0,
     src: "/x",
-    parentElement: { querySelector: () => gone }
+    parentElement: { querySelector: () => (hasWords ? gone : null) }
   }
   const settled: Array<(event: object) => void> = []
   const asked: Array<string> = []
@@ -58,4 +58,9 @@ test.each<[string, () => Promise<Response>, string]>([
   settle()
   await Bun.sleep(0)
   expect([img.hidden, gone.hidden, words.textContent, asked]).toEqual([true, false, says, ["/x"]])
+})
+
+test("a picture with no room for words is hidden, and not asked for again", async () => {
+  const { img, asked } = await openShell(async () => new Response("", { status: 404 }), false)
+  expect([img.hidden, asked]).toEqual([true, []])
 })

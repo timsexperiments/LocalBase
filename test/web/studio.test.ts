@@ -207,6 +207,46 @@ describe("a picture", () => {
     return { studio, asked, show, picturesIn }
   }
 
+  test("fetched again never pushes out what can't be", async () => {
+    const { studio, show, picturesIn } = await openMany()
+    const store = results(studio.ui)
+    const speech = store.put("no-auth", "audio/wav", bytes("RIFF"))
+    const all: Array<string> = []
+    for (let n = 1; n <= 13; n++) all.push(...picturesIn(await show(`run_${n}`)))
+    expect(all).toHaveLength(52)
+    for (const address of [...all, ...all]) expect((await studio.get(address)).status).toBe(200)
+    expect(store.get("no-auth", speech)).toBeDefined()
+    expect(store.each.get("no-auth")?.count).toBe(RESULT_LIMIT)
+  })
+
+  test("is said to be gone when only some of its batch are left", async () => {
+    const { studio, show, picturesIn } = await openMany()
+    const addresses = picturesIn(await show("run_13"))
+    const note = notesOf(studio.ui).items.get("run_13")!
+    results(studio.ui).drop(note.data.pictures[0]!.ID)
+    studio.api.replies[`GET ${RUNS}/run_13/result`] = [404, {}]
+    expect((await studio.get(addresses[0]!)).status).toBe(404)
+    const body = await show("run_13")
+    expectText(body, ["Some of these pictures are no longer available."])
+    expect(picturesIn(body)).toEqual(addresses.slice(1))
+  })
+
+  test("is gone from its address as soon as it is removed, alone or with its batch", async () => {
+    const { studio, asked, show, picturesIn } = await openMany()
+    const addresses = picturesIn(await show("run_13"))
+    const statuses = () => Promise.all(addresses.map(async (a) => (await studio.get(a)).status))
+    asked.length = 0
+    await studio.post("/app/lab/runs/run_13/remove", { picture: "1" })
+    expect(await statuses()).toEqual([200, 404, 200, 200])
+    studio.api.replies[`DELETE ${RUNS}/run_13`] = [503, {}]
+    expect((await studio.post("/app/lab/runs/run_13/remove")).status).toBe(503)
+    expect(await statuses()).toEqual([200, 404, 200, 200])
+    studio.api.replies[`DELETE ${RUNS}/run_13`] = {}
+    expect((await studio.post("/app/lab/runs/run_13/remove")).body).toBe("")
+    expect(await statuses()).toEqual([404, 404, 404, 404])
+    expect(asked).toEqual([])
+  })
+
   test("pushed out by newer ones is fetched again at its own address, once for its batch", async () => {
     const { studio, asked, show, picturesIn } = await openMany()
     const addresses = picturesIn(await show("run_1"))
@@ -280,6 +320,13 @@ describe("a picture", () => {
     const page = "/app/lab/runs/run_1"
     const button = `hx-get="${page}" hx-target="#${item}"`
     expectText((await studio.get(page)).body, ["couldn’t be loaded", button], ["no longer", "every 2s", "<img"])
+    // An error is not swapped in, so the item stays.
+    studio.api.replies[`GET ${RUNS}/run_1`] = [503, {}]
+    expect((await studio.get(page)).status).toBe(503)
+    studio.api.replies[`GET ${RUNS}/run_1`] = [404, {}]
+    const left = await studio.get(page)
+    expect([left.status, left.body]).toEqual([200, ""])
+    delete studio.api.replies[`GET ${RUNS}/run_1`]
     status = 404
     expectText((await studio.get(page)).body, ["no longer available"], [button])
     status = 200
@@ -536,6 +583,24 @@ describe("a transcript", () => {
     expect((await files())[0]).toBe("Ana called.\nShe'll be late.\n")
   })
 
+  test("that is removed takes its recording along, unless another made from it is left", async () => {
+    const { studio } = await openTranscript({ text })
+    const { source } = notesOf(studio.ui).items.get("run_1")!.data
+    await studio.post(`${SEND}/run_1/again`)
+    const recording = async () => (await studio.get(`/app/lab/results/${source}`)).status
+    await studio.post("/app/lab/runs/run_1/remove")
+    expect(await recording()).toBe(200)
+    await studio.post("/app/lab/runs/run_2/remove")
+    expect(await recording()).toBe(404)
+  })
+
+  test("that can't be read for a moment isn't said to be gone", async () => {
+    const { studio, save } = await openTranscript({ text })
+    studio.api.replies[`GET ${RUNS}/run_1`] = [503, {}]
+    for (const answer of [await save(["Ana called."]), await studio.get(`${SEND}/run_1/edit`)])
+      expectText(answer.body, ["couldn’t be loaded"], ["no longer here"])
+  })
+
   test("without words says so, has nothing to correct or export, and can be tried again", async () => {
     const { studio, save, files } = await openTranscript({ text: "", segments: [] })
     const says = ["No speech was heard in this file.", "Try again"]
@@ -697,6 +762,12 @@ describe("a video", () => {
     expectText((await studio.get(link![1]!)).main, [`data-start-from="/app/lab/results/${link![2]}"`])
     const gone = (await studio.get("/app/studio/video?picture=nope")).main
     expectText(gone, ["no longer here"], ["data-start-from"])
+    results(studio.ui).drop(link![2]!)
+    studio.api.replies[`GET ${RUNS}/run_1/result`] = [503, {}]
+    const later = (await studio.get(link![1]!)).main
+    expectText(later, ["That picture couldn’t be loaded. Reload to try again."], ["no longer here", "data-start-from"])
+    delete studio.api.replies[`GET ${RUNS}/run_1/result`]
+    expectText((await studio.get(link![1]!)).main, [`data-start-from="/app/lab/results/${link![2]}"`])
     const without = openStudio({ ...deps, as: ["models:read", "inference:image"] })
     without.add({ status: "completed" })
     expectText((await without.get("/app/lab/runs/run_1")).body, ["data-result-img"], ["Animate"])
@@ -755,6 +826,19 @@ describe("what the Studio keeps", () => {
     expect(store.bytes).toBeLessThanOrEqual(RESULT_BYTES)
     const held = [...store.items.values()].reduce((sum, it) => sum + it.body.length, 0)
     expect([held, store.order.length]).toEqual([store.bytes, store.items.size])
+  })
+
+  test("is fetched again rather than kept in place of what can't be, whoever has it", () => {
+    const store = new ResultStore()
+    const again = () => true
+    const mine = put(store, "a", 120)
+    const theirs = put(store, "b", 100)
+    const other = store.put("c", "image/png", new Uint8Array(40 * MIB), again)
+    expect([mine, theirs].map((id, i) => store.get("ab"[i]!, id) !== undefined)).toEqual([true, true])
+    expect([store.get("c", other), store.bytes]).toEqual([undefined, 220 * MIB])
+    const kept = store.put("a", "image/png", bytes("x"), again)
+    const speech = put(store, "a", 8)
+    expect([kept, mine, speech].map((id) => store.get("a", id) !== undefined)).toEqual([false, true, true])
   })
 
   test("goes once it is too old", () => {
