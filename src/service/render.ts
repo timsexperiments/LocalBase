@@ -7,10 +7,13 @@
 import { Effect } from "effect"
 import { join } from "node:path"
 import { canonicalOrSelf } from "../root/canonical.ts"
+import { shellQuote } from "../root/secure.ts"
+import { printable } from "../termsafe/termsafe.ts"
 import { ServiceError } from "./errors.ts"
 
 /** The service identity of a root. */
 export interface Metadata {
+  readonly root: string
   /** darwin | linux */
   readonly platform: string
   /** launchd | systemd-user */
@@ -108,18 +111,23 @@ export const quoteSystemd = (v: string, expandDollar: boolean): string => {
 }
 
 /**
- * A folder for a unit's WorkingDirectory, where systemd reads `%` but no quotes or escapes. It drops spaces at
- * the end of a line, and joins a line that ends in `\` to the next, so a path ending in one gets a `/`.
+ * The WorkingDirectory for a data folder, where systemd reads `%` but no quotes or escapes. It joins a line that
+ * ends in `\` to the next, so a `/` follows. systemd 255 and 256 lose a space or tab at the end of the folder's
+ * name whatever follows, so the service starts in `service/` inside it, which writeDefinition makes. Only a
+ * relative path, in an import over the API or in a person's own backend, is read from the folder it starts in.
  */
-export const systemdFolder = (v: string): string => v.replaceAll("%", "%%") + (/[ \t\\]$/.test(v) ? "/" : "")
+export const systemdFolder = (v: string): string =>
+  v.replaceAll("%", "%%") + (/[ \t]$/.test(v) ? "/service" : v.endsWith("\\") ? "/" : "")
 
-/** Why systemd can't run program for rootDir, however the unit is written. */
+/** The command that runs the gateway for rootDir without a service. */
+export const serveCommand = (rootDir: string): string => `local-base --root ${shellQuote(rootDir)} serve`
+
+/** Why systemd can't run program for rootDir, however the unit is written. It skips a line with a Unicode noncharacter. */
 export const systemdProblem = (rootDir: string, program: string): string | undefined => {
-  const instead = "or run LocalBase without a service: local-base serve"
-  if (/[\r\n]/.test(rootDir))
-    return `systemd can't use a data folder with a line break in its path: ${JSON.stringify(rootDir)}. Rename the folder, ${instead}`
-  if (/['"\\\p{Cc}]/u.test(program))
-    return `systemd can't start a program with a quote, backslash or control character in its path: ${JSON.stringify(program)}. Move the program, ${instead}`
+  if (/[\r\n]|\p{Noncharacter_Code_Point}/u.test(rootDir))
+    return `systemd can't use a data folder with a line break or a Unicode noncharacter in its path: ${printable(rootDir)}. Rename the folder.`
+  if (/['"\\\x00-\x1f\x7f]|\p{Noncharacter_Code_Point}/u.test(program))
+    return `systemd can't start a program with a quote, backslash, control character or Unicode noncharacter in its path: ${printable(program)}. Move the program, or run LocalBase without a service: ${serveCommand(rootDir)}`
   return undefined
 }
 

@@ -51,6 +51,7 @@ test("Windows NVIDIA probe keeps CPU available with missing and old drivers", as
 
 const root = join("LocalBase", "the user's data")
 const metadata = {
+  root,
   manager: TASK_MANAGER,
   platform: "win32",
   unitName: "LocalBase-123",

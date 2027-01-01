@@ -17,7 +17,7 @@ import { marshal } from "../shared/json.ts"
 import { evalSymlinks, hash } from "../root/canonical.ts"
 import { FileSystemError, openOwnedRegular, UnsafeFileError, writePrivateChecked } from "../safefile/safefile.ts"
 import { ServiceError } from "./errors.ts"
-import { type Invocation, type Metadata, renderLaunchd, renderSystemd, systemdProblem } from "./render.ts"
+import { type Invocation, type Metadata, renderLaunchd, renderSystemd, serveCommand, systemdProblem } from "./render.ts"
 
 export { ServiceError, StillRunningError } from "./errors.ts"
 export {
@@ -42,6 +42,7 @@ export const metadataFor = Effect.fnUntraced(function* (rootDir: string) {
   if (platform === "win32") {
     const serviceId = "LocalBase-" + hash(rootDir)
     return {
+      root: rootDir,
       platform,
       manager: TASK_MANAGER,
       serviceId,
@@ -51,7 +52,7 @@ export const metadataFor = Effect.fnUntraced(function* (rootDir: string) {
   }
   if (platform !== "darwin" && platform !== "linux") {
     return yield* new ServiceError({
-      message: `User service management is supported on macOS (launchd) and Linux (systemd --user); use "local-base serve" in the foreground on ${platform}.`
+      message: `User service management is supported on macOS (launchd) and Linux (systemd --user). On ${platform}, run LocalBase in the foreground: ${serveCommand(rootDir)}`
     })
   }
   const h = hash(rootDir)
@@ -60,6 +61,7 @@ export const metadataFor = Effect.fnUntraced(function* (rootDir: string) {
   const home = yield* platformVariable("HOME")
   if (platform === "darwin") {
     return {
+      root: rootDir,
       platform,
       manager: "launchd",
       serviceId,
@@ -70,6 +72,7 @@ export const metadataFor = Effect.fnUntraced(function* (rootDir: string) {
   let cfgHome = yield* platformVariable("XDG_CONFIG_HOME")
   if (cfgHome === "") cfgHome = join(home, ".config")
   return {
+    root: rootDir,
     platform,
     manager: "systemd-user",
     serviceId,

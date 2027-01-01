@@ -85,7 +85,7 @@ describe("what launchctl prints", () => {
 
 describe("a definition", () => {
   const PROGRAM = `/opt/a$b%h c/<lb>&`
-  const ROOT = `/r 1/%i;x/q"uo'te\\back/zoë`
+  const ROOT = `/r 1/%i;x/q"uo'te\\back/$HOME/zoë`
   const parts = [
     { serviceId: "com.localbase.gateway.x" },
     { program: PROGRAM, arguments: ["--root", ROOT, "serve"] },
@@ -100,8 +100,8 @@ describe("a definition", () => {
       .split("\n")
       .filter((line) => /^(ExecStart|WorkingDirectory|Environment|UMask|Restart)=/.test(line))
     expect(lines).toEqual([
-      `ExecStart="/opt/a$b%%h c/<lb>&" "--root" "/r 1/%%i;x/q\\"uo'te\\\\back/zoë" "serve"`,
-      `WorkingDirectory=/r 1/%%i;x/q"uo'te\\back/zoë`,
+      `ExecStart="/opt/a$b%%h c/<lb>&" "--root" "/r 1/%%i;x/q\\"uo'te\\\\back/$$HOME/zoë" "serve"`,
+      `WorkingDirectory=/r 1/%%i;x/q"uo'te\\back/$HOME/zoë`,
       "Restart=on-failure",
       "UMask=0077",
       `Environment="LOCALBASE_SERVICE_ID=com.localbase.gateway.x"`,
@@ -112,30 +112,50 @@ describe("a definition", () => {
   })
 
   test.each([
-    ["/r ", "/r /"],
-    ["/r\t", "/r\t/"],
+    ["/r ", "/r /service"],
+    ["/r\t", "/r\t/service"],
     ["/r\\", "/r\\/"],
+    ["/r \\", "/r \\/"],
     ["/ r/ x", "/ r/ x"]
   ])("for systemd keeps the spaces and the end of the folder %p", (folder, written) => {
     const unit = renderSystemd(parts[0], parts[1], folder, "tok", {})
     expect(unit).toContain(`\nWorkingDirectory=${written}\nRestart=`)
   })
 
-  test.each([
-    ["/r\nx", "/p", "a data folder with a line break in its path"],
-    ["/r\rx", "/p", "a data folder with a line break in its path"],
-    ["/r", `/p"`, "a program with a quote, backslash or control character in its path"],
-    ["/r", "/p'", "a program with a quote, backslash or control character in its path"],
-    ["/r", "/p\\x", "a program with a quote, backslash or control character in its path"],
-    ["/r", "/p\tx", "a program with a quote, backslash or control character in its path"]
-  ])("for systemd isn't written for the folder %p and the program %p", async (folder, program, problem) => {
+  const definedOn = async (platform: NodeJS.Platform, folder: string, program: string) => {
     const real = Object.getOwnPropertyDescriptor(process, "platform")!
-    Object.defineProperty(process, "platform", { ...real, value: "linux" })
+    Object.defineProperty(process, "platform", { ...real, value: platform })
     try {
-      expect(await messageOf(newDefinition(folder, { program, arguments: [] }, "tok"))).toContain(problem)
+      return await messageOf(
+        Effect.flatMap(newDefinition(folder, { program, arguments: [] }, "tok"), (d) => Effect.fail(d.metadata.manager))
+      )
     } finally {
       Object.defineProperty(process, "platform", real)
     }
+  }
+  const BAD_FOLDER = "a data folder with a line break or a Unicode noncharacter in its path"
+  const BAD_PROGRAM = "a program with a quote, backslash, control character or Unicode noncharacter in its path"
+
+  test.each([
+    ["/r\nx", "/p", BAD_FOLDER],
+    ["/r\rx", "/p", BAD_FOLDER],
+    ["/r\ufdd0", "/p", BAD_FOLDER],
+    ["/r\u{1ffff}", "/p", BAD_FOLDER],
+    ["/r", `/p"`, BAD_PROGRAM],
+    ["/r", "/p'", BAD_PROGRAM],
+    ["/r", "/p\\x", BAD_PROGRAM],
+    ["/r", "/p\tx", BAD_PROGRAM],
+    ["/r", "/p\x7f", BAD_PROGRAM],
+    ["/r", "/p\ufdef", BAD_PROGRAM],
+    ["/r", "/p\ufffe", BAD_PROGRAM],
+    ["/r 'x", "/p'", `without a service: local-base --root '/r '\\''x' serve`]
+  ])("for systemd isn't written for the folder %p and the program %p", async (folder, program, problem) =>
+    expect(await definedOn("linux", folder, program)).toContain(problem)
+  )
+
+  test("is written where the path is no problem", async () => {
+    expect(await definedOn("linux", "/r\x85\ufdcf\ufffd", "/p\x80\x9f\ufdf0")).toBe("systemd-user")
+    expect(await definedOn("darwin", "/r", `/p"`)).toBe("launchd")
   })
 
   test.skipIf(process.platform !== "darwin")("for launchd is read back as what was asked", async () => {
