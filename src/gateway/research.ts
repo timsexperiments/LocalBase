@@ -18,7 +18,7 @@ import { makePlan, run, type World } from "../research/loop.ts"
 import { Record, type State } from "../research/state.ts"
 import type { Kind } from "../research/search.ts"
 import { plainPart } from "../research/steps.ts"
-import { readOwnedRegular } from "../safefile/safefile.ts"
+import { FileSystemError, isNotExist, readOwnedRegular } from "../safefile/safefile.ts"
 import { isObject } from "../shared/guards.ts"
 import { parse } from "../shared/json.ts"
 import { jsonReader, text, texts, whole } from "../shared/schema.ts"
@@ -105,6 +105,24 @@ const readNew = body(Schema.Struct({ question: text, context: text, model: text,
 const readStart = body(Schema.Struct({ parts: texts }))
 const readRecord = jsonReader(Record)
 
+/** Whether a record's parts fit together, as what works on it takes for granted. */
+const sound = ({ sources, notes, parts }: Record) => {
+  const known = new Set(sources.map((s) => s.n))
+  return (
+    known.size === sources.length &&
+    sources.every((s) => s.copyOf === 0 || known.has(s.copyOf)) &&
+    notes.every((n) => known.has(n.source) && parts[n.part] !== undefined)
+  )
+}
+
+const writtenAt = (path: string): number | undefined => {
+  try {
+    return fs.lstatSync(path).mtimeMs
+  } catch {
+    return undefined
+  }
+}
+
 interface Job {
   readonly state: State
   /** Grows with each change, over restarts too. */
@@ -136,6 +154,8 @@ const errorIn = (sent: Uint8Array): { readonly code: string; readonly message: s
 export class Research {
   private readonly jobs = new Map<string, Job>()
   private readonly files = new CheckpointStore()
+  /** Files that couldn't be read at the start, and when each was written (epoch ms). */
+  private readonly unread = new Map<string, number>()
   private readonly searching = Semaphore.makeUnsafe(1)
   private readonly limits: Limits
   private readonly now: () => number
@@ -159,16 +179,35 @@ export class Research {
   private get restore() {
     const { dir } = this.o
     return Effect.gen({ self: this }, function* () {
-      if (dir === "" || !fs.existsSync(dir)) return
-      for (const name of fs.readdirSync(dir)) {
+      if (dir === "") return
+      const codes = new Set<string>()
+      let names: Array<string> = []
+      try {
+        names = fs.readdirSync(dir)
+      } catch (e) {
+        const { code } = FileSystemError.from(dir, e)
+        if (code !== "ENOENT") codes.add(code)
+      }
+      const now = this.now()
+      for (const name of names) {
         const path = join(dir, name)
-        const bytes = yield* Effect.option(readOwnedRegular(path))
-        const read = bytes._tag === "Some" ? Result.getOrUndefined(readRecord(bytes.value)) : undefined
-        if (read === undefined || read.id + ".json" !== name || read.owner === "") {
+        const bytes = yield* Effect.result(readOwnedRegular(path))
+        if (bytes._tag === "Failure" && bytes.failure._tag === "FileSystemError") {
+          // It may be readable the next time.
+          if (isNotExist(bytes.failure)) continue
+          codes.add(bytes.failure.code)
+          this.unread.set(path, writtenAt(path) ?? now)
+          continue
+        }
+        const read = bytes._tag === "Success" ? Result.getOrUndefined(readRecord(bytes.success)) : undefined
+        if (read === undefined || read.id + ".json" !== name || read.owner === "" || !sound(read)) {
           this.files.remove(path)
           continue
         }
-        const state = { ...read } as State
+        // With a clock that was set back, one from the future would be kept until then.
+        const endedAt = Math.min(read.endedAt, now)
+        const startedAt = Math.min(read.startedAt, endedAt || now)
+        const state = { ...read, createdAt: Math.min(read.createdAt, now), startedAt, endedAt } as State
         const j = this.hold(state)
         if (active(j)) {
           state.status = state.parts.length === 0 ? "failed" : "stopped"
@@ -178,6 +217,10 @@ export class Research {
           this.touch(j)
         }
       }
+      if (codes.size > 0)
+        yield* Effect.logWarning("Some of the kept research can't be read.").pipe(
+          Effect.annotateLogs({ event: "research.unreadable", category: "run", codes: [...codes].join(",") })
+        )
       this.sweep()
     })
   }
@@ -212,6 +255,11 @@ export class Research {
     const old = this.now() - KEPT_MS
     for (const j of [...this.jobs.values()])
       if (!active(j) && (j.state.endedAt || j.state.createdAt) < old) this.drop(j)
+    for (const [path, written] of this.unread)
+      if (written < old) {
+        this.unread.delete(path)
+        this.files.remove(path)
+      }
   }
 
   private mine(owner: string): Array<Job> {
