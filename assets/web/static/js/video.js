@@ -66,7 +66,7 @@ async function useKept(form, url) {
   const file = response?.ok ? await response.blob() : null;
   if (chosen.get(form) !== mine) return;
   await use(form, file);
-  if (!file) say(form, "That picture is no longer here. Choose another.");
+  if (!file) say(form, response?.status === 404 ? "That picture is no longer here. Choose another." : "That picture couldn’t be loaded. Try again.");
 }
 
 document.addEventListener("change", (event) => {

@@ -15,7 +15,7 @@ import { isDefault } from "../store/config.ts"
 import { apiErrorMessage } from "./api.ts"
 import type { Data, UI } from "./core.ts"
 import { words } from "./funcs.ts"
-import { type Req, type Res, formFile, multipartValue, notFound, serveContent } from "./http.ts"
+import { type Req, type Res, formFile, httpError, multipartValue, notFound, serveContent } from "./http.ts"
 import { field, parseJSON, str } from "./json.ts"
 import {
   IMAGE_CHANGES,
@@ -27,7 +27,7 @@ import {
   randomSeed,
   startImages
 } from "./labimage.ts"
-import { type LabItemView, labRuns, labStart, notesOf, splitLost } from "./labruns.ts"
+import { type LabItemView, keptResult, labRuns, labStart, notesOf, splitLost } from "./labruns.ts"
 import { voiceChoices, voiceClones } from "./labspeech.ts"
 import {
   CANTONESE,
@@ -53,6 +53,8 @@ export interface LabResult {
   readonly body: Uint8Array
   /** When it was kept, in ms. */
   readonly at: number
+  /** Whether it can be fetched again now, from what made it. Absent for what is only here. */
+  readonly again?: (() => boolean) | undefined
 }
 
 /** Each person's results, in batches of up to four. */
@@ -71,34 +73,35 @@ export class ResultStore {
   bytes = 0
   readonly each = new Map<string, { readonly count: number; readonly bytes: number }>()
 
-  put(owner: string, ctype: string, body: Uint8Array): string {
+  put(owner: string, ctype: string, body: Uint8Array, again?: () => boolean): string {
     const id = randomBytes(16).toString("hex")
-    this.putAs(id, owner, ctype, body)
+    this.putAs(id, owner, ctype, body, again)
     return id
   }
 
   /**
-   * Keeps body under id. Expired results go first, then the person's own oldest until they are within their
-   * share. While the whole store is over its bytes, whoever holds the most loses their oldest, so nobody can
-   * push out the results of someone who has fewer.
+   * Keeps body under id. Expired results go first, then the person's own until they are within their share. While
+   * the whole store is over its bytes, whoever holds the most loses theirs, so nobody can push out the results of
+   * someone who has fewer. What can be fetched again goes before the rest, each oldest first, and never pushes
+   * out what can't.
    */
-  putAs(id: string, owner: string, ctype: string, body: Uint8Array): void {
+  putAs(id: string, owner: string, ctype: string, body: Uint8Array, again?: () => boolean): void {
     this.drop(id)
     const now = Date.now()
     for (const k of [...this.order]) {
       const it = this.items.get(k)
       if (it !== undefined && now - it.at > RESULT_TTL) this.drop(k)
     }
-    this.items.set(id, { owner, ctype, body, at: now })
+    this.items.set(id, { owner, ctype, body, at: now, again })
     this.order.push(id)
     this.count(owner, 1, body.length)
     for (let own = this.each.get(owner); own !== undefined; own = this.each.get(owner)) {
       if (own.count <= RESULT_LIMIT && own.bytes <= RESULT_BYTES_EACH) break
-      this.dropOldest(owner)
+      this.dropOne(owner, id)
     }
     while (this.bytes > RESULT_BYTES) {
       const [most] = [...this.each].reduce((a, b) => (b[1].bytes > a[1].bytes ? b : a))
-      this.dropOldest(most)
+      this.dropOne(most, id)
     }
   }
 
@@ -110,8 +113,11 @@ export class ResultStore {
     this.bytes += bytes
   }
 
-  private dropOldest(owner: string): void {
-    this.drop(this.order.find((id) => this.items.get(id)?.owner === owner) ?? "")
+  /** Makes room for a new result by dropping one of owner's, or the new one itself. */
+  private dropOne(owner: string, added: string): void {
+    const again = (id: string) => this.items.get(id)?.again?.() === true
+    const theirs = this.order.filter((id) => this.items.get(id)?.owner === owner)
+    this.drop(theirs.find(again) ?? (again(added) ? added : (theirs[0] ?? "")))
   }
 
   forget(owner: string, id: string): void {
@@ -231,11 +237,15 @@ export const lab = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, tab: stri
       if (asked !== "" && models.length > 0) {
         const able = models.findIndex((m) => m.Image)
         if (able < 0) data.Notice = "No video model here can start from a picture."
-        else if (results(u).get(ownerOf(u, r), asked)?.ctype !== "image/png") {
-          data.Notice = "That picture is no longer here. Choose another, or describe the video."
-        } else {
-          data.StartFrom = "/app/lab/results/" + asked
-          models.unshift(...models.splice(able, 1))
+        else {
+          const kept = yield* keptResult(u, r, asked)
+          if (kept === "later") data.Notice = "That picture couldn’t be loaded. Reload to try again."
+          else if (kept === "gone" || kept.ctype !== "image/png") {
+            data.Notice = "That picture is no longer here. Choose another, or describe the video."
+          } else {
+            data.StartFrom = "/app/lab/results/" + asked
+            models.unshift(...models.splice(able, 1))
+          }
         }
       }
       data.Models = models
@@ -406,14 +416,11 @@ export interface MultipartField {
   readonly ctype?: string
 }
 
-export const labResult = (u: UI, r: Req, w: Res) => {
-  const res = results(u).get(ownerOf(u, r), r.pathValue("id"))
-  if (res === undefined) {
-    notFound(w)
-    return Effect.void
-  }
+export const labResult = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
+  const res = yield* keptResult(u, r, r.pathValue("id"))
+  if (res === "gone") return notFound(w)
+  if (res === "later") return httpError(w, "This couldn’t be loaded. Try again.", 503)
   w.headers.set("Content-Type", res.ctype)
   w.headers.set("Cache-Control", "private, no-store")
   serveContent(r, w, res.body, res.at)
-  return Effect.void
-}
+})

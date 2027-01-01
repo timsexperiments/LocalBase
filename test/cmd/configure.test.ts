@@ -13,7 +13,8 @@ import {
   LOCAL_PATH_IMPORTS_KEY,
   MAX_CONNECTIONS_KEY,
   PRIVATE_IMPORTS_KEY,
-  WEB_SEARCH_KEY
+  WEB_SEARCH_KEY,
+  WEB_SEARCH_SECRET_KEY
 } from "../../src/store/settings.ts"
 import { type Cli, sandbox } from "./harness.ts"
 import { tinyChat } from "./models.ts"
@@ -142,6 +143,73 @@ test("web search is turned on and off, and the audit doesn't say where its servi
   const lines = cli.audit().slice(from)
   expect(lines.map((l) => l.attributes.action)).toEqual(["configure", "save", "configure", "configure", "clear"])
   expect(JSON.stringify(lines)).not.toContain("192.168")
+})
+
+test("another search service is tried, saved, changed and shown from a terminal, and never its key", async () => {
+  const cli = await box.root()
+  const from = cli.audit().length
+  let wanted = "planted-key-1"
+  const service = box.server((r) =>
+    r.headers.get("authorization") === `Bearer ${wanted}`
+      ? { results: [{ url: "https://ferry.example/", title: "Ferry\x1b[2K", snippet: "Hourly" }] }
+      : new Response("", { status: 401 })
+  )
+  const kept = { service: "other", address: service.url + "/s", results_at: "results", url_field: "url", has_key: true }
+  process.env["SEARCH_KEY"] = wanted
+  const set = ["web-search set --service other --key-env SEARCH_KEY --address", kept.address] as const
+  const said = await cli.ok(...set)
+  expect(said).toContain("It works: 1 result for")
+  expect(said).not.toContain("\x1b")
+  expect(await cli.json("web-search show")).toMatchObject({ ...kept, per_day: 100, sent_today: 1 })
+
+  // Another address isn't sent the key, and doesn't turn it into a SearXNG.
+  const asked = service.asked.length
+  await cli.refused("add --service searxng", "web-search set --address", service.url + "/elsewhere")
+  expect(service.asked).toHaveLength(asked)
+  // A new key, and nothing else of it.
+  wanted = process.env["SEARCH_KEY"] = "planted-key-2"
+  await cli.fails("refused the key (401)", "web-search test")
+  await cli.ok("web-search set --key-env SEARCH_KEY --per-day 0")
+  expect(await cli.json("web-search show")).toMatchObject({ ...kept, per_day: 0 })
+  expect(said + (await cli.ok("web-search show")) + JSON.stringify(cli.audit())).not.toContain("planted")
+  const { unreadable, encrypted } = await cli.json("secrets status")
+  expect([unreadable, encrypted]).toEqual([[], 1])
+
+  await cli.ok("configure --no-create-key --web-search http://192.168.1.20:8080")
+  expect(await cli.json("web-search show")).toMatchObject({ service: "searxng", address: "http://192.168.1.20:8080" })
+  expect(await setting(cli, WEB_SEARCH_SECRET_KEY)).toBeUndefined()
+  const keyed = await cli.refused("SearXNG takes no key", "web-search set --key-env SEARCH_KEY --address", kept.address)
+  expect(keyed.out).not.toContain("add --service searxng")
+  await cli.ok("web-search off")
+  expect(await cli.json("web-search show")).toMatchObject({ address: null })
+  const actions = cli
+    .audit()
+    .slice(from)
+    .map((l) => l.attributes.action)
+  expect(actions).toEqual(["save", "save", "configure", "save", "clear"])
+})
+
+test("a search service isn't saved over what was saved while it was tried", async () => {
+  const cli = await box.root()
+  let meanwhile = async () => {}
+  const service = box.server(async () => {
+    await meanwhile()
+    return { results: [{ url: "https://ferry.example/", title: "Ferry" }] }
+  })
+  process.env["SEARCH_KEY"] = "planted-key-1"
+  const set = ["web-search set --service other --key-env SEARCH_KEY --address", service.url + "/s"] as const
+  await cli.ok(...set)
+  meanwhile = () => cli.store((st) => st.setSetting(WEB_SEARCH_KEY, "http://192.168.1.20:8080"))
+  await cli.fails("Run local-base web-search show to see it", "web-search set --per-day 5")
+  expect(await setting(cli, WEB_SEARCH_KEY)).toBe("http://192.168.1.20:8080")
+})
+
+test("a search service that gives no public page isn't said to work", async () => {
+  const cli = await box.root()
+  const service = box.server(() => ({ results: [{ url: "http://127.0.0.1/", title: "Here" }] }))
+  const said = await cli.ok("web-search test --service other --address", service.url + "/s")
+  expect(said).toContain("no public web page was found")
+  expect(said).not.toContain("It works")
 })
 
 test.skipIf(process.getuid?.() === 0)("a root this account can't make is refused with why", async () => {

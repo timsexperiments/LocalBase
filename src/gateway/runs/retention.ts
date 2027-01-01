@@ -142,10 +142,11 @@ export class RetainedRuns {
     })
   }
 
-  /** Drops finished runs past their retention. */
+  /** Drops finished runs past their retention, and files as old that couldn't be read. */
   get sweepExpired(): Effect.Effect<void> {
     return Effect.suspend(() => {
       const now = this.policy.now()
+      this.checkpoints.sweepUnread(now - this.policy.retention)
       const expired = [...this.runs.values()].filter((r) => r.expired(now))
       for (const r of expired) this.forget(r)
       return logRuns(expired, "run.expired")
@@ -180,6 +181,8 @@ export class RetainedRuns {
           yield* logRun(run, "run.interrupted")
         }
       }
+      self.checkpoints.sweepUnread(now - self.policy.retention)
+      yield* self.checkpoints.warnUnread
     })
   }
 }

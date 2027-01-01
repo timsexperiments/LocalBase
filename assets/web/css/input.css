@@ -1887,7 +1887,7 @@
   }
 }
 
-/* A result whose file is gone (kept 30 minutes): its tool's icon and a word. */
+/* A result that doesn't come, or is gone (kept 30 minutes): its tool's icon and words. */
 @layer components {
   .result-img {
     @apply relative block size-full;
@@ -1899,7 +1899,11 @@
     @apply content-center justify-items-center gap-1 text-muted;
   }
   .result-gone > b {
-    @apply text-xs font-semibold;
+    @apply px-2 text-center text-xs font-semibold;
+  }
+  /* Too small for words. */
+  .video-thumb .result-gone > b {
+    @apply sr-only;
   }
   .lab-item:has([data-result-gone]:not([hidden])) :is([data-share], a[download]) {
     @apply hidden;

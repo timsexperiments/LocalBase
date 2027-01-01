@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * What stands for a search result when its page is asked for. Only an address the gateway handed out
- * as a result, to the same person and lately, can be read: a model, or whoever writes to it, can't
- * have an address of its own opened. The gateway keeps nothing of what was found.
+ * What stands for a search result, or a link in a page, when its page is asked for. Only an address the
+ * gateway handed out, to the same person and lately, can be read: a model can't have an address of its
+ * own opened. The gateway keeps nothing of what was found.
  */
 import { createHmac, randomBytes } from "node:crypto"
 import { constantTimeEqual } from "../auth/auth.ts"

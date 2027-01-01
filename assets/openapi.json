@@ -4050,13 +4050,25 @@
         "x-localbase-stability": "unstable",
         "responses": {
           "200": {
-            "description": "The SearXNG address.",
+            "description": "The service, without its key. What comes after `service` is only there for one that isn't a SearXNG.",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "address": {"type": ["string", "null"], "description": "Null while web search is off."}
+                    "address": {"type": ["string", "null"], "description": "Null while web search is off."},
+                    "service": {"type": ["string", "null"], "description": "`searxng`, `kagi`, `marginalia` or `other`. Null when its settings can't be read."},
+                    "method": {"type": "string", "enum": ["get", "json", "form"], "description": "How a service other than SearXNG gets its fields: in the address, or in the body as JSON or as a form."},
+                    "query_field": {"type": "string", "description": "The field for the search words."},
+                    "key_in": {"type": "string", "enum": ["header", "field", "none"]},
+                    "key_name": {"type": "string", "description": "The header or field for the key. Empty with `header` is `Authorization: Bearer`."},
+                    "results_at": {"type": "string", "description": "Where the list of results is: names joined by dots, or `.` for the answer itself."},
+                    "url_field": {"type": "string"},
+                    "title_field": {"type": "string"},
+                    "text_field": {"type": "string"},
+                    "per_day": {"type": "integer", "minimum": 0, "maximum": 1000000, "description": "Searches a day at most, counted from midnight UTC. 0 is any number."},
+                    "has_key": {"type": "boolean"},
+                    "sent_today": {"type": "integer", "description": "With a limit a day: the searches sent so far, tests too."}
                   },
                   "required": ["address"]
                 }
@@ -4073,7 +4085,7 @@
         "operationId": "setWebSearch",
         "summary": "Set, test or turn off web search",
         "tags": ["Web search"],
-        "description": "The service is a SearXNG of your own with its JSON format on. `save` and `test` search it for one fixed word, and `save` keeps nothing when that fails. The address may be on this computer's network. The first time a caller with `access:manage` saves one, roles that are older than `web:search` and hold every permission from before it get it.",
+        "description": "The service is a SearXNG of your own with its JSON format on, or another that answers in JSON. `save` and `test` search it for one fixed word, and `save` keeps nothing when that fails. Places in the answer that are left empty are worked out from it. What is left out stays as it is saved, or is the service's usual. The key is never given back, and is only for the address it was saved with: another one takes it again. The address may be on this computer's network, and with a key it must otherwise be https. The first time a caller with `access:manage` saves one, roles that are older than `web:search` and hold every permission from before it get it.",
         "x-localbase-permission": "system:manage",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -4084,7 +4096,18 @@
                 "type": "object",
                 "properties": {
                   "action": {"type": "string", "enum": ["save", "test", "clear"]},
-                  "address": {"type": "string", "maxLength": 2000, "description": "Defaults to the saved one."}
+                  "address": {"type": "string", "maxLength": 2000, "description": "Defaults to the saved one."},
+                  "service": {"type": "string", "description": "`searxng`, `kagi`, `marginalia` or `other`. Without it, the kind that is saved, or a SearXNG when none is."},
+                  "key": {"type": "string", "maxLength": 4096, "description": "Left out or empty: the saved one, for the same address."},
+                  "method": {"type": "string", "enum": ["get", "json", "form"], "description": "How a service other than SearXNG gets its fields: in the address, or in the body as JSON or as a form."},
+                  "query_field": {"type": "string", "description": "The field for the search words."},
+                  "key_in": {"type": "string", "enum": ["header", "field", "none"]},
+                  "key_name": {"type": "string", "description": "The header or field for the key. Empty with `header` is `Authorization: Bearer`."},
+                  "results_at": {"type": "string", "description": "Where the list of results is: names joined by dots, or `.` for the answer itself."},
+                  "url_field": {"type": "string"},
+                  "title_field": {"type": "string"},
+                  "text_field": {"type": "string"},
+                  "per_day": {"type": "integer", "minimum": 0, "maximum": 1000000, "description": "Searches a day at most, counted from midnight UTC. 0 is any number."}
                 },
                 "required": ["action"]
               }
@@ -4101,7 +4124,27 @@
                   "type": "object",
                   "properties": {
                     "address": {"type": ["string", "null"], "description": "Null while web search is off."},
-                    "results": {"type": "integer", "description": "How many results a test found."},
+                    "service": {"type": ["string", "null"], "description": "`searxng`, `kagi`, `marginalia` or `other`. Null when its settings can't be read."},
+                    "method": {"type": "string", "enum": ["get", "json", "form"], "description": "How a service other than SearXNG gets its fields: in the address, or in the body as JSON or as a form."},
+                    "query_field": {"type": "string", "description": "The field for the search words."},
+                    "key_in": {"type": "string", "enum": ["header", "field", "none"]},
+                    "key_name": {"type": "string", "description": "The header or field for the key. Empty with `header` is `Authorization: Bearer`."},
+                    "results_at": {"type": "string", "description": "Where the list of results is: names joined by dots, or `.` for the answer itself."},
+                    "url_field": {"type": "string"},
+                    "title_field": {"type": "string"},
+                    "text_field": {"type": "string"},
+                    "per_day": {"type": "integer", "minimum": 0, "maximum": 1000000, "description": "Searches a day at most, counted from midnight UTC. 0 is any number."},
+                    "has_key": {"type": "boolean"},
+                    "results": {"type": "integer", "description": "How many results the test found."},
+                    "found": {
+                      "type": "array",
+                      "description": "The first three of them.",
+                      "items": {
+                        "type": "object",
+                        "properties": {"title": {"type": "string"}, "url": {"type": "string"}, "snippet": {"type": "string"}},
+                        "required": ["title", "url", "snippet"]
+                      }
+                    },
                     "roles": {"type": "array", "items": {"type": "string"}, "description": "The roles that got `web:search` because of this."},
                     "waiting": {"type": "boolean", "description": "True when some roles would get `web:search` because of this, but the caller lacks `access:manage`, so none did."},
                     "nobody": {"type": "string", "enum": ["roles", "sign-in"], "description": "Present when nobody who signs in may search: no role has `web:search`, or, without roles, the permissions of everyone who signs in lack it."},
@@ -4116,8 +4159,12 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/MethodNotAllowed"},
+          "409": {
+            "description": "Nothing was saved: the key can't be encrypted (`secrets_key_unavailable`), or the saved service was changed or turned off during the test (`web_search_changed`): read the settings again, then save again.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
           "502": {
-            "description": "The search service failed: `web_search_unreachable`, `web_search_no_json` (its JSON format is off) or `web_search_failed`.",
+            "description": "The search service failed: `web_search_unreachable`, `web_search_no_json` (a SearXNG's JSON format is off), `web_search_key` (the key is refused or missing) or `web_search_failed`.",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "503": {
@@ -4185,8 +4232,12 @@
             "description": "No search service is set (`web_search_not_configured`).",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
+          "429": {
+            "description": "The day's searches are used up (`web_search_limit`).",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
           "502": {
-            "description": "The search service failed: `web_search_unreachable`, `web_search_no_json` (its JSON format is off) or `web_search_failed`.",
+            "description": "The search service failed: `web_search_unreachable`, `web_search_no_json` (a SearXNG's JSON format is off), `web_search_key` (the key is refused or missing) or `web_search_failed`.",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "503": {
@@ -4199,9 +4250,9 @@
     "/_localbase/web-search/page": {
       "post": {
         "operationId": "readWebPage",
-        "summary": "Read a page of the search results",
+        "summary": "Read a page that a search found or a page links to",
         "tags": ["Web search"],
-        "description": "As text, up to 20,000 characters. An address can't be given, only a result's `ref`. The site sees this computer's address. Redirects to private addresses are refused, and robots.txt is respected.",
+        "description": "As text, up to 20,000 characters, with its links that have to do with what it is read for. An address can't be given, only the `ref` of a result or of a link in a page you read, from the last hour. The site sees this computer's address. Redirects to private addresses are refused, and robots.txt is respected.",
         "x-localbase-permission": "web:search",
         "x-localbase-stability": "unstable",
         "requestBody": {
@@ -4211,7 +4262,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "ref": {"type": "string"}
+                  "ref": {"type": "string"},
+                  "about": {
+                    "type": "string",
+                    "description": "What the page is read for, such as the search words. Its links are chosen by the first 500 characters. It isn't logged or passed on. Without it, only a page that is mostly links comes with any."
+                  }
                 },
                 "required": ["ref"]
               }
@@ -4230,9 +4285,23 @@
                     "url": {"type": "string", "description": "Where its redirects ended."},
                     "title": {"type": "string"},
                     "text": {"type": "string"},
-                    "cut": {"type": "boolean", "description": "Only its start is here."}
+                    "cut": {"type": "boolean", "description": "Only its start is here."},
+                    "list": {"type": "boolean", "description": "It is mostly links."},
+                    "links": {
+                      "type": "array",
+                      "description": "Up to 10 related links, best first, or up to 60 of a page that is mostly links.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "url": {"type": "string"},
+                          "words": {"type": "string", "description": "What the page calls it, or the line it is in."},
+                          "ref": {"type": "string"}
+                        },
+                        "required": ["url", "words", "ref"]
+                      }
+                    }
                   },
-                  "required": ["url", "title", "text", "cut"]
+                  "required": ["url", "title", "text", "cut", "list", "links"]
                 }
               }
             }
@@ -4241,7 +4310,7 @@
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/MethodNotAllowed"},
           "400": {
-            "description": "The reference isn't one of your recent results (`web_page_not_a_result`).",
+            "description": "The reference isn't of one of your recent results, or of a link in one (`web_page_not_a_result`).",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "409": {
@@ -4352,7 +4421,7 @@
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "429": {
-            "description": "As many are going as the gateway allows (`research_busy`).",
+            "description": "As many are going as the gateway allows (`research_busy`), or the day's searches are used up (`web_search_limit`).",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "503": {"$ref": "#/components/responses/Unavailable"}
@@ -4463,7 +4532,7 @@
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "429": {
-            "description": "As many are going as the gateway allows (`research_busy`).",
+            "description": "As many are going as the gateway allows (`research_busy`), or the day's searches are used up (`web_search_limit`).",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
           },
           "503": {"$ref": "#/components/responses/Unavailable"}
@@ -6752,7 +6821,10 @@
           "web_page_not_a_result",
           "web_page_not_text",
           "web_search_busy",
+          "web_search_changed",
           "web_search_failed",
+          "web_search_key",
+          "web_search_limit",
           "web_search_no_json",
           "web_search_not_configured",
           "web_search_unreachable",
@@ -7729,7 +7801,7 @@
           "most": {
             "type": "object",
             "description": "The limits this research is held to.",
-            "properties": {"parts": {"type": "integer"}, "searches": {"type": "integer"}, "pages": {"type": "integer"}},
+            "properties": {"parts": {"type": "integer"}, "searches": {"type": "integer"}, "pages": {"type": "integer"}, "searches_left_today": {"type": "integer", "description": "With a limit a day on the search service: what was left when this was last planned or started."}},
             "required": ["parts", "searches", "pages"]
           },
           "report": {"type": "string", "description": "Markdown. Empty until `done`."},

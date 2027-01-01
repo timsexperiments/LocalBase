@@ -30,6 +30,7 @@ import { speechCommand } from "./speech.ts"
 import { usageCommand } from "./usage.ts"
 import { buildJSON, versionCommand } from "./version.ts"
 import { voicesCommand } from "./voices.ts"
+import { webSearchCommand } from "./webSearch.ts"
 
 /** Where the App writes; process.stdout and process.stderr by default. */
 export interface AppIO {
@@ -61,6 +62,7 @@ export const commands = (): Array<Cmd> => [
   authProfilesCommand(),
   voicesCommand(),
   speechCommand(),
+  webSearchCommand(),
   ...maintenanceCommands(),
   versionCommand()
 ]

@@ -1,15 +1,22 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Turning web search on and off, and who may use it then. */
-import { Effect } from "effect"
-import type { SqlClient } from "effect/sql"
+import { Data, Effect } from "effect"
 import type { BrowserAccess } from "../auth/access.ts"
 import type { Permission } from "../auth/auth.ts"
 import { type AgedRole, agedRoles, FIRST, grantCommand, heldByRole, noteRoles } from "../auth/roleAge.ts"
-import { setSetting, setting, WEB_SEARCH_KEY, WEB_SEARCH_ROLES_KEY } from "../store/settings.ts"
+import { searchKey, type SecretDatabase } from "../store/secrets.ts"
+import {
+  deleteSetting,
+  setSetting,
+  setting,
+  WEB_SEARCH_KEY,
+  WEB_SEARCH_OTHER_KEY,
+  WEB_SEARCH_ROLES_KEY,
+  WEB_SEARCH_SECRET_KEY
+} from "../store/settings.ts"
 import { transaction } from "../store/transactions.ts"
-
-type Sql = SqlClient.SqlClient
+import { type Chosen, chosenService } from "./chosen.ts"
 
 const PERMISSION: Permission = "web:search"
 /** Every permission there was before it. Later ones say nothing about a role from then, so never add to these. */
@@ -59,19 +66,46 @@ const whoLacks = (
   return { nobody: "roles", command: role && grantCommand(role.name, PERMISSION) }
 }
 
+/** The search service was changed while another was tried. */
+export class ChangedMeanwhile extends Data.TaggedError("ChangedMeanwhile") {
+  override get message() {
+    return "The search service was changed or turned off meanwhile, so nothing was saved. Reload to see it, then save again."
+  }
+}
+
+/** Keeps how a service is asked beside its address. Its key goes with the address it is for. */
+const keepService = Effect.fnUntraced(function* ({ sql, secrets }: SecretDatabase, { address, shape, key }: Chosen) {
+  yield* setSetting(sql, WEB_SEARCH_KEY, address)
+  if (typeof shape === "object") yield* setSetting(sql, WEB_SEARCH_OTHER_KEY, JSON.stringify(shape))
+  else yield* deleteSetting(sql, WEB_SEARCH_OTHER_KEY)
+  if (key === "") return yield* deleteSetting(sql, WEB_SEARCH_SECRET_KEY)
+  yield* setSetting(sql, WEB_SEARCH_SECRET_KEY, yield* secrets.seal(key, searchKey(address)))
+})
+
 /**
- * Keeps the search service's address: "" turns web search off. The first time someone who manages access
- * saves one, roles that are older than this permission, and hold every one from before it, get it. One taken away
- * later stays away. `signIn` is how people sign in, undefined when they don't.
+ * Keeps the search service, or turns web search off without one, which also deletes its key. The first time
+ * someone who manages access saves one, roles that are older than this permission, and hold every one from before
+ * it, get it. One taken away later stays away. `signIn` is how people sign in, undefined when they don't.
+ * `read` is what the service was made from: when that is no longer kept, nothing is, as it could put back a key
+ * that was replaced or deleted.
  */
-export const setWebSearch = (sql: Sql, address: string, managesAccess: boolean, signIn: BrowserAccess | undefined) =>
-  transaction(
+export const setWebSearch = (
+  db: SecretDatabase,
+  service: Chosen | undefined,
+  managesAccess: boolean,
+  signIn: BrowserAccess | undefined,
+  read?: { readonly kept: Chosen | undefined }
+) => {
+  const { sql } = db
+  return transaction(
     sql,
     Effect.gen(function* () {
-      if (address !== "" || (yield* setting(sql, WEB_SEARCH_KEY)) !== undefined)
-        yield* setSetting(sql, WEB_SEARCH_KEY, address)
+      if (read !== undefined && JSON.stringify(yield* chosenService(db)) !== JSON.stringify(read.kept))
+        return yield* new ChangedMeanwhile()
+      if (service !== undefined || (yield* setting(sql, WEB_SEARCH_KEY)) !== undefined)
+        yield* keepService(db, service ?? { address: "", shape: undefined, key: "" })
       const nothing: Saved = { roles: [], waiting: false, nobody: undefined, command: undefined }
-      if (address === "") return nothing
+      if (service === undefined) return nothing
       const isFirst = (yield* setting(sql, WEB_SEARCH_ROLES_KEY)) === undefined
       const due = isFirst ? (yield* agedRoles(sql)).filter(isDue) : []
       if (isFirst && managesAccess) {
@@ -90,6 +124,7 @@ export const setWebSearch = (sql: Sql, address: string, managesAccess: boolean, 
       } satisfies Saved
     })
   )
+}
 
 /** How the audit log names one role's change, among those of access. */
 export const ALLOWED = { area: "access", action: "allow-web-search", targetKind: "role" } as const

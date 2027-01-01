@@ -4,8 +4,8 @@
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { Effect } from "effect"
-import { readOwnedRegular } from "../../safefile/safefile.ts"
 import { utf8Text } from "../httpx/encode.ts"
+import { LeftFiles } from "./leftFiles.ts"
 import { decodeRecord, encodeRecord } from "./record.ts"
 import { Run } from "./run.ts"
 import { CheckpointStore } from "./store.ts"
@@ -19,6 +19,7 @@ const EXTENSION = ".json"
 
 export class Checkpoints {
   private readonly store = new CheckpointStore()
+  private readonly left = new LeftFiles(this.store)
 
   /** dir "" keeps no checkpoints. */
   constructor(
@@ -57,15 +58,14 @@ export class Checkpoints {
     }
   }
 
-  /** Reads one of {@link names} back. A file that is not a run's checkpoint is deleted. */
+  /** Reads one of {@link names} back. A file that was read and is not a run's checkpoint is deleted. */
   restore(name: string): Effect.Effect<RestoredRun | undefined> {
     const path = join(this.dir, name)
-    return readOwnedRegular(path).pipe(
-      Effect.catch(() => Effect.succeed(undefined)),
+    return this.left.read(path, this.now()).pipe(
       Effect.map((bytes) => {
-        const decoded = bytes === undefined ? undefined : decodeRecord(utf8Text(bytes))
+        if (bytes === undefined) return undefined
+        const decoded = decodeRecord(utf8Text(bytes))
         if (
-          bytes === undefined ||
           decoded === undefined ||
           !decoded.record.id.startsWith("run_") ||
           decoded.record.id + EXTENSION !== name ||
@@ -77,6 +77,16 @@ export class Checkpoints {
         return { run: Run.restored(decoded.record, decoded.output), bytes: bytes.length }
       })
     )
+  }
+
+  /** Removes the files {@link restore} couldn't read that were written before a time. */
+  sweepUnread(before: number): void {
+    this.left.sweep(before)
+  }
+
+  /** Says that some files couldn't be read, if so. */
+  get warnUnread(): Effect.Effect<void> {
+    return this.left.warn("run.unreadable", "Some of the kept runs can't be read.")
   }
 
   /** Waits until every checkpoint asked for is written (or failed). */

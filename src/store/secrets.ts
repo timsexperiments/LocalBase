@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import type { SqlClient } from "effect/sql"
 import { type Context, isSealed } from "../secrets/envelope.ts"
 import type { Vault } from "../secrets/vault.ts"
-import { now } from "./settings.ts"
+import { now, setting, WEB_SEARCH_KEY, WEB_SEARCH_SECRET_KEY } from "./settings.ts"
 import { transaction } from "./transactions.ts"
 
 type Sql = SqlClient.SqlClient
@@ -26,11 +26,14 @@ export const toolSecret = (owner: string, id: string, address: string): Context 
   URL.parse(address)?.origin ?? address
 ]
 
+/** A search service's key belongs to the whole address it is sent to, so that another one doesn't get it. */
+export const searchKey = (address: string): Context => ["settings", WEB_SEARCH_SECRET_KEY, address]
+
 /** A stored secret and where it is. */
 export interface SecretColumn {
-  readonly table: "config" | "tool_servers"
-  readonly column: "hf_token" | "otel_headers" | "secret"
-  /** The row's id. */
+  readonly table: "config" | "tool_servers" | "settings"
+  readonly column: "hf_token" | "otel_headers" | "secret" | "value"
+  /** The row's id, or its key in `settings`. */
   readonly id: string
   readonly context: Context
   readonly value: string
@@ -60,11 +63,22 @@ export const secretColumns = Effect.fnUntraced(function* (sql: Sql) {
         value: secret
       })
   }
+  const search = yield* setting(sql, WEB_SEARCH_SECRET_KEY)
+  if (search !== undefined)
+    found.push({
+      table: "settings",
+      column: "value",
+      id: WEB_SEARCH_SECRET_KEY,
+      context: searchKey((yield* setting(sql, WEB_SEARCH_KEY)) ?? ""),
+      value: search
+    })
   return found.filter((s) => typeof s.value === "string" && s.value !== "")
 })
 
 export const setSecretColumn = (sql: Sql, { table, column, id }: SecretColumn, value: string) =>
-  sql`UPDATE ${sql(table)} SET ${sql(column)} = ${value} WHERE id = ${id}`.pipe(Effect.asVoid)
+  sql`UPDATE ${sql(table)} SET ${sql(column)} = ${value} WHERE ${sql(table === "settings" ? "key" : "id")} = ${id}`.pipe(
+    Effect.asVoid
+  )
 
 /**
  * Encrypts the secrets a database still holds as text, then rewrites its file, whose free pages and -wal would

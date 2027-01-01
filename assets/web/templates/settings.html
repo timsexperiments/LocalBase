@@ -175,14 +175,57 @@
   <div class="list-group">
     <div class="setting-row">
       <span class="min-w-0 flex-1"><span class="block font-semibold">Search the web in Chat</span>
-        <span class="block text-sm text-muted">Goes through a <a class="text-link" href="https://docs.searxng.org/admin/installation.html" target="_blank" rel="noopener noreferrer">SearXNG</a> of your own, a search service you run yourself. Most public ones refuse this. Give yours the <code>json</code> format, under <code>search</code>, <code>formats</code> in its <code>settings.yml</code>.</span></span>
-      <span class="pill {{if .Address}}pill-ok{{end}}">{{if .Address}}On{{else}}Off{{end}}</span>
+        <span class="block text-sm text-muted">Goes through a search service that you set up and look after yourself.</span>
+        {{with .Site}}<a class="text-link inline-flex min-h-11 items-center" href="{{.}}" target="_blank" rel="noopener noreferrer">Open the service’s own page</a>{{end}}</span>
+      <span class="pill {{if and .Address (not .Unreadable)}}pill-ok{{end}}">{{if .Unreadable}}Not working{{else if .Address}}On{{else}}Off{{end}}</span>
     </div>
     <form method="post" class="grid gap-3 px-4 py-3" hx-post="/app/settings/web-search" hx-target="#web-search" hx-swap="outerHTML" hx-disabled-elt="find button">
       <div class="grid gap-1">
-        <label for="web-search-address" class="field-label">SearXNG address</label>
-        <input id="web-search-address" class="input" type="url" name="address" value="{{.Typed}}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://192.168.1.20:8080" maxlength="2000" required aria-describedby="web-search-help">
+        <label for="web-search-service" class="field-label">Search service</label>
+        <select id="web-search-service" name="service" class="input" hx-post="/app/settings/web-search" hx-trigger="change" hx-target="#web-search" hx-swap="outerHTML" hx-params="service,action" hx-vals='{"action":"choose"}'>
+          {{range .Services}}<option value="{{.ID}}" {{if .Chosen}}selected{{end}}>{{.Name}}</option>{{end}}
+        </select>
+        {{if .SearXNG}}<p class="text-sm text-muted">A free one that you <a class="text-link" href="https://docs.searxng.org/admin/installation.html" target="_blank" rel="noopener noreferrer">run yourself</a>. Most public ones refuse this. Give yours the <code>json</code> format, under <code>search</code>, <code>formats</code> in its <code>settings.yml</code>.</p>
+        {{else if .Help}}<p class="text-sm text-muted">Needs a key from <a class="text-link" href="{{.Help}}" target="_blank" rel="noopener noreferrer">{{.Name}}</a>, whose terms and prices apply.</p>
+        {{else}}<p class="text-sm text-muted">One that takes words in a field and answers in JSON, a paid one or a program of your own.</p>{{end}}
       </div>
+      <div class="grid gap-1">
+        <label for="web-search-address" class="field-label">{{if .SearXNG}}SearXNG address{{else}}Address it takes searches at{{end}}</label>
+        <input id="web-search-address" class="input" type="url" name="address" value="{{.Typed}}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="{{if .SearXNG}}http://192.168.1.20:8080{{else}}https://search.example/api/search{{end}}" maxlength="2000" required aria-describedby="web-search-help">
+      </div>
+      {{if not .SearXNG}}
+      <div class="grid gap-1">
+        <label for="web-search-key" class="field-label">Key{{if not .Name}}, if it needs one{{end}}</label>
+        <input id="web-search-key" class="input" type="password" name="key" maxlength="4096" autocomplete="off" aria-describedby="web-search-help" {{if .HasKey}}placeholder="Saved. Leave empty to keep it."{{end}} {{if .KeepsKey}}hx-preserve{{end}}>
+      </div>
+      <div class="grid gap-1">
+        <label for="web-search-per-day" class="field-label">Searches a day, at most</label>
+        <input id="web-search-per-day" class="input" type="number" name="per_day" min="0" max="1000000" value="{{.PerDay}}" aria-describedby="web-search-per-day-help">
+        <p id="web-search-per-day-help" class="text-sm text-muted">0 is any number. One research can use 12.{{with .Sent}} Sent today: {{.}}.{{end}}</p>
+      </div>
+      <details class="reasoning"{{if .Open}} open{{end}}>
+        <summary>How it asks and answers</summary>
+        <div class="mt-2 grid gap-3">
+          <label class="grid gap-1"><span class="field-label">How the words are sent</span>
+            <select name="method" class="input">{{range .Methods}}<option value="{{.ID}}" {{if .Chosen}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+          <label class="grid gap-1"><span class="field-label">Field for the words</span>
+            <input class="input" name="query_field" value="{{.Shape.query_field}}" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label class="grid gap-1"><span class="field-label">Where the key goes</span>
+            <select name="key_in" class="input">{{range .KeyPlaces}}<option value="{{.ID}}" {{if .Chosen}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+          <label class="grid gap-1"><span class="field-label">Name of that header or field</span>
+            <input class="input" name="key_name" value="{{.Shape.key_name}}" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Authorization: Bearer"></label>
+          <p class="text-sm text-muted">Leave these empty, and Test fills them in from an answer. Places inside others are joined with dots, such as <code>web.results</code>.</p>
+          <label class="grid gap-1"><span class="field-label">List of results</span>
+            <input class="input" name="results_at" value="{{.Shape.results_at}}" maxlength="330" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label class="grid gap-1"><span class="field-label">A result’s address</span>
+            <input class="input" name="url_field" value="{{.Shape.url_field}}" maxlength="330" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label class="grid gap-1"><span class="field-label">Its title</span>
+            <input class="input" name="title_field" value="{{.Shape.title_field}}" maxlength="330" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label class="grid gap-1"><span class="field-label">Its short text</span>
+            <input class="input" name="text_field" value="{{.Shape.text_field}}" maxlength="330" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        </div>
+      </details>
+      {{end}}
       <div class="flex flex-wrap gap-2">
         <button type="submit" name="action" value="save" class="btn btn-primary">Save</button>
         <button type="submit" name="action" value="test" class="btn btn-quiet">Test</button>
@@ -190,8 +233,9 @@
       </div>
     </form>
   </div>
-  <p id="web-search-help" class="mt-2 px-1 text-sm text-muted">Saving and testing search for the word “wikipedia”. In a chat, the service gets the search words and never the chat. It, and each web page read, sees this computer’s address. Use https unless it is on this computer or your own network. Who may search is set in Admin, with “Search the web in Chat”.</p>
+  <p id="web-search-help" class="mt-2 px-1 text-sm text-muted">Saving and testing search for the word “wikipedia”. In a chat, the service gets the search words and never the chat. {{if not .SearXNG}}Whoever runs it can read them, and a key ties them to your account there. The key goes only to this address. {{end}}It, and each web page read, sees this computer’s address. Use https unless it is on this computer or your own network. Who may search is set in Admin, with “Search the web in Chat”.</p>
   {{with .Notice}}<p class="mt-2 px-1 text-sm font-semibold" role="status">{{.}}{{with $.Command}} <code class="mt-1 block select-all wrap-anywhere">{{.}}</code>{{end}}</p>{{end}}
+  {{with .Found}}<ul class="mt-2 grid gap-2 px-1 text-sm" aria-label="First results">{{range .}}<li class="wrap-anywhere"><span class="font-semibold">{{.Title}}</span><span class="block text-muted">{{.URL}}</span>{{with .Text}}<span class="block">{{.}}</span>{{end}}</li>{{end}}</ul>{{end}}
   {{with .Error}}<p class="mt-2 px-1 text-sm font-semibold text-danger" role="alert">{{.}}</p>{{end}}
 </section>
 {{end}}

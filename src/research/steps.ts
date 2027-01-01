@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What the model is asked while a research plans, looks and takes notes. Each request has one small job. */
 import { Effect } from "effect"
-import { kindOf, KINDS, MAX_WORDS } from "./search.ts"
+import { kindOf, KINDS, MAX_WORDS } from "../websearch/service.ts"
+import { siteOf } from "../websearch/address.ts"
+import { relatedLinks } from "../websearch/links.ts"
 import { plainLine, start } from "../websearch/text.ts"
 import type { LinkedPage } from "../websearch/page.ts"
+import { plain, type Plain, terms } from "../websearch/words.ts"
 import { askObject, type Model, numbers, objects, room, shape, strings, words } from "./ask.ts"
-import { claimFits, claimLine, numbersGiven, numbersKnown, plain, quoted } from "./checks.ts"
+import { claimFits, claimLine, numbersGiven, numbersKnown, quoted } from "./checks.ts"
 import { MAX_PART, MAX_QUESTION } from "./limits.ts"
-import { passages, terms } from "./passages.ts"
-import { siteOf } from "./sites.ts"
+import { passages } from "./passages.ts"
 import type { Note, Part, Source, State } from "./state.ts"
 
 const { list, object, string, integer, flag } = shape
@@ -132,20 +134,6 @@ export interface Taken {
   readonly links: LinkedPage["links"]
 }
 
-/** The links of a page that have most to do with a question, in the page's order. */
-export const nearLinks = (links: LinkedPage["links"], question: string): LinkedPage["links"] => {
-  const wanted = terms(question)
-  return links
-    .map((link, at) => {
-      const { text } = plain(link.words + " " + link.url.replace(/^https?:\/\/[^/]+/, ""))
-      return { link, at, score: wanted.filter((w) => text.includes(w)).length }
-    })
-    .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score || a.at - b.at)
-    .slice(0, MAX_PAGE_LINKS)
-    .map(({ link }) => link)
-}
-
 /**
  * Notes from one page: the only request a page's text is in, with nothing else but the sub-questions. It gets all
  * of them, since a page found for one often answers another. A note stays only with a quote that is in the page.
@@ -159,10 +147,10 @@ export const takeNotes = (
   /** The sub-question it was found for. */
   found: number,
   page: LinkedPage,
-  read: ReturnType<typeof plain>
+  read: Plain
 ) => {
   const all = parts.map((p) => p.question).join(" ")
-  const links = nearLinks(page.links, all)
+  const links = relatedLinks(page, all, MAX_PAGE_LINKS)
   const maxTokens = 1100
   const listed = links.map((l, i) => `${i + 1}. ${l.words} (${siteOf(l.url)})`).join("\n")
   return askObject(

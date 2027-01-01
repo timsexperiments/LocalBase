@@ -14,6 +14,9 @@ import { computerName } from "./funcs.ts"
 import { type Req, type Res, httpError } from "./http.ts"
 import { encodeJSON, field, optionalString, parseInteger, parseJSON, record, str, strings } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
+import { triedSays } from "../websearch/chosen.ts"
+import { KNOWN, knownService, OTHER, PLAIN, SEARXNG } from "../websearch/known.ts"
+import { PER_DAY_HELP } from "../websearch/other.ts"
 import { managesRoles } from "./adminState.ts"
 
 /** What each permission lets a person do, in order. */
@@ -190,22 +193,85 @@ export const computerNameSave = Effect.fnUntraced(function* (u: UI, r: Req, w: R
 // ---- web search
 
 const WEB_SEARCH = "/_localbase/web-search"
+type Json = Readonly<Record<string, unknown>>
 
-/** The saved address, and what was typed when that wasn't saved. */
-const webSearchData = Effect.fnUntraced(function* (u: UI, r: Req, notice: string, failure: string, typed = "") {
+const SERVICES = [
+  { ID: SEARXNG, Name: "SearXNG (recommended)" },
+  ...KNOWN.map((k) => ({ ID: k.id, Name: k.name })),
+  { ID: OTHER, Name: "Another search service" }
+]
+/** The form's fields that go to the API as they are named there. */
+const SEARCH_FIELDS = [
+  ...["method", "query_field", "key_in", "key_name", "results_at", "url_field", "title_field", "text_field"]
+]
+const METHOD_NAMES = { get: "In the address", json: "As JSON", form: "As a form" }
+const KEY_PLACE_NAMES = { header: "In a header", field: "In a field, like the words", none: "It needs none" }
+const options = (names: Readonly<Record<string, string>>, chosen: unknown) =>
+  Object.entries(names).map(([ID, Name]) => ({ ID, Name, Chosen: ID === chosen }))
+
+/** Where a person looks after the service itself. */
+const siteOf = (id: string, address: string): string => knownService(id)?.site ?? (id === SEARXNG ? address : "")
+
+/**
+ * The form for a service: the saved one, or `typed`, what was chosen or typed and isn't saved. A key that was
+ * typed is never sent back. The browser keeps it in its box until it is saved.
+ */
+const webSearchData = Effect.fnUntraced(function* (
+  u: UI,
+  r: Req,
+  notice: string,
+  failure: string,
+  typed?: Json,
+  found?: unknown
+) {
   const read = yield* u.api(r, "GET", WEB_SEARCH, undefined, record).pipe(
     Effect.match({
-      onSuccess: (a) => ({ address: str(a.address), failure }),
-      onFailure: (e) => ({ address: "", failure: failure || e.message })
+      onSuccess: (saved) => ({ saved: saved as Json, failure }),
+      onFailure: (e) => ({ saved: {} as Json, failure: failure || e.message })
     })
   )
-  return { Address: read.address, Typed: typed || read.address, Notice: notice, Error: read.failure }
+  const address = str(read.saved.address)
+  // It has an address but can't be used. It must not look like a SearXNG that works.
+  const unreadable = address !== "" && read.saved.service === null
+  const savedId = address === "" ? "" : unreadable ? OTHER : (optionalString(read.saved.service) ?? SEARXNG)
+  const id = str(typed?.service) || savedId || SEARXNG
+  const known = knownService(id)
+  const shape: Json = { ...(known?.shape ?? PLAIN), ...(id === savedId ? read.saved : {}), ...typed }
+  const own = id === savedId ? address : (known?.address ?? "")
+  const shown = typed?.address === undefined ? own : str(typed.address)
+  const results = Array.isArray(found) ? found.filter(isObject) : []
+  const incomplete =
+    Array.isArray(found) &&
+    (results.length === 0 ||
+      results.some((f) => str(f.snippet) === "" || str(f.title) === URL.parse(str(f.url))?.hostname))
+  return {
+    Address: address,
+    Unreadable: unreadable,
+    Site: address === "" ? "" : siteOf(savedId, address),
+    Typed: shown,
+    Service: id,
+    SearXNG: id === SEARXNG,
+    Services: SERVICES.map((s) => ({ ...s, Chosen: s.ID === id })),
+    Name: known?.name ?? "",
+    Help: known?.site ?? "",
+    Shape: shape,
+    Methods: options(METHOD_NAMES, shape.method),
+    KeyPlaces: options(KEY_PLACE_NAMES, shape.key_in),
+    HasKey: id === savedId && read.saved.has_key === true,
+    KeepsKey: typed?.typing === true,
+    PerDay: String(typeof shape.per_day === "number" ? shape.per_day : str(shape.per_day)),
+    Sent: id === savedId && typeof read.saved.sent_today === "number" ? String(read.saved.sent_today) : "",
+    Found: results.map((f) => ({ Title: str(f.title), URL: str(f.url), Text: str(f.snippet) })),
+    // Something may have to be put right in how it asks and answers.
+    Open: incomplete || (known === undefined && read.failure !== ""),
+    Notice: notice,
+    Error:
+      read.failure ||
+      (unreadable
+        ? "The saved settings of this search service can’t be read, so nobody can search. Enter them again, with the key, and save."
+        : "")
+  }
 })
-
-const found = (n: number) =>
-  n === 0
-    ? "The search service answers, but it found nothing for the word “wikipedia”. Check that its search engines are on."
-    : `It works: ${n} ${n === 1 ? "result" : "results"} for the word “wikipedia”.`
 
 /** What saving the address did, who may search because of it, and what is left to do for that. */
 const savedSearch = (a: Readonly<Record<string, unknown>>, p: Auth.Principal): string => {
@@ -231,32 +297,72 @@ const savedSearch = (a: Readonly<Record<string, unknown>>, p: Auth.Principal): s
   return "Saved. People who may search the web can now turn it on in a chat."
 }
 
-/** Saves, tests or clears the search service's address. */
+/** What the form for a service holds, as the API takes it. */
+const typedSearch = (r: Req): Record<string, unknown> => {
+  const value = (name: string) => r.postFormValue(name).trim()
+  const service = value("service")
+  const address = value("address")
+  if (service === "" || service === SEARXNG) return { service: SEARXNG, address }
+  const perDay = value("per_day")
+  return {
+    service,
+    address,
+    ...Object.fromEntries(SEARCH_FIELDS.map((name) => [name, value(name)])),
+    // Empty is as it was. Anything else but digits stays as it was typed, to be put right.
+    ...(perDay === "" ? {} : { per_day: /^\d{1,9}$/.test(perDay) ? Number(perDay) : perDay })
+  }
+}
+
+/** Shows the form for a service, or saves, tests or clears one. */
 export const webSearch = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const action = r.postFormValue("action")
-  const address = r.postFormValue("address").trim()
+  if (action === "choose") {
+    const service = SERVICES.find((s) => s.ID === r.postFormValue("service"))?.ID
+    return yield* u.fragment(w, "settings", "web-search", yield* webSearchData(u, r, "", "", { service }))
+  }
   if (action !== "save" && action !== "test" && action !== "clear") return httpError(w, "Bad Request", 400)
   const p = u.caller(r)
-  const { notice, command, failure } = yield* u
-    .api(r, "POST", WEB_SEARCH, action === "clear" ? { action } : { action, address }, record)
-    .pipe(
-      Effect.match({
-        onSuccess: (a) => ({
-          notice:
-            action === "test"
-              ? found(typeof a.results === "number" ? a.results : 0)
-              : action === "save"
-                ? savedSearch(a, p)
-                : "Web search is off.",
-          command: action === "save" && !Auth.can(p, "web:search") ? str(a.command) : "",
-          failure: ""
-        }),
-        onFailure: (e) => ({ notice: "", command: "", failure: e.message })
-      })
-    )
-  const typed = action === "test" || failure !== "" ? address : ""
+  const typed = typedSearch(r)
+  const key = typed.service === SEARXNG ? "" : r.postFormValue("key").trim()
+  // Whoever types a key wants it sent.
+  if (key !== "" && typed.key_in === "none") typed.key_in = "header"
+  const asked: Effect.Effect<Json, { readonly message: string }> =
+    action !== "clear" && typeof typed.per_day === "string"
+      ? Effect.fail({ message: PER_DAY_HELP })
+      : u.api(
+          r,
+          "POST",
+          WEB_SEARCH,
+          action === "clear" ? { action } : { action, ...typed, ...(key === "" ? {} : { key }) },
+          record
+        )
+  const { answer, notice, command, failure } = yield* asked.pipe(
+    Effect.match({
+      onSuccess: (a) => ({
+        answer: a as Json | undefined,
+        notice:
+          action === "test"
+            ? a.results === 0
+              ? ""
+              : triedSays(Number(a.results), a.service)
+            : action === "save"
+              ? savedSearch(a, p)
+              : "Web search is off.",
+        command: action === "save" && !Auth.can(p, "web:search") ? str(a.command) : "",
+        failure: ""
+      }),
+      onFailure: (e) => ({ answer: undefined, notice: "", command: "", failure: e.message })
+    })
+  )
+  // A test shows what it worked out, for the person to look over.
+  const learnt = Object.fromEntries(
+    [...SEARCH_FIELDS, "per_day"].flatMap((n) => (answer?.[n] === undefined ? [] : [[n, answer[n]]]))
+  )
+  const unsaved =
+    action === "clear" || (action === "save" && failure === "") ? undefined : { ...typed, ...learnt, typing: true }
+  const nothing = answer?.results === 0 ? triedSays(0, answer.service) : ""
   yield* u.fragment(w, "settings", "web-search", {
-    ...(yield* webSearchData(u, r, notice, failure, typed)),
+    ...(yield* webSearchData(u, r, notice, failure || nothing, unsaved, answer?.found)),
     Command: command
   })
 })

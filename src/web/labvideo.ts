@@ -284,7 +284,7 @@ export const labVideoContent = Effect.fnUntraced(function* (u: UI, r: Req, w: Re
       return
     }
     const ctype = res.headers?.get("Content-Type") ?? ""
-    results(u).putAs(key, owner, ctype, res.body)
+    results(u).putAs(key, owner, ctype, res.body, () => true)
     kept = { owner, ctype, body: res.body, at: 0 }
   }
   w.headers.set("Content-Type", kept.ctype)

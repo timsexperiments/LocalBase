@@ -11,13 +11,14 @@ import {
   numbersGiven,
   numbersIn,
   numbersKnown,
-  plain,
   quoted,
   sentences
 } from "../../src/research/checks.ts"
 import { passages } from "../../src/research/passages.ts"
 import { noteLine } from "../../src/research/steps.ts"
-import { fingerprint, pageKey, repeats, siteOf } from "../../src/research/sites.ts"
+import { fingerprint, repeats } from "../../src/research/copies.ts"
+import { pageKey, siteOf } from "../../src/websearch/address.ts"
+import { plain } from "../../src/websearch/words.ts"
 
 const PAGE = plain(
   "The ferry “Astrid” carries 1,200 people.\nIt left on 3 May 2025 — late, as ever. Fares: €15.50 or 150 kr."
