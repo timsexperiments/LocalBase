@@ -133,6 +133,41 @@ test("a plan waits, can be edited, and ends in a report whose sources were read"
   expect(done.report).not.toContain("[8]")
 })
 
+test("a service with a limit a day is asked no more than that, and the plan says how much is left", async () => {
+  const { search: _, ...seam } = web().seam
+  const g = await newGateway({ fake: true, research: seam })
+  const asked: Array<string> = []
+  const service = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (r) => {
+      const n = asked.push(new URL(r.url).search)
+      return Response.json({ results: [{ url: `https://site${n + 3}.example/a`, title: "Site" }] })
+    }
+  })
+  undo.add(() => service.stop(true))
+  const setup = (per_day: number) =>
+    g.as(
+      HOST,
+      "POST",
+      "/_localbase/web-search",
+      JSON.stringify({ action: "save", service: "other", address: `http://127.0.0.1:${service.port}/`, per_day })
+    )
+  // Saving is one of them.
+  expect(outcome(await setup(2))).toBe("200")
+  const me = caller(g, await g.key(...SCOPES))
+  const plan = await me.planned("Do ferries float?")
+  expect(plan.most).toMatchObject({ searches: 1, searches_left_today: 1 })
+  expect(outcome(await me.post(`/${plan.id}/start`, { parts: plan.parts }))).toBe("202")
+  const done = await me.until(plan.id, "done", "failed")
+  expect(done).toMatchObject({ status: "done", searches: 1 })
+  // A hint it doesn't know isn't sent.
+  expect(asked).toEqual(["?q=wikipedia", "?q=known+things"])
+  expect(outcome(await me.ask("And planes?"))).toBe("429 web_search_limit")
+  expect(outcome(await setup(0))).toBe("200")
+  expect((await me.planned("And planes?")).most).toEqual({ parts: 6, searches: 12, pages: 24 })
+})
+
 test("it takes web:search and inference:chat, a question, a model and a search service", async () => {
   const { g } = await gateway()
   const may = await g.key(...SCOPES)

@@ -38,6 +38,7 @@ export const KIND_OIDC = "oidc"
 export const KIND_SMTP = "smtp"
 export const KIND_DOWNLOAD = "download"
 export const KIND_TOOL = "tool-server"
+export const KIND_SEARCH = "web-search"
 
 // The same rules as the commands that take these back: auth's registration ids and acquire's profile ids
 // and header names.
@@ -63,6 +64,8 @@ export const secretName = (r: Pick<RemovedSecret, "kind" | "id" | "name">): stri
       return "download credential (" + r.id + ")"
     case KIND_TOOL:
       return "tool server secret (" + r.id + ")"
+    case KIND_SEARCH:
+      return "search service key"
   }
   return r.name
 }
@@ -106,6 +109,8 @@ export const putBackCommand = (
       return { command: "local-base configure --hf-token <token>", ok: true }
     case KIND_OTLP_HEADERS:
       return { command: "local-base configure --otel-headers <key=value,...>", ok: true }
+    case KIND_SEARCH:
+      return { command: "local-base web-search set --key-env <ENVIRONMENT_VARIABLE>", ok: true }
     case KIND_SMTP:
       return {
         command:
@@ -180,7 +185,7 @@ export const putBack = (r: RemovedSecret): PutBack => {
   return { name: secretName(r), command }
 }
 
-const KINDS = { hf_token: KIND_HF_TOKEN, otel_headers: KIND_OTLP_HEADERS, secret: KIND_TOOL }
+const KINDS = { hf_token: KIND_HF_TOKEN, otel_headers: KIND_OTLP_HEADERS, secret: KIND_TOOL, value: KIND_SEARCH }
 
 /** What says which secret a column holds, and how to put it back. */
 export const columnSecret = (s: SecretColumn): RemovedSecret =>

@@ -9,6 +9,7 @@ LocalBase encrypts the secrets it stores, with a key it keeps outside the data d
 | Hugging Face token | `local-base.db` | Encrypted |
 | OTLP headers | `local-base.db` | Encrypted |
 | Secrets for people's [tool servers](tools.md) | `local-base.db` | Encrypted. A key written into a server's address counts as part of the address, not as a secret |
+| Key for a [search service](web-search.md#use-another-search-service) | `local-base.db` | Encrypted. A key written into the service's address counts as part of the address, not as a secret |
 | A key written into the address of the OTLP endpoint | `local-base.db` | Plain text. Put it in the headers instead, if the collector takes it there |
 | OIDC client secret | `ui-access.json` | Encrypted |
 | SMTP password | `email-delivery.json` | Encrypted |

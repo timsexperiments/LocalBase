@@ -10,15 +10,26 @@ import { HttpServerRequest, type HttpServerResponse } from "effect/http"
 import { loadAccess } from "../auth/access.ts"
 import { can, ownerId, type Principal } from "../auth/auth.ts"
 import type { Store } from "../store/handle.ts"
+import { SecretKeyError } from "../secrets/keyfile.ts"
+import type { SecretDatabase } from "../store/secrets.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
+import {
+  chosenService,
+  type Chosen,
+  meant,
+  publicService,
+  searchWith,
+  sentToday,
+  tryService
+} from "../websearch/chosen.ts"
 import { type Reason, webError, type WebSearchError } from "../websearch/errors.ts"
 import { relatedLinks } from "../websearch/links.ts"
 import { readPage } from "../websearch/page.ts"
 import { Refs } from "../websearch/refs.ts"
-import { ADDRESS_HELP, MAX_WORDS, search, searchAddress } from "../websearch/searxng.ts"
-import { ALLOWED, setWebSearch } from "../websearch/setup.ts"
+import { MAX_RESULTS, MAX_WORDS } from "../websearch/service.ts"
+import { ALLOWED, ChangedMeanwhile, setWebSearch } from "../websearch/setup.ts"
 import { plainLine, start } from "../websearch/text.ts"
-import { text } from "../shared/schema.ts"
+import { maybe, text } from "../shared/schema.ts"
 import type { AuditHost } from "./audit.ts"
 import * as ApiError from "./httpx/errors.ts"
 import { utf8Text } from "./httpx/encode.ts"
@@ -28,7 +39,7 @@ type Request = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
 
 export interface Options {
-  readonly store: Pick<Store, "setting" | "sql">
+  readonly store: Pick<Store, "setting"> & SecretDatabase
   /** Where the sign-in settings are; "" for none. */
   readonly rootDir: string
   readonly caller: Effect.Effect<Principal, never, Request>
@@ -38,14 +49,16 @@ export interface Options {
 const NO_STORE = { "cache-control": "no-store" }
 /** Room for a reference to the longest address. */
 const MAX_BODY = 8 << 10
-/** What a test looks for: a word that every search engine finds and that says nothing. */
-const TEST_WORDS = "wikipedia"
+/** How many of the results a test found are shown. */
+const SHOWN = 3
 
 const STATUS: Readonly<Record<Reason, number>> = {
   web_search_not_configured: 409,
   web_search_unreachable: 502,
   web_search_no_json: 502,
   web_search_busy: 503,
+  web_search_key: 502,
+  web_search_limit: 429,
   web_search_failed: 502,
   web_page_not_a_result: 400,
   web_page_blocked: 422,
@@ -56,7 +69,12 @@ const STATUS: Readonly<Record<Reason, number>> = {
 const answered = (e: WebSearchError) =>
   new ApiError.ApiError({
     status: STATUS[e.code],
-    type: STATUS[e.code] >= 500 ? "api_error" : "invalid_request_error",
+    type:
+      STATUS[e.code] >= 500
+        ? "api_error"
+        : e.code === "web_search_limit"
+          ? "rate_limit_error"
+          : "invalid_request_error",
     code: e.code,
     message: e.message,
     headers: NO_STORE
@@ -72,7 +90,25 @@ const body = <A, I>(schema: Schema.Codec<A, I>) => {
     return given ?? (yield* ApiError.invalidJson())
   })
 }
-const readSetup = body(Schema.Struct({ action: text, address: text }))
+const given = maybe(Schema.String)
+const readSetup = body(
+  Schema.Struct({
+    action: text,
+    service: given,
+    address: given,
+    method: given,
+    query_field: given,
+    key: given,
+    key_in: given,
+    key_name: given,
+    results_at: given,
+    url_field: given,
+    title_field: given,
+    text_field: given,
+    per_day: maybe(Schema.Int)
+  })
+)
+
 const readQuery = body(Schema.Struct({ query: text }))
 const readRef = body(Schema.Struct({ ref: text, about: text }))
 /** Characters of what a page is read for. */
@@ -85,29 +121,55 @@ export class WebSearch {
   private readonly refs = new Refs()
   constructor(private readonly o: Options) {}
 
-  private get address() {
-    return this.o.store.setting(WEB_SEARCH_KEY).pipe(
-      Effect.map((v) => v ?? ""),
-      Effect.mapError(() => ApiError.serviceUnavailable("Configuration"))
-    )
+  private kept<A>(read: Effect.Effect<A, unknown>) {
+    return Effect.mapError(read, () => ApiError.serviceUnavailable("Configuration"))
   }
 
   /** GET and POST /_localbase/web-search. */
   readonly setup: Effect.Effect<Response, never, Request> = Effect.gen({ self: this }, function* () {
     const { method } = yield* HttpServerRequest.HttpServerRequest
-    if (method === "GET") return ApiError.json(200, { address: (yield* this.address) || null }, NO_STORE)
-    const { action, address: given } = yield* readSetup
-    const save = Effect.fnUntraced({ self: this }, function* (address: string) {
+    const kept = yield* this.kept(chosenService(this.o.store))
+    if (method === "GET") {
+      if (kept === undefined) return ApiError.json(200, { address: null }, NO_STORE)
+      const counted = typeof kept.shape === "object" && kept.shape.per_day > 0
+      const sent = counted ? { sent_today: yield* this.kept(sentToday(this.o.store.sql)) } : {}
+      return ApiError.json(200, { ...publicService(kept), ...sent }, NO_STORE)
+    }
+    const { action, ...given } = yield* readSetup
+    const save = Effect.fnUntraced({ self: this }, function* (chosen: Chosen | undefined, tested: object) {
       const managesAccess = can(yield* this.o.caller, "access:manage")
       // Turning it off never waits on the sign-in settings: only who may search from now on does.
-      const signIn = address === "" || this.o.rootDir === "" ? Effect.succeed(undefined) : loadAccess(this.o.rootDir)
+      const signIn =
+        chosen === undefined || this.o.rootDir === "" ? Effect.succeed(undefined) : loadAccess(this.o.rootDir)
       const { roles, waiting, nobody, command } = yield* Effect.flatMap(signIn, (cfg) =>
-        setWebSearch(this.o.store.sql, address, managesAccess, cfg)
-      ).pipe(Effect.mapError(() => ApiError.serviceUnavailable("Configuration")))
+        setWebSearch(this.o.store, chosen, managesAccess, cfg, chosen && { kept })
+      ).pipe(
+        Effect.mapError((e) =>
+          e instanceof ChangedMeanwhile
+            ? new ApiError.ApiError({
+                status: 409,
+                type: "invalid_request_error",
+                code: "web_search_changed",
+                message: e.message,
+                headers: NO_STORE
+              })
+            : e instanceof SecretKeyError
+              ? new ApiError.ApiError({
+                  status: 409,
+                  type: "invalid_request_error",
+                  code: "secrets_key_unavailable",
+                  message:
+                    "LocalBase can’t encrypt the key, so nothing was saved. Ask whoever runs LocalBase to run `local-base doctor`.",
+                  headers: NO_STORE
+                })
+              : ApiError.serviceUnavailable("Configuration")
+        )
+      )
       const actor = yield* this.o.audit.auditActor
       for (const { id } of roles) yield* this.o.audit.changes.changed(ALLOWED.area, actor, { ...ALLOWED, targetId: id })
       const answer = {
-        address: address || null,
+        ...(chosen === undefined ? { address: null } : publicService(chosen)),
+        ...tested,
         ...(roles.length > 0 ? { roles: roles.map(({ name }) => name) } : {}),
         ...(waiting ? { waiting } : {}),
         ...(nobody === undefined ? {} : { nobody }),
@@ -116,14 +178,16 @@ export class WebSearch {
       }
       return ApiError.json(200, answer, NO_STORE)
     })
-    if (action === "clear") return yield* save("")
+    if (action === "clear") return yield* save(undefined, {})
     if (action !== "save" && action !== "test")
       return yield* ApiError.badRequest("The action is save, test or clear.", "action")
-    const address = searchAddress(given || (yield* this.address))
-    if (address === undefined) return yield* ApiError.badRequest(ADDRESS_HELP, "address")
-    const found = yield* search(address, TEST_WORDS).pipe(Effect.mapError(answered))
-    if (action === "save") return yield* save(address)
-    return ApiError.json(200, { address, results: found.length }, NO_STORE)
+    const wanted = yield* Effect.fromResult(meant(given, kept)).pipe(
+      Effect.mapError((e) => ApiError.badRequest(e.message, e.field))
+    )
+    const { chosen, found } = yield* tryService(this.o.store.sql, wanted).pipe(Effect.mapError(answered))
+    const tested = { results: found.length, found: found.slice(0, SHOWN) }
+    if (action === "save") return yield* save(chosen, tested)
+    return ApiError.json(200, { ...publicService(chosen), ...tested }, NO_STORE)
   }).pipe(Effect.catchTag("ApiError", (e) => Effect.succeed(ApiError.toResponse(e))))
 
   /** POST /_localbase/web-search/query. */
@@ -131,11 +195,11 @@ export class WebSearch {
     const words = plainLine((yield* readQuery).query, Infinity)
     if (words === "" || words.length > MAX_WORDS)
       return yield* ApiError.badRequest(`Give 1 to ${MAX_WORDS} characters to search for.`, "query")
-    const address = yield* this.address
-    if (address === "")
+    const chosen = yield* this.kept(chosenService(this.o.store))
+    if (chosen === undefined)
       return yield* answered(webError("web_search_not_configured", "Web search isn’t set up on this LocalBase."))
     const owner = ownerId(yield* this.o.caller)
-    const found = yield* search(address, words).pipe(Effect.mapError(answered))
+    const found = yield* searchWith(this.o.store.sql, chosen, words, MAX_RESULTS).pipe(Effect.mapError(answered))
     const results = found.map((r) => ({ ...r, ref: this.refs.make(owner, r.url) }))
     return ApiError.json(200, { results }, NO_STORE)
   }).pipe(Effect.catchTag("ApiError", (e) => Effect.succeed(ApiError.toResponse(e))))
@@ -143,7 +207,7 @@ export class WebSearch {
   /** POST /_localbase/web-search/page. */
   readonly page: Effect.Effect<Response, never, Request> = Effect.gen({ self: this }, function* () {
     const { ref, about } = yield* readRef
-    if ((yield* this.address) === "")
+    if (!(yield* this.kept(this.o.store.setting(WEB_SEARCH_KEY))))
       return yield* answered(webError("web_search_not_configured", "Web search isn’t set up on this LocalBase."))
     const owner = ownerId(yield* this.o.caller)
     const url = this.refs.open(owner, ref)

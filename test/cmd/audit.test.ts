@@ -46,7 +46,8 @@ const NOT_DRIVEN: Record<string, ReadonlyArray<string>> = {
     ...["access show", "access oidc list", "access magic-link list", "access email show", "access policy show"],
     ...["access users list", "access sessions list", "config validate", "config plan", "config show", "secrets status"],
     ...["models catalog", "models recommend", "models list", "models show", "models search", "models inspect"],
-    ...["models export", "models feed refresh", "models feed status", "backends list", "backends show"]
+    ...["models export", "models feed refresh", "models feed status", "backends list", "backends show"],
+    ...["web-search show", "web-search test"]
   ],
   "changes nothing an audit record is for": [
     ...["access email test", "access policy test", "init", "serve", "uninstall", "upgrade check-updates"]
@@ -199,6 +200,23 @@ describe("every change is audited", () => {
       ["reset --yes", "config-changed reset configuration "]
     ])
     expectNotLogged(cli, "PLANTED voice name")
+  })
+
+  test("web search", async () => {
+    const cli = await box.root()
+    const key = "PLANTED_search_key_3e9b6d2a10"
+    box.env({ AUDIT_SEARCH: key })
+    const service = box.server(() =>
+      Response.json({ results: [{ url: "https://en.wikipedia.org/wiki/Wikipedia", title: "Wikipedia", content: "x" }] })
+    )
+    await expectAudited(cli, [
+      [
+        `web-search set --service other --key-env AUDIT_SEARCH --address ${service.url}`,
+        "config-changed save web-search "
+      ],
+      ["web-search off", "config-changed clear web-search "]
+    ])
+    expectNotLogged(cli, key, service.url)
   })
 
   test("access", async () => {

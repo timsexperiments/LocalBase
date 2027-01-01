@@ -1,11 +1,20 @@
 # Web search in Chat
 
-A chat can search the web and answer with its sources. It is off until you connect [SearXNG](https://docs.searxng.org/), a search service that you run yourself and that asks other search engines for you.
+A chat can search the web and answer with its sources. It is off until you connect a search service. Use [SearXNG](https://docs.searxng.org/) if you can: it is free, you run it yourself, and it asks other search engines for you. [Any other service](#use-another-search-service) that answers in JSON works too, such as a paid one or a program of your own.
+
+LocalBase only asks the service. You set it up and look after it yourself, with its own settings.
 
 ## Set it up
 
-1. [Install SearXNG](https://docs.searxng.org/admin/installation.html) on this computer or another one of yours. Most public instances don't allow use by programs.
-2. Let it answer in JSON, which it doesn't by default. In its `settings.yml`, then restart it:
+1. Install SearXNG on this computer or another one of yours. Most public instances don't allow use by programs. With Docker, in an empty folder:
+
+   ```sh
+   mkdir searxng
+   docker run -d --name searxng --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$PWD/searxng:/etc/searxng" searxng/searxng
+   ```
+
+   There are [other ways](https://docs.searxng.org/admin/installation.html).
+2. Let it answer in JSON, which it doesn't by default. Change this in [its settings file](#searxngs-own-settings), then restart it, here with `docker restart searxng`:
 
    ```yaml
    search:
@@ -14,9 +23,9 @@ A chat can search the web and answer with its sources. It is off until you conne
        - json
    ```
 
-3. In LocalBase, open **Settings**, then **Web search**, enter the address and choose **Save**. Saving searches for "wikipedia" and tells you if something is wrong. **Test** does that without saving.
+3. In LocalBase, open **Settings**, then **Web search**, enter the address, such as `http://127.0.0.1:8080`, and choose **Save**. Saving searches for "wikipedia", and shows the first results or what is wrong. **Test** does that without saving.
 
-From a terminal, `local-base configure --web-search http://127.0.0.1:8080` saves the address without testing it, and `--web-search ""` turns search off. Over the API it is [`/_localbase/web-search`](api-reference.md).
+From a terminal, `local-base configure --web-search http://127.0.0.1:8080` saves the address without testing it, and `--web-search ""` turns search off. `local-base web-search set --service searxng --address http://127.0.0.1:8080` tests it first. Over the API it is [`/_localbase/web-search`](api-reference.md).
 
 Setting it up needs `system:manage`. Searching needs `web:search`. The first time someone who manages access (`access:manage`) saves the address, roles that are older than web search and hold every permission from before it get it too, and the page names them. Give it to other roles in Admin.
 
@@ -27,6 +36,67 @@ local-base access policy grant admin --permissions web:search
 ```
 
 A role made by an older version may lack other permissions too. See [roles from an older version](authentication.md#roles-from-an-older-version).
+
+### SearXNG's own settings
+
+**Settings** links to SearXNG's own page, whose preferences list its engines. What holds for everyone is in its `settings.yml`. LocalBase never reads or changes that file.
+
+| How it was installed | Where the file usually is |
+| --- | --- |
+| Docker, as above | `searxng/settings.yml` in the folder you were in. Inside the container it is `/etc/searxng/settings.yml` |
+| Its installation script, on Linux | `/etc/searxng/settings.yml` |
+| Elsewhere | Where the variable `SEARXNG_SETTINGS_PATH` says |
+
+| Lines | What they do |
+| --- | --- |
+| `search.formats` | Must list `json` |
+| `engines` | Which engines get the words, and how much each counts. See [enough search engines](#give-it-enough-search-engines) |
+| `server.limiter` | Refuses who asks too often. Off is fine when only you can reach it |
+| `general.contact_url` | Wikipedia's engine needs it, and sees it |
+
+### Use another search service
+
+Under **Settings**, **Web search**, choose the service. Some are filled in already, and you add only the key that you get from them:
+
+| Service | What its public documents say, read at the end of 2026 |
+| --- | --- |
+| [Kagi](https://kagi.com/privacy/api) | You may send results to a model that answers your questions. You may not store them "beyond the transient caching needed to operate your application", nor make "a persistent copy" of them |
+| [Marginalia](https://about.marginalia-search.com/article/api/) | Results you get with a non-commercial key, free or paid, are under CC-BY-NC-SA 4.0: not for commercial use, and whoever passes them on must name the source and keep the license. A commercial key has neither limit. The key `public` is for trying it, and is often refused |
+
+**Saved chats may not fit such terms.** A saved chat keeps the titles, addresses and short texts of what was found for as long as you keep the chat, and so does a backup of it. A research keeps them for up to a day, and its report for as long as its chat. LocalBase doesn't know a service's terms and doesn't delete anything because of them. Read them, and decide whether you may save such chats.
+
+LocalBase has been tried with SearXNG, not with these two: it goes by their documents.
+
+For any other, choose **Another search service**:
+
+1. Enter the address it takes searches at. Fixed fields can be part of it, such as `?count=20`.
+2. Enter its key, if it needs one.
+3. Choose **Test**. LocalBase searches once, works out where the results are and shows the first three.
+4. If that isn't right, open **How it asks and answers** and correct it. Its documents have the names.
+
+| Field | What it means |
+| --- | --- |
+| How the words are sent | In the address (`GET`), or in the body as JSON or as a form (`POST`) |
+| Field for the words | Often `q` or `query` |
+| Where the key goes | In a header or a field. A header without a name is `Authorization: Bearer …` |
+| List of results | The names that lead to it, joined by dots, such as `web.results`. A dot alone means the answer is the list |
+| A result's address, title, short text | The names of those fields, such as `url`. Title and text may be missing |
+
+From a terminal, with the key in a variable:
+
+```sh
+local-base web-search set --service kagi --key-env KAGI_KEY
+local-base web-search set --service other --address https://search.example/api --key-env SEARCH_KEY
+local-base web-search show
+```
+
+`set` tests before it saves, `test` doesn't save, and `off` turns web search off. Options you leave out stay as they are, so to go back to SearXNG, add `--service searxng`.
+
+**The key** is [encrypted](secrets.md), never shown again, and goes only to the address you saved it with. Another address asks for it again. So that nobody on the way can read it, the address must start with `https://`, unless it is on this computer or your own network. Turning web search off deletes it. If the service can take the key in a header, don't put it in a field or in the address: a field sent in the address can end up in logs on the way, and a key inside the address isn't treated as a secret here.
+
+**Searches cost money** at most of these services. **Searches a day, at most** stops Chat and research together at that number, 100 unless you change it. 0 is no limit, and an empty box leaves it as it was. **The limit is for everyone together,** so one person can use up the day for all. It counts tests and searches that fail too, and begins again at midnight UTC. One research uses up to 12, and its plan says how many are left.
+
+**Another service gets plain words.** When research asks for news or science, only SearXNG is told so.
 
 ## Use it
 
@@ -64,7 +134,7 @@ You see what it is doing. **Finish now** writes the report from what it has. **S
 
 | For one research | At most |
 | --- | --- |
-| Searches sent | 12, at least 20 seconds apart. One that is refused and sent again counts again |
+| Searches sent | 12, or what is left of the [day's limit](#use-another-search-service), at least 20 seconds apart. One that is refused and sent again counts again |
 | Pages read | 24, and 4 from one site |
 | Searching and reading | 20 minutes |
 | All of it, after you start it | 35 minutes |
@@ -122,6 +192,7 @@ Research also asks your SearXNG's `news` engines when a question is about someth
 | --- | --- |
 | Your SearXNG | The search words, up to 200 characters each time, and the address of the computer LocalBase runs on |
 | The search engines SearXNG asks, which whoever runs it chooses. Research may also ask its `news` and `science` engines | The search words, and SearXNG's address |
+| Another search service, if you chose one | The search words, the address of the computer LocalBase runs on, and your key. **The key ties every search, whoever made it, to your account there** |
 | Each site a page is read from | The page's address, and the address of the computer LocalBase runs on |
 
 To choose a page's links, your browser sends LocalBase the last search words and up to 300 characters of your question. They go no further and aren't kept. But **a site can learn a little from which of its links is opened**, since that depends on what you asked.
@@ -130,7 +201,7 @@ LocalBase makes these requests, not your browser, with no cookies, referrer or a
 
 **Research** sends more: up to 12 searches, counting those sent again after a refusal, whose words come from your question, the last messages of the chat and the pages it reads.
 
-Searches aren't logged, counted or exported. The words can be in the [run file](privacy.md#what-is-stored-and-where) that holds a reply while it is made, for up to 30 minutes after. A research is kept in [a file of its own](privacy.md#what-is-stored-and-where), for up to a day after it ends. A saved chat holds its searches and sources as it holds its messages.
+Searches aren't logged or exported, and aren't in the usage figures. With a limit a day, LocalBase keeps how many were sent that day, and nothing else of them. The words can be in the [run file](privacy.md#what-is-stored-and-where) that holds a reply while it is made, for up to 30 minutes after. A research is kept in [a file of its own](privacy.md#what-is-stored-and-where), for up to a day after it ends. A saved chat holds its searches and sources as it holds its messages.
 
 **A web page can try to mislead the model.** LocalBase limits what a page can make it do, but not what the model believes. See the [threat model](internals/threat-model.md#web-search).
 
@@ -143,6 +214,13 @@ Searches aren't logged, counted or exported. The words can be in the [run file](
 | Searches were refused | Wait an hour or so, and turn on [more engines](#give-it-enough-search-engines). Ordinary searches are refused too meanwhile |
 | Your other research must end first | One at a time for each person. Chat offers one whose chat is gone when you open a chat |
 | The service doesn't answer in JSON | Add `json` to `search.formats`, as above |
+| It refuses the key | Check the key, and under **How it asks and answers** where it goes |
+| No list of web addresses was found | Look at the address first. Then say where the results are |
+| The saved settings can't be read | Enter the service again, with its key, and save |
+| The service was changed or turned off meanwhile | Someone else saved it during your test. Look at what is saved now, then save again |
+| It works, but titles or texts are missing | Under **How it asks and answers**, say which fields hold them |
+| No public web page was found | Look at where the results and their addresses are |
+| As many searches as it may today | Wait until midnight UTC, or raise the limit in Settings |
 | The service can't be reached | Check that SearXNG runs, and the address. From another computer or a container, `127.0.0.1` means that one |
 | The service is busy, or refuses for now | Wait a little. If it goes on, look at SearXNG's `limiter` setting |
 | Nothing found, time after time | The engines may be refusing your SearXNG. Its own page says which |

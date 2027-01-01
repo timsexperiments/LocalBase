@@ -9,6 +9,8 @@ import { join } from "node:path"
 import type { Principal } from "../../src/auth/auth.ts"
 import { CurrentPrincipal } from "../../src/gateway/httpx/principal.ts"
 import { type Options, Research } from "../../src/gateway/research.ts"
+import { plain } from "../../src/secrets/vault.ts"
+import { WEB_SEARCH_KEY } from "../../src/store/settings.ts"
 import { cleanupStack, tempDir } from "../fixture.ts"
 import { researchAnswer } from "../support/fakebackend/research.ts"
 import { waitFor } from "./gatewaytest.ts"
@@ -51,7 +53,11 @@ const make = async ({ says, ...o }: Setup = {}) => {
   const quiet = Logger.layer([Logger.make(({ message }) => void logs.push(message))])
   const research = await Effect.runPromise(
     Research.make({
-      store: { setting: () => Effect.sync(() => world.address) },
+      store: {
+        sql: (() =>
+          Effect.sync(() => (world.address === "" ? [] : [{ key: WEB_SEARCH_KEY, value: world.address }]))) as never,
+        secrets: plain
+      },
       owner: Effect.map(CurrentPrincipal, (p) => p!.id),
       holds: () => Effect.succeed(true),
       still: () => Effect.sync(() => world.allowed),

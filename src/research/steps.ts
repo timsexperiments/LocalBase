@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** What the model is asked while a research plans, looks and takes notes. Each request has one small job. */
 import { Effect } from "effect"
-import { kindOf, KINDS, MAX_WORDS } from "./search.ts"
+import { kindOf, KINDS, MAX_WORDS } from "../websearch/service.ts"
 import { siteOf } from "../websearch/address.ts"
 import { relatedLinks } from "../websearch/links.ts"
 import { plainLine, start } from "../websearch/text.ts"

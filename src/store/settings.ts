@@ -24,8 +24,14 @@ export const LOCAL_PATH_IMPORTS_KEY = "imports.allow-local-paths"
 export const IMPORT_DEADLINE_KEY = "imports.deadline-hours"
 export const IMPORT_MAX_UNKNOWN_KEY = "imports.max-unknown-gib"
 
-/** The address of the person's own SearXNG, which Chat searches the web through. Unset or empty: no web search. */
+/** The address of the service that Chat searches the web through. Unset or empty: no web search. */
 export const WEB_SEARCH_KEY = "web-search.address"
+/** How a service other than SearXNG is asked and answers, as JSON (websearch/other.ts). Unset or empty: it is a SearXNG. */
+export const WEB_SEARCH_OTHER_KEY = "web-search.other"
+/** The key such a service wants, encrypted. */
+export const WEB_SEARCH_SECRET_KEY = "web-search.key"
+/** The day of the last counted search, and how many there were on it. Never in a backup. */
+export const WEB_SEARCH_COUNT_KEY = "web-search.count"
 /** Set once the roles that may do everything else were let search, so that it happens once. */
 export const WEB_SEARCH_ROLES_KEY = "web-search.roles"
 

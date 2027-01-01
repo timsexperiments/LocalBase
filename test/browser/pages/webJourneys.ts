@@ -67,7 +67,7 @@ const seen = async (tab: Tab, use: () => Promise<unknown>) => {
   return requests
 }
 
-export const inEachTheme = async (tab: Tab, name: string) => {
+export const inEachTheme = async (tab: Tab, name: string, whole = false) => {
   for (const [width, theme] of [
     [390, "light"],
     [390, "dark"],
@@ -80,7 +80,8 @@ export const inEachTheme = async (tab: Tab, name: string) => {
       await tab.evaluate(`document.documentElement.scrollWidth <= innerWidth`),
       `${name} is wider than a screen of ${width}`
     )
-    await tab.capture(`${name}-${width}-${theme}`)
+    const file = `${name}-${width}-${theme}`
+    await (whole ? tab.captureWhole(file) : tab.capture(file))
   }
   await tab.setScreen(390)
 }
@@ -173,6 +174,69 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
       await inEachTheme(tab, "web-settings")
       await openNewChat(tab)
       need(await tab.evaluate(`!!document.querySelector("${GLOBE}")`), "Chat doesn't offer web search")
+    }
+  },
+  {
+    name: "another search service is tried with its key, worked out and saved, and SearXNG takes its place again",
+    run: async ({ tab, web, checks }) => {
+      const section = `document.querySelector("#web-search")`
+      const says = (text: string) => tab.until(text, `${section}.textContent.includes(${JSON.stringify(text)})`)
+      const value = (name: string): Promise<string> => tab.evaluate(`${section}.querySelector("[name=${name}]").value`)
+      const choose = async (service: string, shows: string) => {
+        await tab.evaluate(
+          `(() => { const s = ${section}.querySelector("[name=service]"); s.value = "${service}"; s.dispatchEvent(new Event("change", { bubbles: true })) })()`
+        )
+        await tab.until(service, `${section}.querySelector("[name=address]").labels[0].textContent === "${shows}"`)
+      }
+      await tab.open("/app/settings")
+      await choose("kagi", "Address it takes searches at")
+      need((await value("address")).startsWith("https://kagi.com/"), "a ready-filled service has no address")
+      await choose("searxng", "SearXNG address")
+      need((await value("address")) === web.search, "the saved service isn't shown again")
+      await choose("other", "Address it takes searches at")
+      // A key typed for one service isn't sent when another is chosen.
+      const sent: Array<string> = []
+      const stop = await tab.intercept("*/app/settings/web-search", (body) => void sent.push(body) as undefined)
+      try {
+        await tab.evaluate(fill("#web-search-key", web.serviceKey))
+        await choose("searxng", "SearXNG address")
+        await choose("other", "Address it takes searches at")
+      } finally {
+        await stop()
+      }
+      need(sent.length === 2, `choosing twice sent ${sent.length} requests`)
+      need(!sent.join().includes(web.serviceKey), "choosing another service sent the typed key")
+      need((await value("key")) === "", "the key typed for one service is there for another")
+      await checks.noteViolations("another search service", 390)
+      await tab.evaluate(`${section}.querySelector("details").open = true`)
+      await inEachTheme(tab, "web-other", true)
+
+      await tab.evaluate(
+        `${fill("#web-search-address", web.other)}; ${fill("#web-search-key", web.serviceKey)}; ${click("#web-search button[value=test]")}`
+      )
+      await says("refused the key (401)")
+      need((await value("key")) === web.serviceKey, "the typed key is gone after a failed test")
+      await tab.evaluate(`${fill("#web-search [name=key_name]", "X-Key")}; ${click("#web-search button[value=test]")}`)
+      await says("It works: 2 results")
+      await says("Tide times for Harbor Point")
+      const places = [await value("results_at"), await value("url_field"), await value("title_field")].join()
+      need(places === "web.items,link,title", `the places were worked out as ${places}`)
+      need((await value("key")) === web.serviceKey, "the typed key is gone after a test")
+      need(await tab.evaluate(`${section}.querySelector("details").open`), "results without a text leave the form shut")
+      await inEachTheme(tab, "web-other-tested", true)
+      await tab.evaluate(click("#web-search button[value=save]"))
+      await says("Saved.")
+      need((await value("key")) === "", "the key is still in the page after it was saved")
+      need(
+        !(await tab.evaluate("document.documentElement.outerHTML")).includes(web.serviceKey),
+        "the page holds the key"
+      )
+      await tab.open("/app/settings")
+      need((await value("service")) === "other", "the saved service isn't shown")
+
+      await choose("searxng", "SearXNG address")
+      await tab.evaluate(`${fill("#web-search-address", web.search)}; ${click("#web-search button[value=save]")}`)
+      await says("Saved.")
     }
   },
   {

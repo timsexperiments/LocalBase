@@ -30,7 +30,7 @@ import { compareGrants, GRANTS_CHANGED_CAUTION, GRANTS_UNKNOWN_CAUTION, liveGran
 import { bindingsOf, checkBindingRows, unboundNote } from "./issuers.ts"
 import { backendProblem, describe } from "./layout.ts"
 import type { Manifest } from "./manifest.ts"
-import { WEB_SEARCH_KEY } from "../store/settings.ts"
+import { WEB_SEARCH_KEY, WEB_SEARCH_OTHER_KEY, WEB_SEARCH_SECRET_KEY } from "../store/settings.ts"
 import { dropOrphans } from "../store/tools.ts"
 import { OWN_SETTINGS, backupOwnSettings, liveOwnSettings, ownSettingsReport } from "./ownSettings.ts"
 import { bounded, putBack } from "../secrets/putback.ts"
@@ -354,6 +354,14 @@ const exposureSettings = (sql: SqlClient.SqlClient) =>
       [WEB_SEARCH_KEY]
     )
     const settings = r.map((x): Setting => ({ name: text(x[0]), value: text(x[1]) }))
+    const search = yield* rows(sql, `SELECT key FROM settings WHERE key IN (?, ?) AND value <> ''`, [
+      WEB_SEARCH_OTHER_KEY,
+      WEB_SEARCH_SECRET_KEY
+    ])
+    if (search.length > 0) {
+      const keyed = search.some((x) => text(x[0]) === WEB_SEARCH_SECRET_KEY)
+      settings.push({ name: "web-search.service", value: `not SearXNG${keyed ? ", sent a key" : ""}` })
+    }
     // Only a person's own chats ask these, but what a file says is asked from this computer.
     const servers = (yield* hasTools(sql))
       ? yield* rows(sql, `SELECT address, own_network, secret <> '' FROM tool_servers ORDER BY address`)

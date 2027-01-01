@@ -11,7 +11,7 @@ import { webError } from "./errors.ts"
 import { AGENT, drop, type Fetch, firstBytes, send } from "./request.ts"
 import type { Link } from "./links.ts"
 import { allows } from "./robots.ts"
-import { MAX_URL } from "./searxng.ts"
+import { MAX_URL } from "./service.ts"
 import { htmlText, type PageText, start, tidy, type WholePage } from "./text.ts"
 
 export interface Page extends PageText {
