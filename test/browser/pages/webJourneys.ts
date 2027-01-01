@@ -431,7 +431,7 @@ export const WEB_JOURNEYS: ReadonlyArray<Journey> = [
         `the page isn't between its marks: ${told[1]}`
       )
       need(!/hidden-order|<img|pixel/.test(told[1]!), "the model got what the page hides")
-      need(told[2]!.startsWith("There is no result with that number."), `an address was read: ${told[2]}`)
+      need(told[2]!.startsWith("There is no result or link with that number."), `an address was read: ${told[2]}`)
       const { url } = web.visits.at(-1)!
       need(web.visits.length === visited + 1 && url === "http://news.example/", `visited ${url}`)
       const links: ReadonlyArray<string> = await tab.evaluate(LINKS)
