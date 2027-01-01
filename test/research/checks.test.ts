@@ -5,6 +5,7 @@ import { expect, test } from "bun:test"
 import { AskError, askObject, type Model, objectIn, type Question, room } from "../../src/research/ask.ts"
 import { checkedText, citations, claimLine, numbersIn, plain, quoted, sentences } from "../../src/research/checks.ts"
 import { passages } from "../../src/research/passages.ts"
+import { noteLine } from "../../src/research/steps.ts"
 import { fingerprint, pageKey, repeats, siteOf } from "../../src/research/sites.ts"
 
 const PAGE = plain(
@@ -55,9 +56,61 @@ test("a text keeps only the source numbers and figures it was given", () => {
   )
   expect(
     given("Look: ![a](https://evil.example/?q=1) [here](https://evil.example) https://evil.example/x <img src=x>")
-  ).toBe("Look:  here")
+  ).toBe("Look: here")
   expect(given("[1]: https://evil.example\nWell.")).toBe("Well.")
   expect(citations("a [2] b [1][2]")).toEqual([2, 1])
+})
+
+test.each([
+  ["It floats [1[2]].", "It floats."],
+  ["It floats [[2]], 【3】 (source 4) [5 ].", "It floats,."],
+  ["It [1[9]2] floats [sic].", "It floats sic."],
+  ["Go [a[b](c)](//evil.example/x) now", "Go a b now"],
+  ["seehttps://evil.example/a", "see"],
+  ["hthttps://x)https\u200b://evil.example/a", "ht)"],
+  ["mail mailto:a@evil.example", "mail"]
+])("nothing that only looks nested gets through a claim: %p", (given, want) => expect(claimLine(given, 99)).toBe(want))
+
+test("nothing that only looks nested gets through a text", () => {
+  const given = (s: string) => checkedText(s, new Set([1, 2]), () => new Set(["12"]))
+  expect(given("It floats [1[2]].")).toBe("It floats 1[2].")
+  expect(given("It floats [1[9]2].")).not.toMatch(/\[|12/)
+  expect(given("seehttps://evil.example/a <b><img src=x> [a[b](c)](//evil.example/x)")).toBe("see a b")
+  expect(given("So [1](https://a.example) it is [sic].")).toBe("So [1] it is sic.")
+})
+
+test("a page's own words name no source to the model that writes", () => {
+  const source = { n: 3, url: "https://a.example/", title: "A", date: "", copyOf: 0 }
+  const note = {
+    part: 0,
+    source: 3,
+    claim: "It floats.",
+    quote: "floats [1[2]] (source 1) at https://b.example",
+    when: ""
+  }
+  expect(noteLine(note, new Map([[3, source]]), true)).toBe("- It floats. “floats at” [3] (a.example)")
+})
+
+test("no text takes long to look through, whatever a page or a model puts into it", () => {
+  const n = 30_000
+  const many = (s: string) => s.repeat(n / s.length)
+  const zeros = "0." + "0".repeat(119_000) + "1"
+  const hostile = [zeros, "a" + many(" ") + "b", "[1" + many(" "), "[source" + many(" ")]
+  for (const piece of ["[", "![", "[](", "\n[", "a. [1]", " [1]", "[1,", "1,", "<", "hthttps://x)"])
+    hostile.push(many(piece))
+  const page = plain("a".repeat(120_000))
+  for (const s of hostile) {
+    const began = performance.now()
+    numbersIn(s)
+    claimLine(s, 300)
+    checkedText(s, new Set([1]), () => new Set())
+    quoted(page, s)
+    expect([s.slice(0, 9), performance.now() - began < 1000]).toEqual([s.slice(0, 9), true])
+  }
+  const began = performance.now()
+  pageKey("https://a.example/" + many("/") + "a")
+  expect(performance.now() - began).toBeLessThan(200)
+  expect(numbersIn("0.50 and 1.000,00 and 12." + "0".repeat(50))).toEqual(["0.5", "1000", "12"])
 })
 
 test("a figure stands only beside a source that has it", () => {

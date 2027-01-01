@@ -17,13 +17,19 @@ export const siteOf = (address: string): string => {
 
 const TRACKING = /^(?:utm_\w+|fbclid|gclid|msclkid|mc_[ce]id|ref|ref_src|igshid|cmpid)$/i
 
+const withoutEnd = (path: string): string => {
+  let end = path.length
+  while (path[end - 1] === "/") end--
+  return path.slice(0, end)
+}
+
 /** The same for two addresses of one page. */
 export const pageKey = (address: string): string => {
   const u = URL.parse(address)
   if (u === null) return address
   for (const name of [...u.searchParams.keys()]) if (TRACKING.test(name)) u.searchParams.delete(name)
   u.searchParams.sort()
-  return u.host.replace(/^(?:www|m|amp)\./, "") + u.pathname.replace(/\/+$/, "") + u.search
+  return u.host.replace(/^(?:www|m|amp)\./, "") + withoutEnd(u.pathname) + u.search
 }
 
 const RUN = 6

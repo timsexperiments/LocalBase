@@ -232,7 +232,7 @@ export const noteLine = (n: Note, sources: ReadonlyMap<number, Source>, quote: b
   const s = sources.get(n.source)!
   const about = [siteOf(s.url), s.date && `page of ${s.date}`, n.when && `about ${n.when}`].filter(Boolean).join(", ")
   const repeats = s.copyOf === 0 ? "" : `, repeats [${s.copyOf}]`
-  return `- ${n.claim}${quote ? ` “${start(n.quote, 160)}”` : ""} [${n.source}] (${about}${repeats})`
+  return `- ${n.claim}${quote ? ` “${claimLine(n.quote, 160)}”` : ""} [${n.source}] (${about}${repeats})`
 }
 
 /** As many notes of each list as fit into size characters, taken from the lists in turn. */
