@@ -56,7 +56,7 @@ For a question that one search doesn't settle, choose the globe, then **Research
 3. **It looks for what is missing,** and searches again for that or follows links in the pages, up to 4 rounds.
 4. **It writes a report:** the answer and how sure it is, the findings, what they come to together, where sources disagree, and what it couldn't find. Each part is then checked against the notes, and corrected.
 
-You see what it is doing. **Finish now** writes the report from what it has. **Stop** ends it without one. It goes on when you close the page, and the report is there when you come back. You can use other chats meanwhile, though their replies are slower, because they share the model. With another model, LocalBase changes models for each message and then back, which takes longer, and a message that waits over a minute for its turn is refused. Two people who research with different models slow each other down the same way, all the time.
+You see what it is doing. **Finish now** writes the report from what it has. **Stop** ends it and keeps what it found, which you can then have written up or delete. It goes on when you close the page, and the report is there when you come back. It sees only the words of your question and the end of the chat, not attached files. You can use other chats meanwhile, though their replies are slower, because they share the model. With another model, LocalBase changes models for each message and then back, which takes longer, and a message that waits over a minute for its turn is refused. Two people who research with different models slow each other down the same way, all the time.
 
 **You approve the plan and its first searches, not each later one.** What it finds decides what it searches for next, also in a chat that is set to "Ask me first".
 
@@ -70,7 +70,7 @@ You see what it is doing. **Finish now** writes the report from what it has. **S
 
 How long it takes depends on the model and the computer. On a busy one it often reaches the time for reading, and writes up what it has by then.
 
-**Check what matters.** A number in the report leads to a page that was read, and a sentence with a figure that isn't in the notes it cites is left out. But a small model can misunderstand a page, choose poor sources or miss the best one. Pages that refuse automated reading, and PDFs, aren't read or cited. The report says "sure" only when sites that don't repeat each other agree.
+**Check what matters.** A number in the report leads to a page that was read, and a sentence with a figure that isn't in the notes it cites is left out. It may say a figure of your question again beside one of theirs. But a small model can misunderstand a page, choose poor sources or miss the best one. Pages that refuse automated reading, and PDFs, aren't read or cited. The report says "sure" only when its answer names several sites that don't repeat each other.
 
 ### Give it enough search engines
 
