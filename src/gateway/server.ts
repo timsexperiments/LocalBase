@@ -167,6 +167,7 @@ export class Server implements AuditHost {
         store: cfg.store,
         owner: self.identity.runOwner,
         holds: (permission) => self.identity.holds(permission),
+        still: (as, permissions) => self.identity.still(as, permissions),
         chat: (as, body) =>
           callInProcess(
             self.pipeline,

@@ -4,7 +4,7 @@
  * Research: plan, then search, read and look for gaps level by level, then a report. It holds no HTTP and
  * keeps nothing: it is given a model, a search and a reader, and works on a state that others may look at.
  */
-import { Clock, Deferred, Effect, Semaphore } from "effect"
+import { Clock, Deferred, Effect, Result, Semaphore } from "effect"
 import type { WebSearchError } from "../websearch/errors.ts"
 import type { LinkedPage } from "../websearch/page.ts"
 import { plainLine } from "../websearch/text.ts"
@@ -19,8 +19,9 @@ import { type Candidate, next, pick, plan, type Search, takeNotes } from "./step
 
 export interface World {
   readonly model: Model
-  readonly search: SearchService
-  readonly read: (address: string) => Effect.Effect<LinkedPage, WebSearchError>
+  /** An AskError from either ends the research. */
+  readonly search: SearchService<AskError>
+  readonly read: (address: string) => Effect.Effect<LinkedPage, WebSearchError | AskError>
   readonly limits: Limits
   /** Said after each change of the state. */
   readonly changed: Effect.Effect<void>
@@ -35,6 +36,13 @@ export const makePlan = (s: State, chat: string, w: World) =>
     s.question = made.question
     s.parts = made.parts.map((p) => p)
   })
+
+/** What came of a search or a page. What ends the research isn't caught. */
+const attempt = <A, E>(f: Effect.Effect<A, E | AskError>) =>
+  f.pipe(
+    Effect.map((a): Result.Result<A, E> => Result.succeed(a)),
+    Effect.catch((e) => (e instanceof AskError ? Effect.fail(e) : Effect.succeed<Result.Result<A, E>>(Result.fail(e))))
+  )
 
 /** How many candidates of a sub-question a level looks at. */
 const OFFERED = 20
@@ -105,7 +113,7 @@ const look = (s: State, w: World) =>
         while (queue.length > 0 && !over) {
           sent++
           const q = queue[0]!
-          const got = yield* Effect.result(w.search(q.words, kindOf(q.where)))
+          const got = yield* attempt(w.search(q.words, kindOf(q.where)))
           queue.shift()
           const ok = got._tag === "Success"
           const [count, error] = ok ? [got.success.length, ""] : [0, got.failure.message]
@@ -133,7 +141,7 @@ const look = (s: State, w: World) =>
     const readOne = (c: Candidate) =>
       Effect.gen(function* () {
         tried++
-        const got = yield* Effect.result(w.read(c.url))
+        const got = yield* attempt(w.read(c.url))
         const step = (count: number, error: string, title = c.title, url = c.url) => {
           s.steps.push({ kind: "page", text: plainLine(title, 200), url, count, error })
           return w.changed

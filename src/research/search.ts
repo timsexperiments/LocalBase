@@ -23,4 +23,8 @@ export interface Refusal {
   readonly later: boolean
 }
 
-export type SearchService = (words: string, kind: Kind | undefined) => Effect.Effect<ReadonlyArray<Hit>, Refusal>
+/** E is what else can go wrong besides a refusal. */
+export type SearchService<E = never> = (
+  words: string,
+  kind: Kind | undefined
+) => Effect.Effect<ReadonlyArray<Hit>, Refusal | E>

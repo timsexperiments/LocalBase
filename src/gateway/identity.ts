@@ -3,10 +3,21 @@
 /** Who a request is from, and the route guard that asks. */
 import { Effect } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
-import { ANONYMOUS, authenticated, can, isBrowser, ownerId, PERMISSIONS, type Principal } from "../auth/auth.ts"
+import {
+  ANONYMOUS,
+  authenticated,
+  can,
+  canonical,
+  isBrowser,
+  ownerId,
+  PERMISSIONS,
+  type Principal
+} from "../auth/auth.ts"
+import { activeKey } from "../auth/guard.ts"
 import { localRequest } from "../auth/local.ts"
 import { markLookupFailed } from "../auth/lookup.ts"
 import { errorText } from "../shared/errors.ts"
+import { apiKeyById } from "../store/keys.ts"
 import { logAt, type Route } from "./audit.ts"
 import type { Config } from "./config.ts"
 import { authRequestOf, CurrentExchange, headersOf } from "./exchange.ts"
@@ -90,6 +101,24 @@ export class Identity {
   holds(permission: string): Effect.Effect<boolean> {
     if (this.cfg.noAuth) return Effect.succeed(true)
     return Effect.map(CurrentPrincipal, (p) => can(p ?? ANONYMOUS, permission))
+  }
+
+  /**
+   * Whether somebody let in a while ago still holds permissions: their key, role or account may be gone since.
+   * Fails when that can't be looked up, which says nothing about them.
+   */
+  still(p: Principal | undefined, permissions: ReadonlyArray<string>): Effect.Effect<boolean, unknown> {
+    const { noAuth, browser, store } = this.cfg
+    if (noAuth) return Effect.succeed(true)
+    const all = (held: ReadonlyArray<string>) => permissions.every((x) => held.includes(x))
+    if (p?.kind === "api-key")
+      return apiKeyById(store.sql, p.id).pipe(
+        Effect.map((key) => activeKey(key) && all(canonical(key.scopes))),
+        Effect.catchTag("KeyNotFoundError", () => Effect.succeed(false))
+      )
+    if (p?.identity !== undefined && browser?.enabled() === true)
+      return Effect.map(browser.authorizeChecked(p.identity), (d) => all(d.permissions))
+    return Effect.succeed(all(p?.permissions ?? []))
   }
 
   /**

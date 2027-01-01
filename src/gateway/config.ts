@@ -79,7 +79,9 @@ export interface Config {
   readonly relayBodyLimit?: number | undefined
   readonly streamIdleLimitMs?: number | undefined
   readonly callBodyLimit?: number | undefined
-  readonly research?: Pick<ResearchOptions, "limits" | "searchGapMs" | "search" | "read" | "now"> | undefined
+  readonly research?:
+    | Partial<Pick<ResearchOptions, "limits" | "searchGapMs" | "waitMs" | "search" | "read" | "context" | "now">>
+    | undefined
   /** The machine's name. */
   readonly hostname?: (() => string) | undefined
 }

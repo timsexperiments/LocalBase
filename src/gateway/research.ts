@@ -24,7 +24,7 @@ import { parse } from "../shared/json.ts"
 import { jsonReader, text, texts, whole } from "../shared/schema.ts"
 import type { Store } from "../store/handle.ts"
 import { WEB_SEARCH_KEY } from "../store/settings.ts"
-import { webError, type WebSearchError } from "../websearch/errors.ts"
+import type { WebSearchError } from "../websearch/errors.ts"
 import { type LinkedPage, readLinkedPage } from "../websearch/page.ts"
 import { type Found, search } from "../websearch/searxng.ts"
 import { plainLine, visible } from "../websearch/text.ts"
@@ -44,6 +44,8 @@ export interface Options {
   readonly owner: Effect.Effect<string, never, Request>
   /** Whether the caller holds a permission. */
   readonly holds: (permission: string) => Effect.Effect<boolean>
+  /** Whether who asked for a research still holds permissions. Fails when that can't be looked up. */
+  readonly still: (as: Principal | undefined, permissions: ReadonlyArray<string>) => Effect.Effect<boolean, unknown>
   /** Asks the gateway's own /v1/chat/completions as somebody. */
   readonly chat: (as: Principal | undefined, body: Uint8Array) => Effect.Effect<CallResult>
   /** Tokens a request to the model has room for, or 0 when that isn't known. */
@@ -53,6 +55,7 @@ export interface Options {
   /** For tests. */
   readonly limits?: Partial<Limits> | undefined
   readonly searchGapMs?: number | undefined
+  readonly waitMs?: number | undefined
   readonly search?:
     ((address: string, words: string) => Effect.Effect<ReadonlyArray<Found>, WebSearchError>) | undefined
   readonly read?: ((address: string) => Effect.Effect<LinkedPage, WebSearchError>) | undefined
@@ -79,8 +82,13 @@ const ASK_TIMEOUT_MS = 6 * 60_000
 /** For a model that others use, or that has no memory to start in. */
 const MOST_WAITING_MS = 10 * 60_000
 const WAIT_MS = 4000
+/** Looks at a database that doesn't answer before a research ends. */
+const MOST_LOOKS = 15
 /** Answers in a row that say the engine is broken. */
 const MANY_BROKEN = 4
+
+const PERMISSIONS = ["web:search", "inference:chat"]
+const gone = (message: string) => new AskError({ reason: "gone", message })
 
 const refuse = (status: number, code: string, message: string) =>
   new ApiError.ApiError({
@@ -355,11 +363,13 @@ export class Research {
       }
       return chat(as, new TextEncoder().encode(JSON.stringify(request))).pipe(Effect.timeoutOption(ASK_TIMEOUT_MS))
     }
+    const wait = Effect.sleep(this.waitMs)
     const failed = (reason: AskError["reason"], message: string) => new AskError({ reason, message })
     const ask = (q: Question) =>
       Effect.gen({ self: this }, function* () {
         const began = this.now()
         for (;;) {
+          yield* this.allowed(as)
           const got = yield* once(q)
           if (got._tag === "None") return yield* failed("refused", "The model took too long to answer.")
           const { status, body: sent } = got.value
@@ -372,7 +382,7 @@ export class Research {
           if (status === 429 || status === 503) {
             if (this.now() - began > MOST_WAITING_MS)
               return yield* failed("gone", message || "The model was busy for too long.")
-            yield* Effect.sleep(WAIT_MS)
+            yield* wait
             continue
           }
           if (code === "context_length_exceeded") return yield* failed("long", message)
@@ -385,6 +395,38 @@ export class Research {
     return { ask, context }
   }
 
+  private get waitMs() {
+    return this.o.waitMs ?? WAIT_MS
+  }
+
+  /** What a lookup finds. One that fails is tried again for a while, since it decides nothing. */
+  private looked<A>(lookup: Effect.Effect<A, unknown>) {
+    return Effect.gen({ self: this }, function* () {
+      for (let looks = 1; ; looks++) {
+        const found = yield* Effect.result(lookup)
+        if (found._tag === "Success") return found.success
+        if (looks >= MOST_LOOKS) return yield* gone("LocalBase can’t read its settings right now.")
+        yield* Effect.sleep(this.waitMs)
+      }
+    })
+  }
+
+  /** Ends a research once the person or key it is for may not do it any more. */
+  private allowed(as: Principal | undefined) {
+    return Effect.flatMap(this.looked(this.o.still(as, PERMISSIONS)), (still) =>
+      still ? Effect.void : gone("Whoever asked for this research may no longer do research on this LocalBase.")
+    )
+  }
+
+  /** The search service's address, for a search or a page of a research. Without one it ends. */
+  private web(as: Principal | undefined) {
+    return Effect.gen({ self: this }, function* () {
+      yield* this.allowed(as)
+      const address = yield* this.looked(this.address)
+      return address === "" ? yield* gone("Web search was turned off on this LocalBase.") : address
+    })
+  }
+
   private get address() {
     return this.o.store.setting(WEB_SEARCH_KEY).pipe(
       Effect.map((v) => v ?? ""),
@@ -393,16 +435,12 @@ export class Research {
   }
 
   /** One search at a time in the whole gateway, with a pause between. */
-  private readonly find = (words: string, kind: Kind | undefined) =>
+  private readonly find = (as: Principal | undefined, words: string, kind: Kind | undefined) =>
     this.searching.withPermit(
       Effect.gen({ self: this }, function* () {
         const gap = this.lastSearch + (this.o.searchGapMs ?? SEARCH_GAP_MS) - this.now()
         if (gap > 0) yield* Effect.sleep(gap)
-        const address = yield* this.address.pipe(
-          Effect.mapError(() => webError("web_search_failed", "The search service’s address can’t be read right now."))
-        )
-        if (address === "")
-          return yield* webError("web_search_not_configured", "Web search was turned off on this LocalBase.")
+        const address = yield* this.web(as)
         return yield* (
           this.o.search?.(address, words) ??
           search(address, words, undefined, undefined, { most: MAX_FOUND, also: kind })
@@ -416,14 +454,18 @@ export class Research {
     const changed = Effect.sync(() => this.touch(j))
     return Effect.gen({ self: this }, function* () {
       const as = yield* CurrentPrincipal
-      const context = (yield* this.o.context(s.model)) || SMALLEST_CONTEXT
-      const world: World = {
-        model: this.model(s.model, as, context),
-        search: this.find,
-        read: this.o.read ?? ((address) => readLinkedPage(address, MAX_PAGE_TEXT)),
-        limits: this.limits,
-        changed
-      }
+      const read = this.o.read ?? ((address: string) => readLinkedPage(address, MAX_PAGE_TEXT))
+      // All that takes time is on the fiber, where a stop reaches it.
+      const going = Effect.gen({ self: this }, function* () {
+        const context = (yield* this.o.context(s.model)) || SMALLEST_CONTEXT
+        yield* job({
+          model: this.model(s.model, as, context),
+          search: (words, kind) => this.find(as, words, kind),
+          read: (address) => Effect.andThen(this.web(as), read(address)),
+          limits: this.limits,
+          changed
+        })
+      })
       const settle = (exit: Exit.Exit<void, AskError>) => {
         const failure = Exit.isFailure(exit) ? exit.cause.reasons.find((r) => r._tag === "Fail")?.error : undefined
         const stopped = Exit.hasInterrupts(exit)
@@ -437,15 +479,15 @@ export class Research {
         this.touch(j)
         return this.log(j, "Research ended a step.")
       }
-      const working = Effect.suspend(() => job(world)).pipe(
+      const working = going.pipe(
         Effect.onExit(settle),
         Effect.exit,
         Effect.asVoid,
         Effect.withSpan("localbase.research", { root: true, attributes: { "localbase.research.id": s.id } })
       )
       this.touch(j)
-      yield* this.log(j, "Research began a step.")
       j.fiber = yield* Effect.forkDetach(working)
+      yield* this.log(j, "Research began a step.")
     }).pipe(Effect.uninterruptible)
   }
 
