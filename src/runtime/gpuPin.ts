@@ -3,6 +3,7 @@
 /** Holds a backend to the NVIDIA GPU its model was planned for, by the means its program supports. */
 import { Effect } from "effect"
 import { inherited } from "../childenv/childenv.ts"
+import { CARD_MEMORY_ONLY } from "../conf/environment.ts"
 import { type GPUMemory, plannedGpu } from "../memory/specs.ts"
 import { PlacementError } from "../placement/placement.ts"
 import type { LaunchCommand } from "./backend.ts"
@@ -122,11 +123,9 @@ const byPciAddress = Effect.fnUntraced(function* (command: LaunchCommand, gpu: G
   return { ...command, args: [...command.args, "--require-gpu-pci", gpu.pci] }
 })
 
-const CARD_MEMORY_ONLY = "GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM"
-
 /**
- * Keeps ggml from mapping the card's memory into the processor's view, where NVIDIA's Linux driver
- * refuses some mappings and logs kernel errors (NV_ERR_NO_MEMORY). ggml only asks whether the variable
+ * Asks ggml not to use card memory that the processor can write to, where NVIDIA's Linux driver
+ * refused some mappings and logged kernel errors (NV_ERR_NO_MEMORY). ggml only asks whether the variable
  * exists, so a person's "0" has to be taken out to mean off.
  */
 const cardMemoryOnly = (env: LaunchCommand["env"]): NonNullable<LaunchCommand["env"]> => {
@@ -138,6 +137,7 @@ const cardMemoryOnly = (env: LaunchCommand["env"]): NonNullable<LaunchCommand["e
 /**
  * The command, held to the planned GPU. `needed` is false for a model kept off the GPU, which runs
  * on the CPU when the engine can't use that GPU, as transcription always does. A target of undefined is the managed llama-server.
+ * CUDA_VISIBLE_DEVICES can leave no planned GPU, but Vulkan ignores it and may still open the card.
  */
 export const onPlannedGpu = Effect.fnUntraced(function* (
   gpus: ReadonlyArray<GPUMemory>,
@@ -148,25 +148,28 @@ export const onPlannedGpu = Effect.fnUntraced(function* (
 ) {
   const gpu = plannedGpu(gpus)
   const accelerator = target === undefined ? "vulkan" : gpuAccelerator(target)
-  if (gpu === undefined || accelerator === "") return command
-  const cuda: LaunchCommand = { ...command, env: { ...command.env, CUDA_VISIBLE_DEVICES: gpu.uuid } }
-  if (accelerator === "cuda") return cuda
-  const vulkan: LaunchCommand =
-    platform === "linux" ? { ...cuda, env: { ...cuda.env, ...cardMemoryOnly(command.env) } } : cuda
+  if (gpus.length === 0 || accelerator === "") return command
+  const unpinned: LaunchCommand =
+    accelerator === "vulkan" && platform === "linux"
+      ? { ...command, env: { ...command.env, ...cardMemoryOnly(command.env) } }
+      : command
+  if (gpu === undefined) return unpinned
+  const named: LaunchCommand = { ...unpinned, env: { ...unpinned.env, CUDA_VISIBLE_DEVICES: gpu.uuid } }
+  if (accelerator === "cuda") return named
 
   const adapter = target?.backend.adapter ?? "llama-server/v1"
   const capability = PCI_CAPABILITY[adapter]
   const listsDevices = adapter === "llama-server/v1" || adapter === "tts-server/v1"
   const pinned: LaunchCommand | undefined =
     capability !== undefined
-      ? yield* byPciAddress(vulkan, gpu, capability)
+      ? yield* byPciAddress(named, gpu, capability)
       : listsDevices
-        ? yield* onListedDevice(vulkan, gpus, gpu, needed)
+        ? yield* onListedDevice(named, gpus, gpu, needed)
         : undefined
   if (pinned === undefined && gpus.length > 1) {
     yield* Effect.logWarning(
       `${command.name} has no way to be told which GPU to use with ${accelerator}, so it may not use GPU ${gpu.index}.`
     ).pipe(Effect.annotateLogs({ event: "runtime.gpu-not-chosen", gpu_index: gpu.index }))
   }
-  return pinned ?? vulkan
+  return pinned ?? named
 })

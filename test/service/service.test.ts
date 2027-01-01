@@ -139,11 +139,12 @@ describe("a definition", () => {
     ok(newDefinition(root, { program: "/p", arguments: ["--root", root, "serve"] }, "tok"))
 
   test("is written with a manifest that says what the service runs", async () => {
-    resetEnv({ OTEL_TRACES_SAMPLER: "always_on" })
+    resetEnv({ OTEL_TRACES_SAMPLER: "always_on", GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM: "0" })
     const { dir } = await newRoot()
     const d = await defined(dir)
     await ok(writeDefinition(d, dir))
     expect(d.contents).toContain("OTEL_TRACES_SAMPLER")
+    expect(d.contents).toMatch(/GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM(=0"|<\/key><string>0<)/)
     expect(fs.readFileSync(d.metadata.definitionPath, "utf8")).toBe(d.contents)
     expect(readManifest(dir)).toEqual({ state: "valid", manifest: d.manifest })
     expect(installedInvocation(dir)).toEqual({ program: "/p", arguments: ["--root", dir, "serve"] })

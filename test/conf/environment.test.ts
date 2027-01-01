@@ -82,12 +82,14 @@ test("an invalid variable stops a command as bad input, but not its help", async
   }
 })
 
-test("a service definition carries only the OTEL_* variables and the key file that are set", () => {
+test("a service definition carries only the OTEL_* variables, the key file and the card memory switch that are set", () => {
   const env = { OTEL_TRACES_SAMPLER: "always_on", OTEL_SERVICE_NAME: "other", LOCALBASE_PORT: "25201" }
   expect(given(env, variablesForService)).toEqual(Result.succeed({ OTEL_TRACES_SAMPLER: "always_on" }))
   expect(given({ LOCALBASE_SECRETS_KEY_FILE: "keys/k" }, variablesForService)).toEqual(
     Result.succeed({ LOCALBASE_SECRETS_KEY_FILE: resolve("keys/k") })
   )
+  const own = { GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM: "0" }
+  expect(given({ ...own, GGML_VK_OTHER: "1" }, variablesForService)).toEqual(Result.succeed(own))
 })
 
 test.each([
