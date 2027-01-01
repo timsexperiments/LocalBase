@@ -97,7 +97,43 @@ export function openWeb({ state, chat, model, models, standard, changed }) {
   choices.hidden = alwaysRow.hidden = !toggle.checked;
 
   show(row, unable, unknown, choices, alwaysRow,
-    make("p", "text-sm text-muted", "Only the search words leave this LocalBase, never the chat. The model writes them, so they can repeat something you said. The search service and each page it reads see this LocalBase’s internet address."));
+    make("p", "text-sm text-muted", "Only the search words leave this LocalBase, never the chat. The model writes them, so they can repeat something you said. The search service and each page it reads see this LocalBase’s internet address."),
+    researchRow(chat, changed));
+}
+
+// --- research -------------------------------------------------------------------------
+
+const loadResearch = () => import("./chat-research.js");
+export const research = async (given) => (await loadResearch()).research(given);
+export const offer = async (given) => (await loadResearch()).offer(given);
+
+let notice; // above the message box, while the next message starts a research
+/** Shows whether a chat's next message starts a research. changed() is called when the person takes that back. */
+export function armed(chat, changed) {
+  if (!chat.research) return notice?.remove();
+  const cancel = button("md-copy", "Cancel");
+  cancel.addEventListener("click", () => {
+    delete chat.research;
+    changed();
+    document.querySelector("#chat-input").focus();
+  });
+  notice?.remove();
+  notice = make("p", "composer-editing", make("span", "", "Your next message starts a research. You see its plan first. It takes only the words, not attached files."), " ", cancel);
+  notice.dataset.researchNext = "";
+  document.querySelector(".composer-box").before(notice);
+}
+
+/** Offers a research for a chat's next message. */
+function researchRow(chat, changed) {
+  const start = button("btn btn-quiet w-full", "Research my next message");
+  start.addEventListener("click", () => {
+    chat.research = true;
+    changed();
+    sheet.close();
+    document.querySelector("#chat-input").focus();
+  });
+  return make("section", "grid gap-2 border-t border-line pt-3", make("h3", "font-semibold", "Research"),
+    make("p", "text-sm text-muted", "For a question that takes many pages. It plans, searches and reads in several rounds, looks for what is missing, and writes a report with sources. That can take 20 minutes or more."), start);
 }
 
 // --- asking first ---------------------------------------------------------------------

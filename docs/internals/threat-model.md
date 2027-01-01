@@ -50,7 +50,7 @@ Tests are under `test/`.
 | A recording to the page that reads it | The browser's own decoder unpacks it, in its own process or sandbox, and the gateway only ever gets plain 16 kHz WAV of up to a minute. A file may be 500 MiB and play for 90 minutes. The browser is asked for the length first, and one it can't tell is unpacked only up to 20 MiB. The same goes for an MP3 or AAC file that seems too long, because browsers guess the length of those. But a file can lie about its length, or the guess be too short, and then the browser unpacks it whole before it is refused, which can end the tab. What was said in it is marked as a transcript for the chat model, and is only ever text | `web/scripts/recordings`, `browser/pages/recordingJourneys` |
 | A PDF to the page that reads it | It is parsed in the browser, never in the gateway, by a worker that ends with the file. The worker's own policy lets it load LocalBase's scripts and reach nothing else. A file may be 50 MiB with 2,000 pages, and take 30 seconds a page and five minutes in all. What pdf.js makes of it is counted before it is made, each time: fonts' character maps and all text, which stay in memory, may come to 256 MiB; data streams unpacked to be read, 1.5 GiB in all and 128 MiB each. A picture drawn on a page is unpacked only in Chat, on a page that may be a scan, and not past 50 million pixels. At most 10 such pages go to a model as pictures. What a model reads there is marked, and is only ever text. Not counted: a picture that is used as a font or another data stream, which is unpacked, and the objects pdf.js makes as it reads the file's structure and fonts. A file made for it can still use much memory until its time is up. Scripts and links in a PDF do nothing, and its text is only ever text | `web/assets`, `web/scripts/documents`, `browser/pages/pdfJourneys` |
 | A Word, Excel or PowerPoint file to the page that reads it | It is read in the browser, never in the gateway, by a worker with the same policy as the one for PDFs, that ends with the file. The time limits are the same too, and a file may be 50 MiB with 2,000 sheets or slides. The archive may name 20,000 parts. What is unpacked is counted as it comes out, whatever sizes the archive gives: 256 MiB for a part and 512 MiB in all. What is kept while the file is read, such as shared strings and styles, may come to about 256 MiB by the reader's own count, which isn't exactly what the browser uses. XML may be 256 elements deep, with 8 MiB in a tag. ZIP64, encryption, methods other than deflate, two parts of one name, parts that overlap and a DTD are refused. Bytes after the archive's end are passed over, and a backslash in a part's name counts as a slash before names are compared. XML may be in UTF-8, UTF-16 or a one-byte encoding that it names. Links, macros and embedded files do nothing, and are not opened. Its text is only ever text, though it can still tell a model what to do, as any text can | `web/assets`, `web/scripts/offices`, `browser/pages/officeJourneys` |
-| A web page to the chat that reads it | See [web search](#web-search) | `websearch/`, `gateway/server/websearch`, `web/scripts/chatWeb`, `browser/pages/webJourneys` |
+| A web page to the chat that reads it | See [web search](#web-search) | `websearch/`, `research/`, `gateway/server/websearch`, `gateway/server/research`, `web/scripts/chatWeb`, `browser/pages/webJourneys`, `browser/pages/researchJourneys` |
 | A person's own tools to their chat, and to the network | See [people's own tools](#peoples-own-tools) | `tools/`, `gateway/server/tools`, `backup/tools`, `web/scripts/chatOwn`, `browser/pages/toolJourneys` |
 | Data directory | See below | `root/secure` |
 
@@ -102,6 +102,26 @@ What remains:
 - **The search service and each site see this computer's address.**
 - **A model can believe a false page,** and repeat it with a source beside it. Text that a page hides with styles is read like the rest.
 - **A `system:manage` holder can tell whether a private address answers,** by testing it as the search service.
+
+### Research
+
+A [research](../web-search.md#research-a-question) reads more pages and follows their links, with nobody watching each step. So the model that reads a page has nothing to give away.
+
+| What a page might try | What stops or limits it |
+| --- | --- |
+| Have the model tell it about the chat | The request that holds a page holds only that page and the questions of the plan. No tools are offered, and only notes and link numbers are taken from the answer |
+| Put orders into later steps | Only notes go on: up to 6 a page, each a short claim whose quote code finds on that page. They are marked as data, as pages are |
+| Lead the reader somewhere | A link is chosen by its number among those on the page. It goes through `netguard/` and `robots.txt` like any page, at most 2 links from a search result |
+| Get itself cited for what it doesn't say | Code takes brackets, addresses and source numbers out of every claim and quote before the model that writes sees them. It removes a source number the notes don't have, and a sentence with a figure that isn't in the notes it cites |
+| Pass as many voices | Sites that belong together count once, and so do pages with mostly the same text. How sure the report sounds is capped by how many are left |
+| Keep it going | The gateway counts searches, also those sent again, pages, pages a site and time, whatever the model says. A page or an answer made to be slow to look through is cut and read in one pass |
+| Go on for somebody who may not any more | The key, or the person's permissions, are looked up again before each request to the model, each search and each page. So is whether web search is still on. What is under way then is finished |
+
+What remains:
+
+- **Search words come from the question, the chat's last messages and the notes,** so a page can influence what is searched for next, and those words can repeat something from the question. The person sees the plan and its first search words before they are sent, not those that follow.
+- **A false claim that is really on a page passes the checks.** They show that a page says something, not that it is true.
+- **The question, notes and report are on the disk in plain text** until the research is deleted.
 
 ## People's own tools
 

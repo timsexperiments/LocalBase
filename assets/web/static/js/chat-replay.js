@@ -10,7 +10,8 @@ import { streamText } from "./chat-stream.js";
  * whenever it has more. Resolves to {ended, cut, said, error}: the run's end, why the reply ran out, what became of
  * it in words, and what to show for a failure.
  */
-export async function replay({ run, runs, work, begun, changed }) {
+export async function replay({ run, runs, work, begun, changed, ...page }) {
+  if (run.research) return (await import("./chat-research.js")).goOn({ work, begun, changed, ...page });
   const { answer, controller: { signal } } = work;
   const { text, reasoning, web, interrupted, cut, at } = answer;
   const before = { text, reasoning, web, interrupted, cut, at };

@@ -23,6 +23,7 @@ const says = {
     working: (t) => `Searching the web for “${t}”…`, asking: () => "Wants to search the web", done: (t) => `Searched the web for “${t}”`,
     failed: (t) => `Couldn’t search the web for “${t}”`, declined: (t) => `Didn’t search the web for “${t}”`, stopped: (t) => `Stopped searching the web for “${t}”`,
   },
+  research: { asking: () => "Researching this on the web" },
   page: { working: (t) => `Reading ${t}…`, done: (t) => `Read ${t}`, failed: (t) => `Couldn’t read ${t}`, stopped: (t) => `Stopped reading ${t}` },
   tool: {
     working: (t) => `Using ${t}…`, asking: (t) => `Wants to use ${t}`, done: (t) => `Used ${t}`,
@@ -73,7 +74,7 @@ const icons = {
 function iconOf(kind, state) {
   if (state === "working") return make("span", "step-icon", make("span", "run-dot"));
   const icon = make("span", state === "failed" ? "step-icon text-danger" : "step-icon");
-  icon.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[state === "failed" ? "note" : kind]}"/></svg>`;
+  icon.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[state === "failed" ? "note" : kind] ?? icons.search}"/></svg>`;
   return icon;
 }
 

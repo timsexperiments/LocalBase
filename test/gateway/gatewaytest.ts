@@ -218,6 +218,8 @@ export interface Options extends Partial<Omit<GatewayConfig, "store" | "catalog"
    * files) and selected.
    */
   readonly fake?: boolean
+  /** More models to install and select (with fake). */
+  readonly moreModels?: ReadonlyArray<string>
   /** The memory host (fake); undefined is a roomy one. */
   readonly host?: HostProvider
   /** Count usage, with a recorder over the gateway's store. */
@@ -239,7 +241,7 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
   const store = await Effect.runPromise(Store.open(root.db))
   const cat = new Catalog(await catalog())
   const fake = o.fake === true
-  const fakeModels = [CHAT_MODEL, EMBEDDING_MODEL, DECISION_MODEL]
+  const fakeModels = [CHAT_MODEL, EMBEDDING_MODEL, DECISION_MODEL, ...(o.moreModels ?? [])]
   if (fake) {
     fs.mkdirSync(root.modelsDir("llm"), { recursive: true, mode: 0o700 })
     for (const id of fakeModels) installSparse(root.modelsDir("llm"), cat.byId(id)!)
@@ -298,6 +300,7 @@ export const newGateway = async (o: Options = {}): Promise<Gateway> => {
     signIn,
     access,
     fake: _fake,
+    moreModels: _moreModels,
     host: _host,
     countUsage: _countUsage,
     withLibrary,

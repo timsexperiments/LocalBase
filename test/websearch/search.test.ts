@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as netguard from "../../src/netguard/netguard.ts"
-import { MAX_TEXT, readPage } from "../../src/websearch/page.ts"
+import { MAX_TEXT, readLinkedPage, readPage } from "../../src/websearch/page.ts"
 import { REF_LIFE_MS, Refs } from "../../src/websearch/refs.ts"
 import type { Fetch } from "../../src/websearch/request.ts"
 import { allows } from "../../src/websearch/robots.ts"
@@ -169,6 +169,27 @@ const web = (sites: Record<string, (r: { headers: Headers }) => Response | Promi
   return { asked, fetch }
 }
 
+test("a search for research takes more results, and asks one more kind of engine", async () => {
+  let sent = ""
+  let general = 30
+  const address = serve(async (r) => {
+    sent = await r.text()
+    const of = (category: string, n: number) =>
+      Array.from({ length: n }, (_, i) => ({ url: `https://${category}.example/${i}`, title: "T", category }))
+    return Response.json({ results: [...of("news", 30), ...of("general", general)] })
+  })
+  const kinds = async () => {
+    const found = await run(search(address, "x", undefined, undefined, { most: 20, also: "news" }))
+    return [found.length, found.filter((f) => f.url.includes("news")).length]
+  }
+  // The other kind takes at most half, unless there is too little else.
+  expect(await kinds()).toEqual([20, 10])
+  general = 3
+  expect(await kinds()).toEqual([20, 17])
+  expect(sent).toBe("q=x&format=json&categories=general%2Cnews")
+  expect(await run(search(address, "x"))).toHaveLength(8)
+})
+
 describe("a page of the results", () => {
   test("is asked for without cookies or a referrer, by a name that isn't ours, after its robots.txt", async () => {
     let headers = new Headers()
@@ -230,6 +251,19 @@ describe("a page of the results", () => {
     expect((await failure(readPage("https://a.example/x", fetch))).message).toContain("robots.txt")
     expect((await failure(readPage("https://c.example/x", fetch))).message).toContain("isn’t working")
     expect(asked.filter((url) => /private|c.example\/x/.test(url))).toEqual([])
+  })
+
+  test("read for research says where it leads: public pages, each once and not itself", async () => {
+    const address = "https://a.example/x"
+    const hrefs = ["/x#top", "/y", "/y#part", "https://b.example/", "http://127.0.0.1/", "file:///etc/passwd"]
+    const more = ["http://me:pw@c.example/", "javascript:alert(1)", "http://["]
+    const { asked, fetch } = web({
+      [address]: () => html([...hrefs, ...more].map((h) => `<a href="${h}">to ${h}</a>`).join(" "))
+    })
+    const { links, text } = await run(readLinkedPage(address, 10, fetch))
+    expect(links.map((l) => l.url)).toEqual(["https://a.example/y", "https://b.example/"])
+    expect(text).toHaveLength(10)
+    expect(asked).toEqual(["https://a.example/robots.txt", address])
   })
 
   test("that is huge is read from its start, and says it was cut", async () => {

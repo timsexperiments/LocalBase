@@ -25,6 +25,8 @@ One chat run can hold 32 MiB, and all runs together 256 MiB. A run that goes ove
 
 A run in progress when the gateway stops comes back as `interrupted`, with the output it had.
 
+A [research](web-search.md#research-a-question) isn't a run. It is kept in `<root>/research/`, and one that is going when the gateway stops can be written up from what it had.
+
 ## Health checks
 
 | Route | Answers |

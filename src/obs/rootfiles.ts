@@ -65,8 +65,10 @@ export const checkRootFiles = Effect.fnUntraced(function* (rootDir: string) {
     yield* checkFile(active)
     yield* checkFile(archive)
   }
-  const runs = join(rootDir, "runs")
-  if (checkDir(runs)) for (const p of glob(runs, "", ".json")) yield* checkFile(p)
+  for (const name of ["runs", "research"]) {
+    const dir = join(rootDir, name)
+    if (checkDir(dir)) for (const p of glob(dir, "", ".json")) yield* checkFile(p)
+  }
   const runtimeDir = join(rootDir, "runtime")
   if (checkDir(runtimeDir)) {
     yield* checkFile(join(runtimeDir, "model-operations.json"))

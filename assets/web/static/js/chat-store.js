@@ -56,6 +56,8 @@ function parseMessage(m, seen, last) {
   if (isString(m.arriving)) message.arriving = m.arriving;
   if (["room", "full"].includes(m.cut)) message.cut = m.cut;
   if (m.attachmentsMissing === true) message.attachmentsMissing = true;
+  // A question to research says so, and its answer names the gateway's research.
+  if (m.research === true || (isString(m.research) && /^(research_[0-9a-f]{32})?$/.test(m.research))) message.research = m.research;
   if (isString(m.reasoning)) message.reasoning = m.reasoning.slice(0, reasoningLimit + 1);
   if (m.attachments !== undefined) {
     if (!Array.isArray(m.attachments)) unreadable();
@@ -147,7 +149,7 @@ export function storedChat(c) {
     ...pick(c, ["id", "updated", "at", "dropped", ...FIELDS]),
     leaf: c.messages.at(-1)?.id,
     messages: c.all.map((m) => ({
-      ...pick(m, ["id", "role", "text", "parent", "pick", "at", "interrupted", "cut", "arriving", "attachmentsMissing"]),
+      ...pick(m, ["id", "role", "text", "parent", "pick", "at", "interrupted", "cut", "arriving", "attachmentsMissing", "research"]),
       ...(m.attachments?.length ? { attachments: m.attachments.map(parseFileRef) } : {}),
       ...(m.web ? { web: webOf(m.web) } : {}),
       ...(m.reasoning ? { reasoning: keptThoughts(m) } : {}),
@@ -199,6 +201,8 @@ export function mergeInto(chat, other, line) {
       Object.assign(mine, { text: m.text, reasoning: m.reasoning, web: m.web, interrupted: m.interrupted, cut: m.cut, arriving: m.arriving, at: m.at });
       changed = true;
     }
+    // Known only once the gateway has begun one, when the message is kept already.
+    if (m.research && !mine.research) [mine.research, changed] = [m.research, true];
     if (m.pick && (turn || !mine.pick)) mine.pick = m.pick;
   }
   if (dropped.size) {

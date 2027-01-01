@@ -39,6 +39,7 @@ import { Status } from "./status.ts"
 import { allowedUIRoute, routeSpecs } from "./table.ts"
 import { UsageCounter } from "./usage.ts"
 import { Tools } from "./tools.ts"
+import { Research } from "./research.ts"
 import { WebSearch } from "./websearch.ts"
 
 export type { Config } from "./config.ts"
@@ -46,6 +47,19 @@ export { CurrentExchange, type Exchange, INNER_ORIGIN, newExchange } from "./exc
 
 /** How long close gives a run that is still going to end. */
 export const CLOSE_RUNS_WAIT_MS = 1000
+/** One short answer of a model. */
+const MAX_RESEARCH_ANSWER = 1 << 20
+
+/** Tokens a request to a chat model has room for, or 0. */
+const contextOf = (llm: Config["llm"], id: string) => {
+  const running = llm.running()
+  if (running.modelId === id && running.plan !== undefined)
+    return Effect.succeed(running.plan.budget.effective_context ?? 0)
+  return llm.plan(id).pipe(
+    Effect.map((plan) => plan.budget.effective_context ?? 0),
+    Effect.catch(() => Effect.succeed(0))
+  )
+}
 
 /** The gateway. Build it with {@link Server.make}. */
 export class Server implements AuditHost {
@@ -60,6 +74,7 @@ export class Server implements AuditHost {
   private readonly pipeline: Pipeline
   // Set by make, once the handlers that need the gateway exist.
   runs!: Runs.Manager
+  private research!: Research
   private models!: Models.Handler
   private machine!: Effect.Effect<Machine>
 
@@ -148,6 +163,25 @@ export class Server implements AuditHost {
         maxHeldTotal: cfg.runsMemoryLimit,
         maxDuration: cfg.runMaxDurationMs
       })
+      self.research = yield* Research.make({
+        store: cfg.store,
+        owner: self.identity.runOwner,
+        holds: (permission) => self.identity.holds(permission),
+        still: (as, permissions) => self.identity.still(as, permissions),
+        chat: (as, body) =>
+          callInProcess(
+            self.pipeline,
+            MAX_RESEARCH_ANSWER,
+            as,
+            "POST",
+            "/v1/chat/completions",
+            "application/json",
+            body
+          ),
+        context: (id) => contextOf(cfg.llm, id),
+        dir: cfg.root === undefined ? "" : `${cfg.root.dir}/research`,
+        ...cfg.research
+      })
       const bind = bindRoutes({
         cfg,
         identity: self.identity,
@@ -164,6 +198,7 @@ export class Server implements AuditHost {
           caller: self.principal,
           audit: self
         }),
+        research: self.research,
         runs: self.runs,
         audit: self,
         withSpawner: (route) => Effect.provideContext(route, context) as Route
@@ -217,7 +252,7 @@ export class Server implements AuditHost {
       caller: this.principal,
       localCLI: this.localCLI,
       usagePrincipal: (p) => this.usage.principal(p),
-      activeRuns: () => this.runs?.activeCount() ?? 0,
+      activeRuns: () => (this.runs?.activeCount() ?? 0) + (this.research?.activeCount() ?? 0),
       unmatched: this.identity.unmatched,
       ...(cfg.hostname === undefined ? {} : { hostname: cfg.hostname })
     })
@@ -307,9 +342,9 @@ export class Server implements AuditHost {
     this.status.stopping = true
   }
 
-  /** Interrupts active runs and ends their event streams. */
+  /** Interrupts active runs and research, and ends the runs' event streams. */
   stopRuns(waitMs: number): Effect.Effect<void> {
-    return this.runs.shutdown(waitMs)
+    return Effect.andThen(this.research.shutdown(waitMs), this.runs.shutdown(waitMs))
   }
 
   /** Lets an accepted install finish within grace, then interrupts it. */
@@ -330,6 +365,6 @@ export class Server implements AuditHost {
 
   /** Ends any run still going. Safe to call more than once. */
   close(): Effect.Effect<void> {
-    return this.runs === undefined ? Effect.void : this.runs.shutdown(CLOSE_RUNS_WAIT_MS)
+    return this.runs === undefined ? Effect.void : this.stopRuns(CLOSE_RUNS_WAIT_MS)
   }
 }

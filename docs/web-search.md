@@ -47,17 +47,86 @@ For one reply, the model can search 5 times and read 6 pages, and only pages tha
 
 Turning the switch off during a reply ends its searching.
 
+## Research a question
+
+For a question that one search doesn't settle, choose the globe, then **Research my next message**, and send the question. It uses the chat's model, which doesn't need to be able to use tools, and the same permission, `web:search`.
+
+1. **It makes a plan** of up to 6 smaller questions. Change, add or remove them, then choose **Start research**. Under each are the first words it will search for. The model writes them after it sees the end of the chat, so look whether they say something you don't want to send. A question you change is searched for as you wrote it. Nothing is searched for before you start.
+2. **It searches, reads and takes notes.** From each page the model keeps short claims with the words that support them. LocalBase drops a note whose words aren't on the page. A page about something else of the same name gives no notes.
+3. **It looks for what is missing,** and searches again for that or follows links in the pages, up to 4 rounds.
+4. **It writes a report:** the answer and how sure it is, the findings, what they come to together, where sources disagree, and what it couldn't find. Each part is then checked against the notes, and corrected.
+
+You see what it is doing. **Finish now** writes the report from what it has. **Stop** ends it and keeps what it found, which you can then have written up or delete. It goes on when you close the page, and the report is there when you come back. It sees only the words of your question and the end of the chat, not attached files. You can use other chats meanwhile, though their replies are slower, because they share the model. With another model, LocalBase changes models for each message and then back, which takes longer, and a message that waits over a minute for its turn is refused. Two people who research with different models slow each other down the same way, all the time.
+
+**You approve the plan and its first searches, not each later one.** What it finds decides what it searches for next, also in a chat that is set to "Ask me first".
+
+| For one research | At most |
+| --- | --- |
+| Searches sent | 12, at least 20 seconds apart. One that is refused and sent again counts again |
+| Pages read | 24, and 4 from one site |
+| Searching and reading | 20 minutes |
+| All of it, after you start it | 35 minutes |
+| At one time | One for each person |
+
+How long it takes depends on the model and the computer. On a busy one it often reaches the time for reading, and writes up what it has by then.
+
+**Check what matters.** A number in the report leads to a page that was read, and a sentence with a figure that isn't in the notes it cites is left out. It may say a figure of your question again beside one of theirs. But a small model can misunderstand a page, choose poor sources or miss the best one. Pages that refuse automated reading, and PDFs, aren't read or cited. The report says "sure" only when its answer names several sites that don't repeat each other.
+
+### Give it enough search engines
+
+Search engines refuse programs that ask often, and some refuse every one. Research then waits, reads what it has found meanwhile, and tries again for up to 8 minutes. If they still refuse, the report says what wasn't searched for. The same refusals stop ordinary searches, so a SearXNG with one or two engines isn't enough for research.
+
+In a trial at the end of 2026, with a new SearXNG and at least 20 seconds between searches:
+
+| Engines | What happened |
+| --- | --- |
+| Bing, Bing News, Mwmbl | Answered every time. Bing's results are often beside the point, and its news results were the most useful |
+| OpenAlex, Crossref, arXiv, PubMed, Semantic Scholar | Answered every time, for `science`. Many of the papers they name can't be read by a program |
+| Brave, Qwant, Yep | Refused or failed from the first search |
+| Mojeek, Startpage | SearXNG leaves them off, because they ask for a CAPTCHA |
+| Marginalia | Needs a key |
+| Wikipedia, Wikidata | Not tried. SearXNG runs them only when you set `contact_url` under `general`, and sends that address with each request |
+
+Which engines refuse changes from week to week, and depends on your address and how often you search.
+
+**Give the better engines more weight.** With equal weights, Bing's general results pushed better ones out: a question about heat pumps found the film *Heat*. Mwmbl gave most of the list. With these weights in SearXNG's `settings.yml`, the first 8 results were all on the subject, and the weaker engines still fill in when a better one refuses:
+
+```yaml
+use_default_settings: true
+engines:
+  - name: duckduckgo
+    disabled: false
+    weight: 4
+  - name: google cse
+    disabled: false
+    weight: 4
+  - name: bing
+    disabled: false
+    weight: 0.2
+  - name: mwmbl
+    disabled: false
+    weight: 0.3
+```
+
+Restart SearXNG after a change.
+
+Research also asks your SearXNG's `news` engines when a question is about something recent, and its `science` engines when it is about what studies found. SearXNG has some of both on by default, such as Reuters, Brave News, Wikinews, Europe PMC, OpenAIRE and PDBe. If it has none, only the general ones are asked.
+
+**Whoever runs SearXNG decides which engines get the search words.** LocalBase doesn't change its settings. To keep the words from an engine, set `disabled: true` for it there.
+
 ## What leaves this computer
 
 | Who | Gets |
 | --- | --- |
 | Your SearXNG | The search words, up to 200 characters each time, and the address of the computer LocalBase runs on |
-| The search engines SearXNG asks | The search words, and SearXNG's address |
+| The search engines SearXNG asks, which whoever runs it chooses. Research may also ask its `news` and `science` engines | The search words, and SearXNG's address |
 | Each site a page is read from | The page's address, and the address of the computer LocalBase runs on |
 
 LocalBase makes these requests, not your browser, with no cookies, referrer or account, and without its name. The chat itself isn't sent, but the model writes the search words, so **they can repeat something you said**. Use "Ask me first" in a chat where that matters.
 
-Searches aren't logged, counted or exported. The words can be in the [run file](privacy.md#what-is-stored-and-where) that holds a reply while it is made, for up to 30 minutes after. A saved chat holds its searches and sources as it holds its messages.
+**Research** sends more: up to 12 searches, counting those sent again after a refusal, whose words come from your question, the last messages of the chat and the pages it reads.
+
+Searches aren't logged, counted or exported. The words can be in the [run file](privacy.md#what-is-stored-and-where) that holds a reply while it is made, for up to 30 minutes after. A research is kept in [a file of its own](privacy.md#what-is-stored-and-where), for up to a day after it ends. A saved chat holds its searches and sources as it holds its messages.
 
 **A web page can try to mislead the model.** LocalBase limits what a page can make it do, but not what the model believes. See the [threat model](internals/threat-model.md#web-search).
 
@@ -65,6 +134,10 @@ Searches aren't logged, counted or exported. The words can be in the [run file](
 
 | What it says or shows | What to do |
 | --- | --- |
+| A research found nothing usable | The sites may refuse automated reading. Look at what it has done, and ask in other words |
+| Web search was turned off, or you may no longer do research | Whoever runs this LocalBase changed that while it went. No more is searched or read. What was found can still be written up if you may still use research |
+| Searches were refused | Wait an hour or so, and turn on [more engines](#give-it-enough-search-engines). Ordinary searches are refused too meanwhile |
+| Your other research must end first | One at a time for each person. Chat offers one whose chat is gone when you open a chat |
 | The service doesn't answer in JSON | Add `json` to `search.formats`, as above |
 | The service can't be reached | Check that SearXNG runs, and the address. From another computer or a container, `127.0.0.1` means that one |
 | The service is busy, or refuses for now | Wait a little. If it goes on, look at SearXNG's `limiter` setting |
