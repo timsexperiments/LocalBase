@@ -93,13 +93,15 @@ export const renderLaunchd = (
 ): Effect.Effect<string> =>
   Effect.map(canonicalOrSelf(rootDir), (stderrRoot) => renderLaunchdWith(m, inv, rootDir, token, variables, stderrRoot))
 
-/** A systemd quoted word: `\`, `"`, tab and `%` escaped, and `$` when the word is expanded. */
+/** A systemd quoted word: `\`, `"`, tab, line breaks and `%` escaped, and `$` when the word is expanded. */
 export const quoteSystemd = (v: string, expandDollar: boolean): string => {
   let out = '"'
   for (const ch of v) {
     if (ch === "\\") out += "\\\\"
     else if (ch === '"') out += '\\"'
     else if (ch === "\t") out += "\\t"
+    else if (ch === "\n") out += "\\n"
+    else if (ch === "\r") out += "\\r"
     else if (ch === "%") out += "%%"
     else if (ch === "$" && expandDollar) out += "$$"
     else out += ch
