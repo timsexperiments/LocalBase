@@ -65,6 +65,36 @@ export const STUDIO_JOURNEYS: ReadonlyArray<Journey> = [
     }
   },
   {
+    name: "a picture that doesn't come says whether it is gone, and isn't asked for over and over",
+    run: async ({ tab }) => {
+      await makePicture(tab, "a paper boat")
+      const words = `${NEWEST}?.querySelector("[data-result-gone]:not([hidden]) b")?.textContent`
+      for (const [status, says] of [
+        [503, "Couldn’t be loaded. Reload to try again."],
+        [404, "No longer available"]
+      ] as const) {
+        let asked = 0
+        const stop = await tab.intercept("*/app/lab/results/*", () => {
+          asked++
+          return { status, body: {} }
+        })
+        try {
+          await tab.open("/app/studio/image")
+          await tab.until(`the words for ${status}`, `${words} === ${JSON.stringify(says)}`)
+          need(await tab.evaluate(`${NEWEST}.querySelector("[data-result-img]").hidden`), "a broken picture is shown")
+          const before = asked
+          await tab.evaluate(`document.dispatchEvent(new CustomEvent("htmx:afterSettle", { detail: {} }))`)
+          await Bun.sleep(300)
+          need(asked === before, `asked ${asked - before} times more`)
+        } finally {
+          await stop()
+        }
+      }
+      await tab.open("/app/studio/image")
+      await tab.until("the picture", `${NEWEST}?.querySelector("[data-result-img]")?.naturalWidth > 0`)
+    }
+  },
+  {
     name: "a saved picture carries its prompt, and a shared one does not",
     run: async ({ tab }) => {
       await makePicture(tab, "a secret garden")

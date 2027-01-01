@@ -164,7 +164,7 @@ test("another search service is tried, saved, changed and shown from a terminal,
 
   // Another address isn't sent the key, and doesn't turn it into a SearXNG.
   const asked = service.asked.length
-  await cli.refused("only for the address", "web-search set --address", service.url + "/elsewhere")
+  await cli.refused("add --service searxng", "web-search set --address", service.url + "/elsewhere")
   expect(service.asked).toHaveLength(asked)
   // A new key, and nothing else of it.
   wanted = process.env["SEARCH_KEY"] = "planted-key-2"
@@ -178,6 +178,8 @@ test("another search service is tried, saved, changed and shown from a terminal,
   await cli.ok("configure --no-create-key --web-search http://192.168.1.20:8080")
   expect(await cli.json("web-search show")).toMatchObject({ service: "searxng", address: "http://192.168.1.20:8080" })
   expect(await setting(cli, WEB_SEARCH_SECRET_KEY)).toBeUndefined()
+  const keyed = await cli.refused("SearXNG takes no key", "web-search set --key-env SEARCH_KEY --address", kept.address)
+  expect(keyed.out).not.toContain("add --service searxng")
   await cli.ok("web-search off")
   expect(await cli.json("web-search show")).toMatchObject({ address: null })
   const actions = cli
@@ -185,6 +187,21 @@ test("another search service is tried, saved, changed and shown from a terminal,
     .slice(from)
     .map((l) => l.attributes.action)
   expect(actions).toEqual(["save", "save", "configure", "save", "clear"])
+})
+
+test("a search service isn't saved over what was saved while it was tried", async () => {
+  const cli = await box.root()
+  let meanwhile = async () => {}
+  const service = box.server(async () => {
+    await meanwhile()
+    return { results: [{ url: "https://ferry.example/", title: "Ferry" }] }
+  })
+  process.env["SEARCH_KEY"] = "planted-key-1"
+  const set = ["web-search set --service other --key-env SEARCH_KEY --address", service.url + "/s"] as const
+  await cli.ok(...set)
+  meanwhile = () => cli.store((st) => st.setSetting(WEB_SEARCH_KEY, "http://192.168.1.20:8080"))
+  await cli.fails("Run local-base web-search show to see it", "web-search set --per-day 5")
+  expect(await setting(cli, WEB_SEARCH_KEY)).toBe("http://192.168.1.20:8080")
 })
 
 test("a search service that gives no public page isn't said to work", async () => {

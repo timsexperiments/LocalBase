@@ -6,6 +6,9 @@ import { Deferred, Effect, Exit } from "effect"
 import * as fs from "node:fs"
 import { join } from "node:path"
 import { DEFAULT_LIMITS } from "../../../src/gateway/httpx/limits.ts"
+import { Checkpoints } from "../../../src/gateway/runs/checkpoints.ts"
+import { runPolicy } from "../../../src/gateway/runs/policy.ts"
+import { RetainedRuns } from "../../../src/gateway/runs/retention.ts"
 import { newRunID, Run } from "../../../src/gateway/runs/run.ts"
 import {
   ACTIVE_PER_OWNER,
@@ -20,6 +23,7 @@ import { dial } from "../socket.ts"
 import { cleanupStack } from "../../fixture.ts"
 import { noticeExitsLate } from "../../effects.ts"
 import { StepHost } from "../../runtime/llmtest.ts"
+import { capture } from "../../runtime/logs.ts"
 import { CHAT_RUN, content, RUNS, runGateway, runsOf, textOf, words, wordsOf } from "./harness.ts"
 
 const cleanup = cleanupStack()
@@ -281,6 +285,52 @@ describe("a restart", () => {
     const again = JSON.parse(fs.readFileSync(join(dir, live + ".json"), "utf8"))
     expect(again).toMatchObject({ status: "interrupted", reason: "gateway_restart", events: 9 })
   })
+})
+
+// Windows has no modes, and root reads everything.
+const modes = process.platform !== "win32" && process.getuid?.() !== 0
+
+test.if(modes)("a checkpoint that can't be read at the start is kept for its time, and comes back", async () => {
+  const { dir, runs: before, mgr: first, flushed: written } = await runGateway()
+  const ids = [await before.start("hello"), await before.start("hi"), await before.start("hey")] as const
+  for (const id of ids) await before.ended(id, "completed")
+  await written()
+  await Effect.runPromise(first.checkpoints.close)
+  const [passing, old, later] = ids.map((id) => join(dir, id + ".json")) as [string, string, string]
+  for (const path of [passing, old, later]) fs.chmodSync(path, 0)
+  const minutes = (n: number) => new Date(Date.now() + n * 60_000)
+  fs.utimesSync(passing, minutes(-29), minutes(-29))
+  fs.utimesSync(old, minutes(-31), minutes(-31))
+  // A clock that was set back doesn't keep one for longer.
+  fs.utimesSync(later, minutes(600), minutes(600))
+  // Not a file of its own: removed at once, and what it leads to is left alone.
+  const elsewhere = join(cleanup.dir("lb-elsewhere-"), "file")
+  fs.writeFileSync(elsewhere, "theirs")
+  fs.symlinkSync(elsewhere, join(dir, "run_link.json"))
+
+  const second = await runGateway({}, dir)
+  expect(fs.readdirSync(dir).sort()).toEqual([ids[0] + ".json", ids[2] + ".json"].sort())
+  expect(fs.readFileSync(elsewhere, "utf8")).toBe("theirs")
+  expect(await second.runs.list()).toEqual([])
+  const logs = capture()
+  const again = new RetainedRuns(runPolicy({}), new Checkpoints(dir, Date.now))
+  await Effect.runPromise(Effect.provide(again.restore, logs.layer))
+  expect(logs.records).toEqual([
+    {
+      level: "Warn",
+      message: "Some of the kept runs can't be read.",
+      ann: { event: "run.unreadable", category: "run", codes: "EACCES" },
+      attrs: {}
+    }
+  ])
+
+  fs.chmodSync(passing, 0o600)
+  const { runs } = await runGateway({}, dir)
+  expect((await runs.get(ids[0])).status).toBe("completed")
+
+  second.mgr.policy.now = () => Date.now() + 31 * 60_000
+  await second.runs.list()
+  expect(fs.existsSync(later)).toBe(false)
 })
 
 const checkpointOf = async ({ runs, flushed, dir }: Gate, id: string) => {

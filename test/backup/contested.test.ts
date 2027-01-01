@@ -254,8 +254,15 @@ describe("while a restore has the database", () => {
 
 describe("a busy database", () => {
   const WAIT = 200
-  /** Less than the waits a real backup allows, so a test fails if WAIT is ignored. */
+  /** Less than a real backup waits for one busy database, so a test fails if WAIT is ignored. */
   const NO_LONGER = 5000
+  /** Only the wait counts: a slow machine may take long to make the root. */
+  const inTime = async <A>(attempt: () => Promise<A>): Promise<A> => {
+    const began = performance.now()
+    const got = await attempt()
+    expect(performance.now() - began).toBeLessThan(NO_LONGER)
+    return got
+  }
 
   test("is never read as an empty one", async () => {
     const { r } = await newRoot()
@@ -289,45 +296,37 @@ describe("a busy database", () => {
     expect(s.report.cautions.join()).not.toContain("can't be read")
   })
 
-  test(
-    "that stays busy stops both, with a command to run again that survives a quote in the path",
-    async () => {
-      const parent = join(tempDir(), "it's")
-      const { r, res } = await backedUpRoot(parent)
-      holdLock(r.db)
-      const before = tree(r.dir, "runtime")
-      const was = leftovers(parent)
-      const quoted = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`
-      const output = join(tempDir(), "x" + backup.EXTENSION)
-      const opts = shortBusyWaits(WAIT)
-      const options = { root: r, output, excludeSecrets: true, opts }
-      const again = `--exclude-secrets --output '${output}'`
-      for (const [attempt, retry] of [
-        [backup.create({ ...options, dryRun: true }), `backup --dry-run ${again}`],
-        [backup.create({ ...options, dryRun: false }), `backup ${again}`],
-        [stage(res.output, r.dir, true, [], opts), `restore --replace ${quoted(res.output)}`]
-      ] as const) {
-        const said = text(await fail<unknown, unknown>(attempt))
-        expect(said).toContain(`local-base --root ${quoted(r.dir)} ${retry}`)
-        expect(said).toMatch(/is busy.*Try again/s)
-        expect(said).not.toMatch(/database is locked|SQLITE_BUSY/)
-      }
-      expect([fs.existsSync(output), tree(r.dir, "runtime"), leftovers(parent)]).toEqual([false, before, was])
-    },
-    NO_LONGER
-  )
+  test("that stays busy stops both, with a command to run again that survives a quote in the path", async () => {
+    const parent = join(tempDir(), "it's")
+    const { r, res } = await backedUpRoot(parent)
+    holdLock(r.db)
+    const before = tree(r.dir, "runtime")
+    const was = leftovers(parent)
+    const quoted = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`
+    const output = join(tempDir(), "x" + backup.EXTENSION)
+    const opts = shortBusyWaits(WAIT)
+    const options = { root: r, output, excludeSecrets: true, opts }
+    const again = `--exclude-secrets --output '${output}'`
+    for (const [attempt, retry] of [
+      [backup.create({ ...options, dryRun: true }), `backup --dry-run ${again}`],
+      [backup.create({ ...options, dryRun: false }), `backup ${again}`],
+      [stage(res.output, r.dir, true, [], opts), `restore --replace ${quoted(res.output)}`]
+    ] as const) {
+      const said = text(await inTime(() => fail<unknown, unknown>(attempt)))
+      expect(said).toContain(`local-base --root ${quoted(r.dir)} ${retry}`)
+      expect(said).toMatch(/is busy.*Try again/s)
+      expect(said).not.toMatch(/database is locked|SQLITE_BUSY/)
+    }
+    expect([fs.existsSync(output), tree(r.dir, "runtime"), leftovers(parent)]).toEqual([false, before, was])
+  })
 
-  test(
-    "that turns busy between the report's reads stops a restore",
-    async () => {
-      const { r, res } = await backedUpRoot()
-      prepareLiveRead(r.db) // With a -shm there it's the root's own file that's read, and not a private copy.
-      const opts = { ...shortBusyWaits(WAIT), targetRead: () => void holdLockNow(r.db) }
-      const err = await fail(stage(res.output, r.dir, true, [], opts))
-      expect([err instanceof Refused, text(err)]).toEqual([true, expect.stringContaining("is busy")])
-    },
-    NO_LONGER
-  )
+  test("that turns busy between the report's reads stops a restore", async () => {
+    const { r, res } = await backedUpRoot()
+    prepareLiveRead(r.db) // With a -shm there it's the root's own file that's read, and not a private copy.
+    const opts = { ...shortBusyWaits(WAIT), targetRead: () => void holdLockNow(r.db) }
+    const err = await inTime(() => fail(stage(res.output, r.dir, true, [], opts)))
+    expect([err instanceof Refused, text(err)]).toEqual([true, expect.stringContaining("is busy")])
+  })
 })
 
 describe("a backup beside a writer", () => {

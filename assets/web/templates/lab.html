@@ -449,6 +449,9 @@
 {{/* One result in the tray. While its run is active it polls itself. */}}
 {{define "lab-item"}}{{if eq .Tool "image"}}{{template "image-item" .}}{{else if eq .Tool "video"}}{{template "video-item" .}}{{else if eq .Tool "speech"}}{{template "speech-item" .}}{{else}}{{template "transcript-item" .}}{{end}}{{end}}
 
+{{/* For a result that is there but couldn't be fetched: asks once for each press. */}}
+{{define "load-again"}}<button type="button" class="btn btn-quiet rounded-full" hx-get="/app/lab/runs/{{.ID}}" hx-target="#run-{{.ID}}" hx-swap="outerHTML" hx-disabled-elt="this">Try again</button>{{end}}
+
 {{/* A script: real progress by part, then a drawn waveform over the native player. */}}
 {{define "speech-item"}}
 <li id="run-{{.ID}}" class="image-run lab-item-speech"{{if .Active}} hx-get="/app/lab/speech/{{.ID}}" hx-trigger="every 2s" hx-swap="outerHTML" data-poll{{end}} data-announce="{{.Announce}}" data-announce-into="lab-said">
@@ -571,7 +574,7 @@
   <p class="image-title video-title wrap-anywhere">{{or .Caption "Transcript"}}</p>
   {{with .Message}}<p class="image-facts {{if eq $.Status "failed"}}text-danger{{end}}"{{if eq $.Status "failed"}} role="alert"{{end}}>{{.}}</p>{{end}}
   <div class="lab-item-foot result-actions">
-    {{if .Again}}<button type="button" class="btn btn-quiet rounded-full" hx-post="/app/lab/transcribe/{{.ID}}/again" hx-target="#lab-result" hx-swap="outerHTML" hx-disabled-elt="this">Try again</button>{{end}}
+    {{if .Reload}}{{template "load-again" .}}{{else if .Again}}<button type="button" class="btn btn-quiet rounded-full" hx-post="/app/lab/transcribe/{{.ID}}/again" hx-target="#lab-result" hx-swap="outerHTML" hx-disabled-elt="this">Try again</button>{{end}}
     <button type="button" class="icon-btn ml-auto" hx-post="/app/lab/runs/{{.ID}}/remove" hx-target="#run-{{.ID}}" hx-swap="outerHTML" aria-label="Remove this transcript" title="Remove">{{template "icon-x"}}</button>
   </div>
   {{end}}
@@ -659,6 +662,7 @@
   <div class="image-grid">{{range .Tiles}}<div class="image-tile image-{{$shape}} {{if $item.Fresh}}skeleton{{end}}"></div>{{end}}</div>
   {{else if .Pictures}}
   <p class="image-facts mb-1.5">{{if .Edited}}Edited · {{end}}{{if .Look}}{{.LookName}} · {{end}}{{.Ago}}</p>
+  {{with .Message}}<p class="image-facts mb-1.5">{{.}}</p>{{end}}
   <div class="image-grid">
     {{range $p := .Pictures}}
     <div class="image-tile image-{{$shape}}">
@@ -670,7 +674,8 @@
   {{else}}
   <p class="image-facts {{if eq .Status "failed"}}text-danger{{end}}">{{or .Message "This picture is no longer available."}}</p>
   <div class="image-state">
-    {{if .From}}<button type="button" class="btn btn-quiet rounded-full" data-edit-picture="{{.From}}" data-prompt="{{.Prompt}}" data-look="{{.Look}}" data-change="{{.Change}}">Try again</button>
+    {{if .Reload}}{{template "load-again" .}}
+    {{else if .From}}<button type="button" class="btn btn-quiet rounded-full" data-edit-picture="{{.From}}" data-prompt="{{.Prompt}}" data-look="{{.Look}}" data-change="{{.Change}}">Try again</button>
     {{else if and .Prompt (not .Edited)}}<button type="button" class="btn btn-quiet rounded-full" data-fill="{{.Prompt}}" data-fill-tab="image">Try again</button>{{end}}
     <button type="button" class="icon-btn ml-auto" hx-post="/app/lab/runs/{{.ID}}/remove" hx-target="#run-{{.ID}}" hx-swap="outerHTML" aria-label="Remove this result">{{template "icon-x"}}</button>
   </div>

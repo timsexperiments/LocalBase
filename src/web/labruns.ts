@@ -6,16 +6,17 @@
  * on every visit. The notes keep, in memory and bound to their owner, what a run was asked for and
  * what it made.
  */
+import { randomBytes } from "node:crypto"
 import { Effect, Semaphore } from "effect"
 import * as Auth from "../auth/auth.ts"
 import * as CatalogSpec from "../catalog/spec.ts"
 import { type APIResult, apiErrorMessage, unloadingMessage } from "./api.ts"
 import type { UI } from "./core.ts"
 import { fileName, words } from "./funcs.ts"
-import type { Req, Res } from "./http.ts"
+import { type Req, type Res, httpError } from "./http.ts"
 import { field, optionalNumber, parseJSON, records, str } from "./json.ts"
 import { isObject } from "../shared/guards.ts"
-import { RESULT_TTL, decodeBase64, labOutcome, ownerOf, results } from "./lab.ts"
+import { type LabResult, RESULT_TTL, decodeBase64, labOutcome, ownerOf, results } from "./lab.ts"
 import { type ImageRequest, IMAGE_SHAPES, changeByID, lookByID, nearestShape } from "./labimage.ts"
 import { type SpeechJob, type WaveBar, speechItems } from "./labspeech.ts"
 import { type LabSegment, type TranscriptRequest, languageName, noSpeech, segment } from "./labtranscript.ts"
@@ -40,11 +41,13 @@ export interface LabRun {
   readonly Error: { readonly Code: string; readonly Message: string } | undefined
   /** ms since the epoch; 0 when the run has none. */
   readonly CreatedAt: number
+  readonly EndedAt: number
 }
 
 export const decodeRun = (v: unknown): LabRun | undefined => {
   if (!isObject(v)) return undefined
-  const createdAt = v.createdAt === undefined || v.createdAt === null ? 0 : Date.parse(str(v.createdAt))
+  const time = (at: unknown) => (at === undefined || at === null ? 0 : Date.parse(str(at)))
+  const createdAt = time(v.createdAt)
   if (Number.isNaN(createdAt)) return undefined
   const code = field(v.error, "code")
   return {
@@ -56,7 +59,8 @@ export const decodeRun = (v: unknown): LabRun | undefined => {
     Error: isObject(v.error)
       ? { Code: typeof code === "number" ? String(code) : str(code), Message: str(v.error.message) }
       : undefined,
-    CreatedAt: createdAt
+    CreatedAt: createdAt,
+    EndedAt: time(v.endedAt) || 0
   }
 }
 
@@ -85,6 +89,10 @@ export interface NoteData {
   /** The recording had no words, so `text` stays empty. */
   silent: boolean
   pictures: Array<LabPicture>
+  /** The run no longer has its result, so a picture that isn't kept any more can't be fetched again. */
+  gone: boolean
+  /** When the run goes, and its result with it (ms since the epoch). */
+  until: number
 }
 
 /** What the tray remembers about a run, bound to its owner: the prompt as a caption, and its result. */
@@ -147,7 +155,9 @@ export class LabNotes {
         language: "",
         segments: [],
         silent: false,
-        pictures: []
+        pictures: [],
+        gone: false,
+        until: 0
       },
       collecting: Semaphore.makeUnsafe(1)
     })
@@ -179,6 +189,13 @@ export class LabNotes {
 
   drop(owner: string, id: string): void {
     if (this.items.get(id)?.owner === owner) this.items.delete(id)
+  }
+
+  /** The run that made one of a person's pictures, unless they removed it. */
+  holding(owner: string, picture: string): readonly [id: string, note: LabNote] | undefined {
+    for (const [id, v] of this.items)
+      if (v.data.pictures.some((p) => p.ID === picture && !p.Removed) && this.get(owner, id) === v) return [id, v]
+    return undefined
   }
 
   /** The ids of a person's video jobs. */
@@ -292,6 +309,8 @@ export interface LabItemView {
   Thumb: string
   Announce: string
   Again: boolean
+  /** Made, but it couldn't be fetched this time. */
+  Reload: boolean
   Slow: boolean
   NeedsMemory: boolean
   Elapsed: string
@@ -342,6 +361,7 @@ export const itemView = (v: Partial<LabItemView>): LabItemView => ({
   Thumb: "",
   Announce: "",
   Again: false,
+  Reload: false,
   Slow: false,
   NeedsMemory: false,
   Elapsed: "",
@@ -447,19 +467,23 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
         note = notes.get(owner, run.ID) as LabNote
       }
       const held = note
+      let missing: Missing | undefined
       // Two tabs may poll the same run: collect once. Only this note waits for it.
       yield* held.collecting.withPermit(
         Effect.gen(function* () {
           const d = held.data
           if (d.result === "" && d.text === "" && !d.silent && d.pictures.length === 0)
-            yield* collect(u, r, run, tool, held)
+            missing = yield* collect(u, r, run, tool, held)
         })
       )
       const d = held.data
-      const pictures = d.pictures.filter((p) => !p.Removed)
+      const left = d.pictures.filter((p) => !p.Removed)
+      // One that is only pushed out is fetched again when the page asks for it.
+      const pictures = d.gone ? left.filter((p) => results(u).get(owner, p.ID) !== undefined) : left
       v.Pictures = pictures
       if (tool === "image" && pictures.length > 0) {
         v.Image = (pictures[0] as LabPicture).URL
+        if (pictures.length < left.length) v.Message = "Some of these pictures are no longer available."
         v.Animate = Auth.can(u.caller(r), "inference:video") && readyVideoModels(u).some((m) => m.Image)
       } else if (d.silent) v.Message = noSpeech(v.Caption)
       else if (d.text !== "") {
@@ -470,7 +494,8 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
       else if (d.result !== "") v.Audio = "/app/lab/results/" + d.result
       else {
         v.Status = "failed"
-        v.Message = "The result is no longer available."
+        v.Reload = missing === "later"
+        v.Message = v.Reload ? "The result couldn’t be loaded." : "The result is no longer available."
       }
     }
   }
@@ -480,31 +505,82 @@ export const labItem = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun) 
   return v
 })
 
-/** Reads a completed run's result into the result store. */
+/** Why a finished run's result didn't come: the run has none any more, or it may come the next time. */
+type Missing = "gone" | "later"
+
+/** Whether a picture's run still has it. */
+const stillMade = (d: NoteData, p: LabPicture) => () => !p.Removed && !d.gone && Date.now() < d.until
+
+const resultOf = (u: UI, r: Req, id: string) =>
+  Effect.map(u.call(r, "GET", "/_localbase/runs/" + id + "/result", "", undefined), (res): APIResult | Missing =>
+    res.status === 200 ? res : [404, 409, 410].includes(res.status) ? "gone" : "later"
+  )
+
+/**
+ * A kept result. A person's newer results push out older ones, so a picture that isn't kept any more is fetched
+ * again from its run, once for each request, unless the person removed it.
+ */
+export const keptResult = Effect.fnUntraced(function* (u: UI, r: Req, id: string) {
+  const owner = ownerOf(u, r)
+  const store = results(u)
+  const kept = store.get(owner, id)
+  if (kept !== undefined) return kept
+  const [run, note] = notesOf(u).holding(owner, id) ?? []
+  if (run === undefined || note === undefined) return "gone"
+  return yield* note.collecting.withPermit(
+    Effect.gen(function* () {
+      const d = note.data
+      // Another request may have brought it back, or found that it is gone.
+      const back = store.get(owner, id)
+      if (back !== undefined) return back
+      if (d.gone) return "gone"
+      const res = yield* resultOf(u, r, run)
+      if (res === "later") return res
+      d.gone = res === "gone"
+      if (res === "gone") return res
+      const made = records(field(parseJSON(res.body), "data"))
+      let found: LabResult | Missing = "gone"
+      for (const p of d.pictures) {
+        const body = p.Removed ? undefined : decodeBase64(str(made[Number(p.Index)]?.b64_json))
+        if (body === undefined) continue
+        if (store.get(owner, p.ID) === undefined) store.putAs(p.ID, owner, PNG, body, stillMade(d, p))
+        if (p.ID === id) found = { owner, ctype: PNG, body, at: Date.now() }
+      }
+      return found
+    })
+  )
+})
+
+const PNG = "image/png"
+
+/** Reads a completed run's result into the result store, or says why it didn't come. */
 const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: string, note: LabNote) {
-  const res = yield* u.call(r, "GET", "/_localbase/runs/" + run.ID + "/result", "", undefined)
-  if (res.status !== 200) return
+  const res = yield* resultOf(u, r, run.ID)
+  if (typeof res === "string") return res
   const owner = ownerOf(u, r)
   const seed = note.data.image
   const out = parseJSON(res.body)
   switch (tool) {
     case "image": {
       const made = records(field(out, "data"))
-      made.forEach((d, i) => {
-        const img = decodeBase64(str(d.b64_json))
+      const d = note.data
+      d.until = (run.EndedAt || run.CreatedAt || note.at) + RESULT_TTL
+      made.forEach((one, i) => {
+        const img = decodeBase64(str(one.b64_json))
         if (img === undefined) return
-        const id = results(u).put(owner, "image/png", img)
+        const id = randomBytes(16).toString("hex")
         const pic: LabPicture = {
           Index: String(i),
           ID: id,
           URL: "/app/lab/results/" + id,
           File: fileName(note.caption, "picture", "png", made.length > 1 ? i + 1 : undefined),
-          Seed: optionalNumber(d.seed) ?? (seed === undefined ? 0 : seed.Seed + i),
+          Seed: optionalNumber(one.seed) ?? (seed === undefined ? 0 : seed.Seed + i),
           Removed: false
         }
-        note.data.pictures.push(pic)
+        d.pictures.push(pic)
+        results(u).putAs(id, owner, PNG, img, stillMade(d, pic))
       })
-      return
+      return undefined
     }
     case "transcribe": {
       const text = str(field(out, "text")).trim()
@@ -519,6 +595,7 @@ const collect = Effect.fnUntraced(function* (u: UI, r: Req, run: LabRun, tool: s
       note.data.segments.push(...segments)
     }
   }
+  return undefined
 })
 
 export const labRuns = Effect.fnUntraced(function* (u: UI, r: Req) {
@@ -559,17 +636,20 @@ export const labRunsClearLost = Effect.fnUntraced(function* (u: UI, r: Req, w: R
 /** Re-renders one tray item (it polls while the run is active). */
 export const labRunGet = (u: UI, r: Req, w: Res) => labRunRender(u, r, w, r.pathValue("id"))
 
-/** A person's run as the gateway has it; undefined once it is dismissed or expired. */
+/** A person's run as the gateway has it: "gone" once it is dismissed or expired, "later" if it can't be read now. */
 export const findRun = (u: UI, r: Req, id: string) =>
-  Effect.map(u.call(r, "GET", "/_localbase/runs/" + id, "", undefined), (res) => {
-    const run = res.status === 200 ? decodeRun(parseJSON(res.body)) : undefined
-    return run === undefined || (LAB_TARGETS[run.Target] ?? "") === "" ? undefined : run
+  Effect.map(u.call(r, "GET", "/_localbase/runs/" + id, "", undefined), (res): LabRun | Missing => {
+    if (res.status !== 200) return res.status === 404 ? "gone" : "later"
+    const run = decodeRun(parseJSON(res.body))
+    return run === undefined || (LAB_TARGETS[run.Target] ?? "") === "" ? "gone" : run
   })
 
 const labRunRender = Effect.fnUntraced(function* (u: UI, r: Req, w: Res, id: string) {
   const run = yield* findRun(u, r, id)
-  if (run === undefined) {
-    // Gone (dismissed or expired): the item leaves the tray.
+  // Nothing is swapped for an error, so the item stays as it is.
+  if (run === "later") return httpError(w, "This couldn’t be loaded. Try again.", 503)
+  if (run === "gone") {
+    // Dismissed or expired: the item leaves the tray.
     w.headers.set("Content-Type", "text/html; charset=utf-8")
     return
   }
@@ -586,14 +666,27 @@ export const labRunStop = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
 /** Dismisses a run and drops it from the tray; one picture of a batch goes on its own. */
 export const labRunRemove = Effect.fnUntraced(function* (u: UI, r: Req, w: Res) {
   const id = r.pathValue("id")
-  const note = notesOf(u).get(ownerOf(u, r), id)
+  const owner = ownerOf(u, r)
+  const note = notesOf(u).mine(owner, id)
+  const remove = (p: LabPicture) => {
+    p.Removed = true
+    results(u).forget(owner, p.ID)
+  }
   if (note !== undefined) {
     const p = pictureOf(note.data, r.postFormValue("picture"))
-    if (p !== undefined) p.Removed = true
+    if (p !== undefined) remove(p)
     const left = note.data.pictures.filter((x) => !x.Removed).length
     if (left > 0 && r.postFormValue("picture") !== "") return yield* labRunRender(u, r, w, id)
   }
-  yield* u.call(r, "DELETE", "/_localbase/runs/" + id, "", undefined)
+  const res = yield* u.call(r, "DELETE", "/_localbase/runs/" + id, "", undefined)
+  if (res.status !== 200 && res.status !== 404) return httpError(w, "This couldn’t be removed. Try again.", 503)
+  if (note !== undefined) {
+    note.data.pictures.forEach(remove)
+    notesOf(u).drop(owner, id)
+    // A transcript made again has the same recording.
+    const { source } = note.data
+    if (![...notesOf(u).items.values()].some((n) => n.data.source === source)) results(u).forget(owner, source)
+  }
   w.headers.set("Content-Type", "text/html; charset=utf-8")
 })
 

@@ -69,7 +69,7 @@ const whoLacks = (
 /** The search service was changed while another was tried. */
 export class ChangedMeanwhile extends Data.TaggedError("ChangedMeanwhile") {
   override get message() {
-    return "The search service was changed or turned off meanwhile, so nothing was saved. Look at it, then save again."
+    return "The search service was changed or turned off meanwhile, so nothing was saved. Reload to see it, then save again."
   }
 }
 

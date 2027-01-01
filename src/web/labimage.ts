@@ -14,7 +14,7 @@ import type { UI } from "./core.ts"
 import { encodeJSON, parseInteger } from "./json.ts"
 import { type Req, type Res, formFile } from "./http.ts"
 import { labOutcome, modelCan, ownerOf, results } from "./lab.ts"
-import { decodeStarted, labItem, notesOf, pictureOf, runsServed } from "./labruns.ts"
+import { decodeStarted, keptResult, labItem, notesOf, pictureOf, runsServed } from "./labruns.ts"
 import { multipartBody } from "./multipart.ts"
 
 /** A shape and resolution, as the sizes the API accepts. */
@@ -237,8 +237,9 @@ export const labImageSource = Effect.fnUntraced(function* (u: UI, r: Req, w: Res
 })
 
 const editRequest = Effect.fnUntraced(function* (u: UI, r: Req, q: ImageRequest) {
-  const source = results(u).get(ownerOf(u, r), q.Source)
-  if (source === undefined) {
+  const source = yield* keptResult(u, r, q.Source)
+  if (source === "later") return { msg: "The picture to edit couldn’t be loaded. Try again." } as const
+  if (source === "gone") {
     return { msg: "The picture to edit is no longer here. Pictures stay for 30 minutes." } as const
   }
   if (u.d.catalog === undefined || !(yield* modelCan(u, q.Model, "image-to-image"))) {
