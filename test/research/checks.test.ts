@@ -125,6 +125,28 @@ test.each([
   expect([claim, citations(text)]).toEqual([claim, [3]])
 })
 
+test("a source number that a page leaves open takes nothing from the one after it", () => {
+  const claim = claimLine("The ferry never sails on time (source 1†, staff say", 300)
+  const text = checkedText(`${claim} [3].`, new Set([1, 2, 3]), () => new Set())
+  expect([claim, citations(text)]).toEqual([claim, [3]])
+})
+
+test.each([
+  ["nach einem Jahr", "1 Jahr"],
+  ["in einer Woche", "1 Woche"],
+  ["eines Tages, in einen Tag", "1 Tage"],
+  ["na één jaar", "1 jaar"],
+  ["三年後", "3年"],
+  ["两年", "2年"],
+  ["三万円", "3万"]
+])("a number that is a word in %p is known as a figure", (source, claim) =>
+  expect([claim, numbersKnown(claim, new Set(numbersGiven(source)))]).toEqual([claim, true])
+)
+
+test("a numeral inside a longer number isn't one of its own", () => {
+  expect(numbersGiven("十三年、三十年、二〇二五年、三百人")).toEqual([])
+})
+
 test("what is taken out of a text leaves nothing behind that had to go", () => {
   const given = (s: string) => checkedText(s, new Set([1]), () => new Set())
   expect(given(`So. <img src=x alt=https://a.example/${"a".repeat(300)}>`)).toBe("So.")

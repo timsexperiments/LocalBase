@@ -128,7 +128,7 @@ export const numbersIn = (s: string): Array<string> => figuresIn(s).map(({ n }) 
 /** Small numbers as words, in some languages: a model writes "three percent" as 3%. */
 const SMALL = [
   "zero null nul zéro cero",
-  "one ein eine een un une uno una",
+  "one ein eine einem einen einer eines een één un une uno una",
   "two zwei twee deux dos",
   "three drei drie trois tres",
   "four vier quatre cuatro",
@@ -139,13 +139,19 @@ const SMALL = [
   "nine neun negen neuf nueve"
 ].flatMap((words, n) => words.split(" ").map((w) => [w, String(n)] as const))
 const SPOKEN = new Map<string, string>(SMALL)
+const HAN = "〇一二三四五六七八九"
+/** One Han numeral that isn't part of a longer number. */
+const HAN_ALONE =
+  /(?<![〇零一二三四五六七八九两兩十百千万萬億亿])[零两兩〇一二三四五六七八九](?![〇零一二三四五六七八九两兩十百千])/gu
+const fromHan = (c: string) => String(c === "零" ? 0 : c === "两" || c === "兩" ? 2 : HAN.indexOf(c))
 
 /** The numbers that texts give somebody who reads them, also as words. */
 export const numbersGiven = (s: string): Array<string> => [
   ...numbersIn(s),
   ...plain(s)
     .text.split(" ")
-    .flatMap((w) => SPOKEN.get(w) ?? [])
+    .flatMap((w) => SPOKEN.get(w) ?? []),
+  ...[...s.matchAll(HAN_ALONE)].map(([c]) => fromHan(c))
 ]
 
 /** Figures that no source needs to have. */
@@ -187,7 +193,7 @@ const settled = (s: string, f: (s: string) => string): string => {
 const SAYS = String.raw`(?:sources?|notes?|refs?|quellen?|bron(?:nen)?)`
 /** Source numbers in the ways models write them: [1, 2], [1-3], [1 and 2], [^1], 【3†source】 or (source: 4). */
 const CITED = new RegExp(
-  String.raw`[[(【]\s?(?:\^|${SAYS}\s?:?\s?)?(#?\d{1,4}(?:\s?(?:[,;、&–-]|and|und|en|et|y)\s?(?:${SAYS}\s?)?[#^]?\d{1,4}){0,20})(?:†[^\]】]{0,60})?\s?[\])】]`,
+  String.raw`[[(【]\s?(?:\^|${SAYS}\s?:?\s?)?(#?\d{1,4}(?:\s?(?:[,;、&–-]|and|und|en|et|y)\s?(?:${SAYS}\s?)?[#^]?\d{1,4}){0,20})(?:†[^[\]【】()]{0,60})?\s?[\])】]`,
   "gi"
 )
 /** A plain (3) stays what it is. */
