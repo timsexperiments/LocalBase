@@ -437,6 +437,56 @@ test("a Stop while another press is under way is sent after it", async () => {
   await t.over
 })
 
+/** Holds back the answer to one action until it is let go. */
+const held = (action: string) => {
+  let go = () => {}
+  const waiting = new Promise<void>((resolve) => (go = resolve))
+  const { fetch } = globalThis as any
+  globals({
+    fetch: async (path: string, init?: RequestInit) => {
+      const answer = await fetch(path, init)
+      if (path.endsWith("/" + action)) await waiting
+      return answer
+    }
+  })
+  return () => go()
+}
+
+test("a card that shows the end before the Stop is answered doesn't go on saying that it will stop", async () => {
+  let now: () => object = () => failing(502)
+  const t = answering({ now: () => now(), post: (action) => void (action === "stop" && (now = () => STOPPED)) })
+  const go = held("stop")
+  await until(() => t.asked.length > 1)
+  t.press("Stop")
+  now = () => LOOKING
+  await until(() => t.says().includes("It had read 4 pages."))
+  expect(t.says()).toContain("It stops as soon as LocalBase answers.")
+  go()
+  await until(() => !t.says().includes("It stops as soon as"))
+  t.press("Delete it")
+  await t.over
+})
+
+test("Finish now after a Stop that wasn't sent takes its place", async () => {
+  let now: () => object = () => ({ ...LOOKING, notes: 2 })
+  const t = answering({ now: () => now(), post: (action) => (action === "stop" ? failing(503) : undefined) })
+  await until(() => t.says().includes("Reading pages"))
+  now = () => failing(502)
+  await until(() => t.says().includes("can’t be reached"))
+  t.press("Stop")
+  await until(() => stops(t.asked) === 1)
+  await Bun.sleep(5)
+  t.press("Finish now")
+  await until(() => t.asked.includes(`POST /research/${ID}/finish`))
+  now = () => ({ ...LOOKING, notes: 2, version: 5, status: "writing" })
+  await until(() => t.says().includes("Writing the report"))
+  const before = t.asked.length
+  await until(() => t.asked.length > before + 3)
+  expect(stops(t.asked)).toBe(1)
+  now = () => DONE
+  expect(await t.over).toEqual({ said: "Reply finished" })
+})
+
 test("a write-up that fails at once shows its own reason", async () => {
   let now: object = { ...STOPPED, error: "LocalBase restarted while this was going." }
   const t = answering({

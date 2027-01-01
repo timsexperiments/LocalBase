@@ -73,11 +73,15 @@ function cardOf({ id, stop, look }) {
     if (busy) return;
     busy = true;
     card.setAttribute("aria-busy", "true");
-    if (!wanted) problem.textContent = "";
     const stopping = action === "stop";
+    if (!stopping) wanted = false; // what is pressed last counts
+    if (!wanted) problem.textContent = "";
     try {
       await post(id(), action, body);
-      if (stopping) wanted = false;
+      if (stopping) {
+        wanted = false;
+        sayState();
+      }
       look();
     } catch (e) {
       if (stopping && isAway(e)) return sayState();
