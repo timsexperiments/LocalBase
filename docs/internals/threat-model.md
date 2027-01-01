@@ -113,7 +113,7 @@ A [research](../web-search.md#research-a-question) reads more pages and follows 
 | Put orders into later steps | Only notes go on: up to 6 a page, each a short claim whose quote code finds on that page. They are marked as data, as pages are |
 | Lead the reader somewhere | A link is chosen by its number among those on the page. It goes through `netguard/` and `robots.txt` like any page, at most 2 links from a search result |
 | Get itself cited for what it doesn't say | Code removes a source number the notes don't have, and a sentence with a figure that isn't in the notes it cites |
-| Pass as many voices | Sites that belong together count once, and so do pages with the same text or the same quotes. How sure the report sounds is capped by how many are left |
+| Pass as many voices | Sites that belong together count once, and so do pages with mostly the same text. How sure the report sounds is capped by how many are left |
 | Keep it going | The gateway counts searches, pages, pages a site and time, whatever the model says |
 
 What remains:

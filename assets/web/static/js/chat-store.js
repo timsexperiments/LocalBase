@@ -201,6 +201,8 @@ export function mergeInto(chat, other, line) {
       Object.assign(mine, { text: m.text, reasoning: m.reasoning, web: m.web, interrupted: m.interrupted, cut: m.cut, arriving: m.arriving, at: m.at });
       changed = true;
     }
+    // Known only once the gateway has begun one, when the message is kept already.
+    if (m.research && !mine.research) [mine.research, changed] = [m.research, true];
     if (m.pick && (turn || !mine.pick)) mine.pick = m.pick;
   }
   if (dropped.size) {

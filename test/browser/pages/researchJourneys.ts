@@ -137,7 +137,7 @@ export const RESEARCH_JOURNEYS: ReadonlyArray<Journey> = [
       await tab.evaluate(`${button("Open it as a new chat", box)}.click()`)
       await reportHere(tab)
       need(
-        await tab.evaluate(`document.querySelector("#chat-title").textContent.includes("Still there?")`),
+        await tab.evaluate(`document.querySelector("#chat-title").textContent.includes("Still there")`),
         "the new chat has another title"
       )
     }

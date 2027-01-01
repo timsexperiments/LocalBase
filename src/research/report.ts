@@ -250,10 +250,12 @@ export const compose = (s: State, p: Pieces): string => {
   }
   const sure = sureness(s, p.sure, p.disagree.length > 0)
   const sites = independent(s).size
+  // A model's reason for being surer than it may be would speak against what stands beside it.
+  const why = sites <= 1 && p.sure !== "low" ? "" : p.why
   const backing = `${s.sources.length === 1 ? "1 page" : `${s.sources.length} pages`} from ${sites === 1 ? "1 independent site" : `${sites} independent sites`}`
   return [
     p.answer || "A summary couldn’t be written. These are the findings.",
-    `**How sure this is:** ${sure === undefined ? "" : SURE[sure] + ". "}${p.why === "" ? "" : p.why.replace(/([^.!?…])$/, "$1.") + " "}It rests on ${backing}.`,
+    `**How sure this is:** ${sure === undefined ? "" : SURE[sure] + ". "}${why === "" ? "" : why.replace(/([^.!?…])$/, "$1.") + " "}It rests on ${backing}.`,
     "## Findings",
     ...s.parts.flatMap((part, at) => {
       const text = section(s, p, at)

@@ -52,7 +52,7 @@ Turning the switch off during a reply ends its searching.
 For a question that one search doesn't settle, choose the globe, then **Research my next message**, and send the question. It uses the chat's model, which doesn't need to be able to use tools, and the same permission, `web:search`.
 
 1. **It makes a plan** of up to 6 smaller questions. Change, add or remove them, then choose **Start research**. Nothing is searched for before that.
-2. **It searches, reads and takes notes.** From each page the model keeps short claims with the words that support them. LocalBase drops a note whose words aren't on the page.
+2. **It searches, reads and takes notes.** From each page the model keeps short claims with the words that support them. LocalBase drops a note whose words aren't on the page. A page about something else of the same name gives no notes.
 3. **It looks for what is missing,** and searches again for that or follows links in the pages, up to 4 rounds.
 4. **It writes a report:** the answer and how sure it is, the findings, what they come to together, where sources disagree, and what it couldn't find. Each part is then checked against the notes, and corrected.
 

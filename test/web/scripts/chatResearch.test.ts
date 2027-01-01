@@ -270,6 +270,19 @@ test("a kept chat remembers its research, and nothing odd in its place", () => {
   expect(store.parseChat(stored).all[1].research).toBeUndefined()
 })
 
+test("a reply that was kept before its research began is kept with it after", () => {
+  const withResearch = (research: string) =>
+    chatOf([
+      { id: "1", role: "user", text: "When?", research: true },
+      { id: "2", role: "assistant", text: "", research, parent: "1", arriving: "" }
+    ])
+  const kept = store.parseChat(store.storedChat(withResearch("")))
+  expect(store.mergeInto(kept, store.parseChat(store.storedChat(withResearch(ID))))).toBe(true)
+  expect(kept.all[1].research).toBe(ID)
+  expect(store.mergeInto(kept, store.parseChat(store.storedChat(withResearch(""))))).toBe(false)
+  expect(kept.all[1].research).toBe(ID)
+})
+
 test("time is shown in minutes and seconds", () => {
   expect([0, 61_000, 3_599_999].map(clock)).toEqual(["0:00", "1:01", "59:59"])
 })

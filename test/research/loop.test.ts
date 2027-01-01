@@ -347,7 +347,7 @@ test("the same text on two sites is one source", async () => {
   })
   await t.all()
   expect(t.s.sources.map((x) => x.copyOf)).toEqual([0, 1])
-  expect(t.s.report).toContain("Not sure. They agree. It rests on 2 pages from 1 independent site.")
+  expect(t.s.report).toContain("Not sure. It rests on 2 pages from 1 independent site.")
 })
 
 test("a page two addresses lead to is read once", async () => {
