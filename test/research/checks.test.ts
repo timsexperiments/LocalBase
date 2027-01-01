@@ -7,6 +7,7 @@ import {
   checkedText,
   citations,
   claimLine,
+  namesIn,
   numbersGiven,
   numbersIn,
   numbersKnown,
@@ -101,6 +102,91 @@ test("a single digit with a unit or a currency is a figure, and one that only co
     "kr 8"
   ])
     expect([wrong, numbersKnown(wrong, known)]).toEqual([wrong, false])
+})
+
+test.each([
+  "8m²",
+  "8kg",
+  "8km",
+  "8mg",
+  "8pm",
+  "8am",
+  "8k",
+  "8bn",
+  "8x",
+  "8%",
+  "£8k",
+  "€8",
+  "USD8",
+  "x8 m",
+  "Rs8",
+  "R8",
+  "INR 8",
+  "ZAR8"
+])("a unit without a space still makes a figure: %p", (wrong) => {
+  expect(numbersKnown(wrong, new Set(["3"]))).toBe(false)
+  expect(numbersKnown(wrong, new Set(["8"]))).toBe(true)
+})
+
+test.each([
+  ["COP31", "At COP31 they met.", "At COP30 they met.", "31 states met."],
+  ["Windows 11", "Windows 11 is out.", "Windows 10 is out.", ""],
+  ["Windows 11", "Windows11 is out.", "Windows10 is out.", ""],
+  ["the COP31 talks", "The COP 31 talks.", "The COP 30 talks.", ""],
+  ["iPhone 17", "The iPhone 17 sells.", "The iPhone 16 sells.", ""],
+  ["GPT-4", "GPT‑4 and GPT4 and GPT-4s", "GPT-5", "4 kg"],
+  ["H5N1", "h5n1 spreads", "H7N9 spreads", "5 km"],
+  ["SARS-CoV-2", "CoV-2", "CoV-1", "2%"],
+  ["GPT-3.5", "GPT-3.5", "GPT-3.7", "3.5 kg"],
+  ["5G", "a 5G mast", "a 4G mast", "5 kg"],
+  ["5 G", "a 5G mast", "a 4G mast", "5 kg"],
+  ["5G", "a 5 G mast", "a 4 G mast", ""],
+  ["PM 2.5", "PM2.5", "PM2.7", ""],
+  ["PM2.5", "PM 2.5", "PM 2.7", ""],
+  ["covid-19", "COVID-19", "COVID-18", ""],
+  ["the M3 chip", "The M3 is fast.", "The M2 is fast.", "3 m³"],
+  ["over 65s", "Over-65s get it.", "Over-60s get it.", ""],
+  ["people aged 65 or more", "Over-65s get it.", "Over-60s get it.", ""],
+  ["under-18s", "Under-18s can't.", "Under-16s can't.", ""],
+  ["the top 10 and type 2", "Top-10 of Type-2.", "Top-20", ""],
+  ["a 12 person team", "a 12 person team", "the A12 team", ""],
+  ["scope 3 emissions", "Scope-3 emissions", "Scope-2 emissions", ""]
+])("digits joined to letters are a name: %p", (source, right, wrong, figure) => {
+  const known = new Set(numbersGiven(source))
+  expect([right, numbersKnown(right, known)]).toEqual([right, true])
+  expect([wrong, numbersKnown(wrong, known)]).toEqual([wrong, false])
+  if (figure !== "") expect([figure, numbersKnown(figure, known)]).toEqual([figure, false])
+})
+
+test.each([
+  ["mid-2026 and pre-1990", ["2026", "1990"]],
+  ["FY2026", ["2026"]],
+  ["the top-10 and Sub-18 teams", ["10", "18"]],
+  ["the 1990s and the 31st", ["1990", "31"]],
+  ["約30人がCOP31に", ["30"]],
+  ["COP31 500 people", ["500"]],
+  ["35x35", ["35", "35"]],
+  ["50 t CO2, 12 km2 and CO₂", ["50", "12"]],
+  ["EUR100 to CHF20", ["100", "20"]]
+])("the figures and names in %p", (text, want) => expect(numbersIn(text)).toEqual(want))
+
+test("a name in a sentence has to be the sources' or the question's, and is no figure beside the question's", () => {
+  const asked = { question: new Set([...numbersIn("COP31, 90 m²"), ...namesIn("COP31")]), years: new Set<string>() }
+  const given = (s: string) => checkedText(s, new Set([1]), () => new Set(numbersGiven("H5N1 costs £980")), asked)
+  for (const kept of [
+    "It ended COP31 [1].",
+    "H5N1 is here [1].",
+    "COP31 cost £980 [1].",
+    "For 90 m² at COP31 it is £980 [1]."
+  ])
+    expect(given(kept)).toBe(kept)
+  for (const dropped of [
+    "It ended COP30 [1].",
+    "H7N9 is here [1].",
+    "For 90 m² at COP31 it is so [1].",
+    "COP31 cost £970 [1]."
+  ])
+    expect([dropped, given(dropped)]).toEqual([dropped, ""])
 })
 
 test("a claim holds no address, picture or source number of its own", () => {
@@ -203,7 +289,22 @@ test("no text takes long to look through, whatever a page or a model puts into i
   const many = (s: string) => s.repeat(n / s.length)
   const zeros = "0." + "0".repeat(119_000) + "1"
   const hostile = [zeros, "a" + many(" ") + "b", "[1" + many(" "), "[source" + many(" ")]
-  for (const piece of ["[", "![", "[](", "\n[", "a. [1]", " [1]", "[1,", "1,", "<", "hthttps://x)"])
+  for (const piece of [
+    "A1",
+    "A-1 ",
+    "A 1 ",
+    "a",
+    "[",
+    "![",
+    "[](",
+    "\n[",
+    "a. [1]",
+    " [1]",
+    "[1,",
+    "1,",
+    "<",
+    "hthttps://x)"
+  ])
     hostile.push(many(piece))
   const page = plain("a".repeat(120_000))
   for (const s of hostile) {

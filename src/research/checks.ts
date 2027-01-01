@@ -53,7 +53,8 @@ const shortest = (whole: string, decimals: string): string => {
 }
 
 /** What makes a digit a figure that somebody measured, and not a count of the writer's own. */
-const MONEY = /(?:[$€£¥₹₩]|\b(?:USD|EUR|GBP|CHF|JPY|SEK|NOK|DKK|kr\.?|US\$))\s?$/
+const MONEY =
+  /(?:[$€£¥₹₩]|\b(?:USD|EUR|GBP|CHF|JPY|SEK|NOK|DKK|INR|AUD|CAD|NZD|PLN|BRL|ZAR|CNY|RMB|Rs\.?|R|kr\.?|US\$))\s?$/
 const UNIT = new RegExp(
   String.raw`^[\s\u00a0-]?(?:[%‰°$€£¥₹]|[万億亿兆割円元年]|(?:${[
     "per ?cent(?:age)?|prozent(?:punkten?)?|procent(?:punt(?:en)?)?|pour cent|por ciento",
@@ -72,27 +73,153 @@ const UNIT = new RegExp(
   "iu"
 )
 
+/** Units that are only units right after the number, as in 3pm, 10k and 2x. */
+const ATTACHED = /^(?:am|pm|[kxpcf])(?![\p{L}\p{Nd}])/iu
+
+/** Letters of scripts that put spaces between words. In others a number stands right beside any word. */
+const LETTER = String.raw`\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}`
+/** Letters with digits after them, as in COP31, H5N1 and GPT-4. */
+const NAME = new RegExp(
+  String.raw`(?<![${LETTER}\p{M}\p{Nd}])([${LETTER}][${LETTER}\p{M}]{0,19})([-‐]?)(\p{Nd}[${LETTER}\p{M}\p{Nd}]*(?:\.\p{Nd}+)?)`,
+  "gu"
+)
+/** One digit with a capital, as in 3D and 5G. */
+const SHORT_NAME = new RegExp(String.raw`(?<![${LETTER}\p{M}\p{Nd}.,$€£¥-])(\p{Nd}) ?([DG])(?![${LETTER}\p{Nd}])`, "gu")
+/** What stands before a number without making it a name: currencies, and the x of a multiple. */
+const NO_NAME = /^(?:USD|EUR|GBP|CHF|JPY|SEK|NOK|DKK|INR|AUD|CAD|NZD|PLN|BRL|ZAR|CNY|RMB|Rs?|kr|x)$/i
+const BEFORE_HYPHEN = /^(?:mid|pre|post|early|late|non|sub|since|until)$/i
+/** Units and gases that end in a digit say nothing that a source must have. M3 in capitals is a name. */
+const UNIT_NAME = /^(?:[kcdmμn]?m|ft|in)[23]$/
+const GAS = /^(?:[a-z]{0,2}co2(?:e|eq)?|ch4|n2o|no2|so2|h2o)$/i
+const YEAR = /^(?:19|20)\d\d$/
+/** The word right before a number, as in Windows 11. */
+const BEFORE = new RegExp(String.raw`(?<![${LETTER}\p{M}\p{Nd}])([${LETTER}][${LETTER}\p{M}]{1,19})[ -]$`, "u")
+/** Words that have a capital only for where they stand, or as a month or day, so "The 27" and "May 20" are no names. */
+const COMMON = new Set(
+  [
+    // English
+    "the an all any both each every no some these those this that and or but if than then when while where which who what how",
+    "about above across after against among around as at before behind below between beyond by down during for from in inside into",
+    "near of off on onto out outside over per since through till to toward towards under until up upon via with within without",
+    "almost nearly only just roughly approximately another more most less least fewer",
+    "is are was were be been am do does did has have had can could may might must shall should will would",
+    "get gets got give gives gave go goes went make makes made take takes took let lets say says said see sees saw",
+    "january february march april june july august september october november december",
+    "jan feb mar apr jun jul aug sep sept oct nov dec",
+    "monday tuesday wednesday thursday friday saturday sunday",
+    // German
+    "der die das den dem des ein eine einen einem einer eines alle diese dieser dieses und oder aber wenn als wie wer was wo",
+    "ab an am auf aus bei beim bis durch für gegen hinter im ins mit nach neben ohne seit über um unter vom von vor während zu zum zur zwischen",
+    "etwa fast rund nur mehr weniger ist sind war waren sein hat haben hatte hatten wird werden wurde wurden kann können konnte konnten",
+    "muss müssen soll sollen sollte will wollen gibt gab geht ging macht machte",
+    "januar februar märz mai juni juli oktober dezember mär okt dez",
+    "montag dienstag mittwoch donnerstag freitag samstag sonnabend sonntag",
+    // Dutch
+    "de het een deze dit dat die en of maar als dan wat wie waar hoe",
+    "aan achter bij binnen boven buiten door langs met na naar naast onder op over rond sinds te tegen tijdens tot tussen uit van vanaf voor zonder",
+    "ongeveer bijna slechts meer minder zijn heeft hebben had hadden wordt worden werd werden kan kunnen kon konden moet moeten zal zullen zou zouden",
+    "ga gaat gaan ging geeft gaf maakt maakte doet deed",
+    "januari februari maart mei juni juli augustus oktober mrt",
+    "maandag dinsdag woensdag donderdag vrijdag zaterdag zondag",
+    // French
+    "le la les un une des du ce cet cette ces et ou mais si que qui quand où comment",
+    "à après au aux avant avec chez contre dans de depuis derrière dès devant en entre hors jusque malgré par parmi pendant pour sans sauf selon sous sur vers",
+    "environ presque seulement plus moins est sont était étaient été être ont avait avaient avoir sera seront peut peuvent doit doivent fait font va vont",
+    "janvier février mars avril mai juin juillet août septembre octobre novembre décembre janv févr juil déc",
+    "lundi mardi mercredi jeudi vendredi samedi dimanche",
+    // Spanish
+    "el la los las un una unos unas este esta estos estas ese esa esos esas pero si que quien cuando donde cómo como qué",
+    "al ante bajo con contra de del desde durante en entre hacia hasta mediante para por según sin sobre tras",
+    "casi unos más menos es son era eran fue fueron ser está están ha han había habían hay hubo puede pueden debe deben hace hizo va van",
+    "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre ene abr ago dic",
+    "lunes martes miércoles jueves viernes sábado domingo"
+  ]
+    .join(" ")
+    .split(" ")
+)
+/** Stands for a digit that is no number of its own. */
+const MASK = "\ue002"
+
 interface Figure {
+  /** The number as it is compared, or a name's digits with what follows them. */
   readonly n: string
+  /** Whether the digits are joined to letters, as in COP31. */
+  readonly name: boolean
   /** One digit that counts something, with no unit or currency. */
   readonly bare: boolean
+  /** The letters before the digits, or the word before a number that has no unit: "cop" for COP31 and for COP 31. */
+  readonly stem?: string
+  /** Whether that word has a capital of its own, as Windows has and "The" hasn't. */
+  readonly capital?: boolean
+  readonly year?: boolean
+  /** Whether the letters are an ordinary word, as in Over-65s. */
+  readonly ordinary?: boolean
 }
 
 const figuresIn = (given: string): Array<Figure> => {
-  const s = given.normalize("NFKC")
-  return [...s.matchAll(NUMBER)].map((m) => {
+  const found: Array<Figure & { readonly at: number }> = []
+  const s = given
+    .normalize("NFKC")
+    .replace(NAME, (all: string, word: string, hyphen: string, rest: string, at: number) => {
+      if (NO_NAME.test(word) || YEAR.test(rest)) return all
+      if (hyphen !== "" && (!/\p{Lu}/u.test(word) || BEFORE_HYPHEN.test(word))) return all
+      const n = rest.toLowerCase().replace(/(?<=\p{Nd})s$/u, "")
+      // A unit still makes a figure of what stands before it, as in 8 m2.
+      if (!UNIT_NAME.test(word + rest) && !GAS.test(word + rest)) {
+        const ordinary = hyphen !== "" && /^\p{L}\p{Ll}+$/u.test(word)
+        found.push({ n, name: true, bare: false, stem: word.toLowerCase(), ordinary, at })
+      }
+      return all.replace(/\p{Nd}/gu, MASK)
+    })
+    .replace(SHORT_NAME, (all: string, digit: string, letter: string, at: number) => {
+      found.push({ n: digit, name: true, bare: false, stem: "-" + letter.toLowerCase(), at })
+      return MASK + " ".repeat(all.length - 1)
+    })
+  for (const m of s.matchAll(NUMBER)) {
     const n = shortest(m[1]!, m[2] ?? "")
     const end = m.index + m[0].length
-    const measured = () => MONEY.test(s.slice(Math.max(0, m.index - 5), m.index)) || UNIT.test(s.slice(end, end + 20))
-    return { n, bare: n.length < 2 && !measured() }
-  })
+    const before = s.slice(Math.max(0, m.index - 22), m.index)
+    const after = s.slice(end, end + 20)
+    const measured = MONEY.test(before.slice(-5)) || UNIT.test(after) || ATTACHED.test(after)
+    // "A 12% rise" isn't the A12, and "COP 31 million" isn't COP31.
+    const word = measured ? undefined : BEFORE.exec(before)?.[1]
+    const stem = word?.toLowerCase()
+    found.push({
+      n,
+      name: false,
+      bare: n.length < 2 && !measured,
+      year: !measured && YEAR.test(n),
+      at: m.index,
+      ...(word === undefined || stem === undefined ? {} : { stem, capital: /\p{Lu}/u.test(word) && !COMMON.has(stem) })
+    })
+  }
+  return found.sort((a, b) => a.at - b.at)
 }
 
+/** A name with its number, one way for COP31, COP-31 and COP 31. */
+const keyOf = ({ stem, n }: Figure) => `${stem} ${n}`
+
+/** Whether a figure or name is among those known. */
+const has = (known: ReadonlySet<string>, f: Figure) =>
+  f.name
+    ? known.has(keyOf(f)) || (f.ordinary === true && known.has(f.n))
+    : known.has(f.n) || (f.capital === true && known.has(keyOf(f)))
+
 /**
- * The numbers in a text, each without what groups its digits. "1,200" and "1.200" are both 1200, and a
- * number written with a point or a comma is the same number.
+ * The numbers in a text, each without what groups its digits. "1,200" and "1.200" are both 1200, and a number written
+ * with a point or a comma is the same number.
  */
-export const numbersIn = (s: string): Array<string> => figuresIn(s).map(({ n }) => n)
+export const numbersIn = (s: string): Array<string> => figuresIn(s).flatMap((f) => (f.name ? [] : [f.n]))
+
+/** The names with digits in a text, as "cop 31", and every other word with the number after it. */
+export const namesIn = (s: string): Array<string> =>
+  figuresIn(s).flatMap((f) => (f.stem === undefined ? [] : [keyOf(f)]))
+
+/** Whether those known have one that fits and that the text doesn't say: COP30, where it says only COP31. */
+const another = (known: ReadonlySet<string>, said: ReadonlyArray<Figure>, fits: (k: string) => boolean) =>
+  [...known].some((k) => fits(k) && !said.some((f) => f.n === k || keyOf(f) === k))
+const anotherName = (known: ReadonlySet<string>, said: ReadonlyArray<Figure>, { stem }: Figure) =>
+  another(known, said, (k) => k.startsWith(stem + " "))
 
 /** Small numbers as words, in some languages: a model writes "three percent" as 3%. */
 const SMALL = [
@@ -117,6 +244,7 @@ const fromHan = (c: string) => String(c === "零" ? 0 : c === "两" || c === "�
 /** The numbers that texts give somebody who reads them, also as words. */
 export const numbersGiven = (s: string): Array<string> => [
   ...numbersIn(s),
+  ...namesIn(s),
   ...plain(s)
     .text.split(" ")
     .flatMap((w) => SPOKEN.get(w) ?? []),
@@ -134,19 +262,58 @@ export interface Asked {
 /**
  * Whether the figures of a sentence may stand beside what it cites. Code can't tell a condition of the question's
  * that is said again ("for a home of 90 m²") from a finding, so such a figure needs another that the sources have.
+ * A name with digits is no finding, and only has to be one that the sources or the question use.
  * A sentence with no source to cite may say the question's.
  */
 const borneOut = (s: string, known: ReadonlySet<string>, cites: boolean, { question, years }: Asked): boolean => {
-  const figures = figuresIn(s).filter(({ bare }) => !bare)
-  const rest = figures.filter(({ n }) => !known.has(n) && !years.has(n))
+  const all = figuresIn(s).filter(({ bare }) => !bare)
+  const ours = (f: Figure) => question.has(keyOf(f)) && !anotherName(known, all, f)
+  const figures = all.filter(({ name }) => !name)
+  const rest = figures.filter((f) => !has(known, f) && !years.has(f.n))
   return (
-    rest.every(({ n }) => question.has(n)) && (rest.length === 0 || !cites || figures.some(({ n }) => known.has(n)))
+    all.every((f) => !f.name || has(known, f) || ours(f)) &&
+    rest.every(({ n }) => question.has(n)) &&
+    (rest.length === 0 || !cites || figures.some((f) => has(known, f)))
   )
 }
 
-/** Whether each figure of a text is among those known. One digit alone is as often a count of the model's own. */
+/** Whether each figure and name of a text is among those known. One digit alone is as often a count of the model's own. */
 export const numbersKnown = (s: string, known: ReadonlySet<string>): boolean =>
-  figuresIn(s).every(({ n, bare }) => bare || known.has(n))
+  figuresIn(s).every((f) => f.bare || has(known, f))
+
+/**
+ * Whether the figures of a claim are those of its quote and its page's title and date. Beside them it may say a name
+ * or a year of the question's, since a quote often leaves out what it is about. It may not when the quote or title
+ * has that name with another number, or another year, and the claim doesn't say so: then it may have swapped them.
+ * The same goes for a page that only has the name with another number.
+ */
+export const claimFits = (
+  claim: string,
+  from: {
+    readonly quote: string
+    readonly title: string
+    readonly date: string
+    readonly question: string
+    /** The numbers and names anywhere in the page. */
+    readonly page: ReadonlySet<string>
+  }
+): boolean => {
+  const own = new Set(numbersGiven(`${from.title}\n${from.quote}`))
+  const known = new Set([...own, ...numbersGiven(from.date)])
+  const said = figuresIn(claim)
+  const asked = figuresIn(from.question)
+  const askedFor = (f: Figure) => {
+    if (f.year === true)
+      return from.page.has(f.n) && asked.some((q) => q.year && q.n === f.n) && !another(own, said, (k) => YEAR.test(k))
+    if (
+      f.stem === undefined ||
+      !asked.some((q) => keyOf(q) === keyOf(f) && (f.name || (f.capital && (q.capital || q.name))))
+    )
+      return false
+    return !anotherName(own, said, f) && (from.page.has(keyOf(f)) || !anotherName(from.page, said, f))
+  }
+  return said.every((f) => f.bare || has(known, f) || askedFor(f))
+}
 
 const URLS = /(?:https?:\/\/|mailto:|\bwww\.)[^\s)\]>]+/gi
 

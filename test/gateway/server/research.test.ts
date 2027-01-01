@@ -186,20 +186,18 @@ test("one at a time for a person, and an unstarted plan gives way", async () => 
 
 test("a chat on another model gets its turn, for one change of models there and one back", async () => {
   const model = "qwen3.5-4b-q4_k_m"
+  // Each start is written down: the other model runs too briefly to be seen by looking now and then.
+  const log = join(tempDir("lb-research-"), "started")
+  process.env["GGML_FAKE_START_LOG"] = log
+  undo.add(() => void delete process.env["GGML_FAKE_START_LOG"])
   const { g } = await gateway({ moreModels: [model] })
   const me = caller(g, await g.key(...SCOPES))
   const id = await me.started("fake:pause 500 Why?")
   expect(await waitFor(15_000, () => g.llm.running().active > 0)).toBe(true)
-  const ran: Array<string> = []
-  const look = setInterval(() => {
-    const { modelId } = g.llm.running()
-    if (modelId !== "" && modelId !== ran.at(-1)) ran.push(modelId)
-  }, 5)
-  undo.add(() => clearInterval(look))
   expect((await g.chat("hi", { model }, { token: await g.key("inference:chat") })).status).toBe(200)
   expect((await me.get(id)).status).toBe("looking")
   await me.until(id, "done")
-  expect(ran).toEqual([CHAT_MODEL, model, CHAT_MODEL])
+  expect(readFileSync(log, "utf8").match(/Qwen3\.5-\dB/g)).toEqual(["Qwen3.5-9B", "Qwen3.5-4B", "Qwen3.5-9B"])
 })
 
 test("Stop ends the request that runs, and what was found can still be written up", async () => {

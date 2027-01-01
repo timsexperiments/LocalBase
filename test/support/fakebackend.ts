@@ -11,6 +11,7 @@
  * - GGML_FAKE_FAIL_MODEL=<substring> exits during startup when the model path contains it.
  * - GGML_FAKE_FAIL_FILE=<path> exits during startup while that file exists.
  * - GGML_FAKE_STARTUP_MS delays listening, like a slow model load.
+ * - GGML_FAKE_START_LOG=<path> gets a line with the model file's name each time a backend starts.
  * - GGML_FAKE_DELAY_MS delays each chat completion.
  * - GGML_FAKE_IGNORE_TERM ignores SIGTERM and SIGINT.
  * - GGML_FAKE_CANCEL_LOG=<path> gets a "cancelled" line when a client leaves a slow or stalled answer.
@@ -37,7 +38,7 @@ import { chat, embeddings } from "./fakebackend/chat.ts"
 import { decisions } from "./fakebackend/decisions.ts"
 import { images, speech, transcription, WHISPER_USAGE } from "./fakebackend/media.ts"
 import { placementLines } from "./fakebackend/placement.ts"
-import { type Handler, say, stringify, text } from "./fakebackend/wire.ts"
+import { appendLine, type Handler, say, stringify, text } from "./fakebackend/wire.ts"
 import { videoJob, videoSubmit } from "./fakebackend/video.ts"
 
 const gpus = (process.env["GGML_FAKE_GPUS"] ?? "").split(",").flatMap((gpu, i) => {
@@ -114,6 +115,7 @@ if (failFile && existsSync(failFile)) refuse("refusing to start while", failFile
 
 const answer = (value: unknown) => text(stringify(value))
 const name = model.slice(model.lastIndexOf("/") + 1)
+appendLine("GGML_FAKE_START_LOG", name + "\n")
 const props: Handler = () =>
   answer({
     model_path: model,
