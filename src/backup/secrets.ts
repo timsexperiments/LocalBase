@@ -28,6 +28,7 @@ import { isSealed, usable } from "../secrets/envelope.ts"
 import { openFields, type SecretFile } from "../secrets/files.ts"
 import { plain, type Vault } from "../secrets/vault.ts"
 import { secretColumns, setSecretColumn } from "../store/secrets.ts"
+import { WEB_SEARCH_COUNT_KEY } from "../store/settings.ts"
 
 /**
  * What a root holds that is secret, decrypted: a backup is read where the root's key isn't. reduced holds the
@@ -288,8 +289,10 @@ export const dropRows = (sql: SqlClient.SqlClient) =>
     }
     // So that start shows a first-run link again, on a root everyone is signed out of.
     yield* exec(sql, `DELETE FROM settings WHERE key = 'access.first-run-link-shown'`)
-    // What the last check for a newer version found: a file's own answer would show as available.
-    for (const key of UPDATE_CACHE) yield* exec(sql, `DELETE FROM settings WHERE key = ?`, [key])
+    // What the last check for a newer version found: a file's own answer would show as available. And how
+    // many searches there were on a day, which isn't a setting either.
+    for (const key of [...UPDATE_CACHE, WEB_SEARCH_COUNT_KEY])
+      yield* exec(sql, `DELETE FROM settings WHERE key = ?`, [key])
   })
 
 /** writePrivate writes a new file that is 0600 from its first moment, whatever the umask. */

@@ -16,17 +16,16 @@ import { AskError, type Model, type Question } from "../research/ask.ts"
 import { LIMITS, type Limits, MAX_PART, MAX_QUESTION } from "../research/limits.ts"
 import { makePlan, run, type World } from "../research/loop.ts"
 import { Record, type State } from "../research/state.ts"
-import type { Kind } from "../research/search.ts"
 import { plainPart } from "../research/steps.ts"
 import { FileSystemError, isNotExist, readOwnedRegular } from "../safefile/safefile.ts"
 import { isObject } from "../shared/guards.ts"
 import { parse } from "../shared/json.ts"
 import { jsonReader, text, texts, whole } from "../shared/schema.ts"
-import type { Store } from "../store/handle.ts"
-import { WEB_SEARCH_KEY } from "../store/settings.ts"
+import type { SecretDatabase } from "../store/secrets.ts"
+import { type Chosen, chosenService, leftToday, limitReached, searchWith } from "../websearch/chosen.ts"
 import type { WebSearchError } from "../websearch/errors.ts"
 import { type LinkedPage, readLinkedPage } from "../websearch/page.ts"
-import { type Found, search } from "../websearch/searxng.ts"
+import type { Found, Kind } from "../websearch/service.ts"
 import { plainLine, visible } from "../websearch/text.ts"
 import { pathOf } from "./browser/paths.ts"
 import { utf8Text } from "./httpx/encode.ts"
@@ -40,7 +39,7 @@ type Request = HttpServerRequest.HttpServerRequest
 type Response = HttpServerResponse.HttpServerResponse
 
 export interface Options {
-  readonly store: Pick<Store, "setting">
+  readonly store: SecretDatabase
   readonly owner: Effect.Effect<string, never, Request>
   /** Whether the caller holds a permission. */
   readonly holds: (permission: string) => Effect.Effect<boolean>
@@ -57,7 +56,7 @@ export interface Options {
   readonly searchGapMs?: number | undefined
   readonly waitMs?: number | undefined
   readonly search?:
-    ((address: string, words: string) => Effect.Effect<ReadonlyArray<Found>, WebSearchError>) | undefined
+    ((service: Chosen, words: string) => Effect.Effect<ReadonlyArray<Found>, WebSearchError>) | undefined
   readonly read?: ((address: string) => Effect.Effect<LinkedPage, WebSearchError>) | undefined
   readonly now?: (() => number) | undefined
 }
@@ -138,6 +137,8 @@ interface Job {
   /** What works on it, or undefined. */
   fiber: Fiber.Fiber<void> | undefined
   finish: Deferred.Deferred<void>
+  /** How many searches its service could still be sent that day, when it last began a step. Undefined for any number. */
+  left: number | undefined
 }
 
 const ACTIVE = ["planning", "looking", "writing"]
@@ -234,7 +235,13 @@ export class Research {
   }
 
   private hold(state: State): Job {
-    const j: Job = { state, version: this.now(), fiber: undefined, finish: Deferred.makeUnsafe<void>() }
+    const j: Job = {
+      state,
+      version: this.now(),
+      fiber: undefined,
+      finish: Deferred.makeUnsafe<void>(),
+      left: undefined
+    }
     this.jobs.set(state.id, j)
     return j
   }
@@ -310,7 +317,12 @@ export class Research {
       searches: s.steps.filter((x) => x.kind === "search").length,
       pages: s.steps.filter((x) => x.kind === "page" && x.error === "").length,
       notes: s.notes.length,
-      most: { parts: limits.parts, searches: limits.searches, pages: limits.pages },
+      most: {
+        parts: limits.parts,
+        searches: Math.min(limits.searches, j.left ?? Infinity),
+        pages: limits.pages,
+        ...(j.left === undefined ? {} : { searches_left_today: j.left })
+      },
       report: s.report,
       error: s.error,
       delivered: s.delivered,
@@ -420,21 +432,23 @@ export class Research {
     )
   }
 
-  /** The search service's address, for a search or a page of a research. Without one it ends. */
+  /** The search service, for a search or a page of a research. Without one it ends. */
   private web(as: Principal | undefined) {
     return Effect.gen({ self: this }, function* () {
       yield* this.allowed(as)
-      const address = yield* this.looked(this.address)
-      return address === "" ? yield* gone("Web search was turned off on this LocalBase.") : address
+      const chosen = yield* this.looked(chosenService(this.o.store))
+      return chosen ?? (yield* gone("Web search was turned off on this LocalBase."))
     })
   }
 
-  private get address() {
-    return this.o.store.setting(WEB_SEARCH_KEY).pipe(
-      Effect.map((v) => v ?? ""),
-      Effect.mapError(() => ApiError.serviceUnavailable("Configuration"))
-    )
-  }
+  /** The search service for a research that is about to go on, and what it may still be sent today. */
+  private readonly service = Effect.gen({ self: this }, function* () {
+    const chosen = yield* chosenService(this.o.store)
+    const left = chosen === undefined ? undefined : yield* leftToday(this.o.store.sql, chosen)
+    return { chosen, left }
+  }).pipe(Effect.mapError(() => ApiError.serviceUnavailable("Configuration")))
+
+  private readonly noneLeft = () => refuse(429, "web_search_limit", limitReached().message)
 
   /** One search at a time in the whole gateway, with a pause between. */
   private readonly find = (as: Principal | undefined, words: string, kind: Kind | undefined) =>
@@ -442,10 +456,9 @@ export class Research {
       Effect.gen({ self: this }, function* () {
         const gap = this.lastSearch + (this.o.searchGapMs ?? SEARCH_GAP_MS) - this.now()
         if (gap > 0) yield* Effect.sleep(gap)
-        const address = yield* this.web(as)
+        const chosen = yield* this.web(as)
         return yield* (
-          this.o.search?.(address, words) ??
-          search(address, words, undefined, undefined, { most: MAX_FOUND, also: kind })
+          this.o.search?.(chosen, words) ?? searchWith(this.o.store.sql, chosen, words, MAX_FOUND, kind)
         ).pipe(Effect.ensuring(Effect.sync(() => (this.lastSearch = this.now()))))
       })
     )
@@ -464,7 +477,7 @@ export class Research {
           model: this.model(s.model, as, context),
           search: (words, kind) => this.find(as, words, kind),
           read: (address) => Effect.andThen(this.web(as), read(address)),
-          limits: this.limits,
+          limits: { ...this.limits, searches: Math.min(this.limits.searches, j.left ?? Infinity) },
           changed
         })
       })
@@ -532,8 +545,10 @@ export class Research {
       if (given.first_source < 0 || given.first_source > 9000)
         return yield* ApiError.badRequest("The first source’s number is 1 to 9000.", "first_source")
       if (!(yield* this.o.holds("inference:chat"))) return yield* yield* ApiError.forbiddenHere
-      if ((yield* this.address) === "")
+      const { chosen, left } = yield* this.service
+      if (chosen === undefined)
         return yield* refuse(409, "web_search_not_configured", "Web search isn’t set up on this LocalBase.")
+      if (left === 0) return yield* this.noneLeft()
       if (this.closing) return yield* ApiError.serviceUnavailable("Gateway")
       const full = this.full(owner)
       if (full !== undefined) return yield* full
@@ -567,6 +582,7 @@ export class Research {
         interrupted: false,
         delivered: false
       })
+      j.left = left
       yield* this.work(j, "planned", (w) => makePlan(j.state, visible(given.context).slice(-MAX_CHAT), w))
       return this.answer(j, 202)
     })
@@ -603,6 +619,9 @@ export class Research {
       if (this.closing) return yield* ApiError.serviceUnavailable("Gateway")
       const full = this.full(s.owner)
       if (full !== undefined) return yield* full
+      const { left } = yield* this.service
+      if (left === 0) return yield* this.noneLeft()
+      j.left = left
       s.parts = asked.map((question) => s.parts.find((p) => p.question === question) ?? plainPart(question))
       s.status = "looking"
       s.startedAt = this.now()

@@ -2149,7 +2149,7 @@ Which search service Chat uses.
 
 **Responses:**
 
-- `200`: The SearXNG address.
+- `200`: The service, without its key. What comes after `service` is only there for one that isn't a SearXNG.
 - `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
@@ -2159,7 +2159,7 @@ Which search service Chat uses.
 
 Set, test or turn off web search.
 
-The service is a SearXNG of your own with its JSON format on. `save` and `test` search it for one fixed word, and `save` keeps nothing when that fails. The address may be on this computer's network. The first time a caller with `access:manage` saves one, roles that are older than `web:search` and hold every permission from before it get it.
+The service is a SearXNG of your own with its JSON format on, or another that answers in JSON. `save` and `test` search it for one fixed word, and `save` keeps nothing when that fails. Places in the answer that are left empty are worked out from it. What is left out stays as it is saved, or is the service's usual. The key is never given back, and is only for the address it was saved with: another one takes it again. The address may be on this computer's network, and with a key it must otherwise be https. The first time a caller with `access:manage` saves one, roles that are older than `web:search` and hold every permission from before it get it.
 
 **Needs:** `system:manage`.
 
@@ -2169,6 +2169,17 @@ The service is a SearXNG of your own with its JSON format on. `save` and `test` 
 |---|---|---|---|
 | `action` | `save`, `test`, `clear` | yes |  |
 | `address` | string |  | Defaults to the saved one. |
+| `key` | string |  | Left out or empty: the saved one, for the same address. |
+| `key_in` | `header`, `field`, `none` |  |  |
+| `key_name` | string |  | The header or field for the key. Empty with `header` is `Authorization: Bearer`. |
+| `method` | `get`, `json`, `form` |  | How a service other than SearXNG gets its fields: in the address, or in the body as JSON or as a form. |
+| `per_day` | integer |  | Searches a day at most, counted from midnight UTC. 0 is any number. |
+| `query_field` | string |  | The field for the search words. |
+| `results_at` | string |  | Where the list of results is: names joined by dots, or `.` for the answer itself. |
+| `service` | string |  | `searxng`, `brave`, `kagi`, `marginalia` or `other`. Without it, an address is a SearXNG's, and no address means the saved service. |
+| `text_field` | string |  |  |
+| `title_field` | string |  |  |
+| `url_field` | string |  |  |
 
 **Responses:**
 
@@ -2177,7 +2188,8 @@ The service is a SearXNG of your own with its JSON format on. `save` and `test` 
 - `401`: The key is missing or not accepted (`invalid_api_key`). A request carrying `Origin` or `Sec-Fetch-Site` never authenticates with a key.
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
-- `502`: The search service failed: `web_search_unreachable`, `web_search_no_json` (its JSON format is off) or `web_search_failed`.
+- `409`: The key can't be encrypted (`secrets_key_unavailable`).
+- `502`: The search service failed: `web_search_unreachable`, `web_search_no_json` (a SearXNG's JSON format is off), `web_search_key` (the key is refused or missing) or `web_search_failed`.
 - `503`: The search service refuses more searches for now (`web_search_busy`), or the settings can't be read (`service_unavailable`).
 
 ### `POST /_localbase/web-search/page`
@@ -2228,7 +2240,8 @@ The search service gets the words and nothing else. Neither they nor the results
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
 - `409`: No search service is set (`web_search_not_configured`).
-- `502`: The search service failed: `web_search_unreachable`, `web_search_no_json` (its JSON format is off) or `web_search_failed`.
+- `429`: The day's searches are used up (`web_search_limit`).
+- `502`: The search service failed: `web_search_unreachable`, `web_search_no_json` (a SearXNG's JSON format is off), `web_search_key` (the key is refused or missing) or `web_search_failed`.
 - `503`: The search service refuses more searches for now (`web_search_busy`), or the settings can't be read (`service_unavailable`).
 
 ## Research
@@ -2275,7 +2288,7 @@ The model splits the question into sub-questions, and the plan then waits for it
 - `403`: The key lacks the permission this route needs (`insufficient_permissions`).
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
 - `409`: One of the caller's is going (`research_running`), or no search service is set (`web_search_not_configured`).
-- `429`: As many are going as the gateway allows (`research_busy`).
+- `429`: As many are going as the gateway allows (`research_busy`), or the day's searches are used up (`web_search_limit`).
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
 
 ### `GET /_localbase/research/{research_id}`
@@ -2400,7 +2413,7 @@ With the sub-questions as they are now. It then searches the web and reads pages
 - `404`: No such research (`research_not_found`), or somebody else's.
 - `405`: Wrong method (`method_not_allowed`); see the `Allow` header.
 - `409`: It isn't waiting to be started (`research_not_planned`), or another of the caller's is going (`research_running`).
-- `429`: As many are going as the gateway allows (`research_busy`).
+- `429`: As many are going as the gateway allows (`research_busy`), or the day's searches are used up (`web_search_limit`).
 - `503`: Try again: memory pressure (`insufficient_memory`), a restarting backend (`service_unavailable`), a model being unloaded (`model_unloading`), a failed start (`backend_startup_failed`), a speech runtime stopped because it was stuck (`backend_busy`), a backend that placed its work differently from the plan (`placement_mismatch`).
 
 ### `POST /_localbase/research/{research_id}/stop`
@@ -2559,6 +2572,8 @@ Every code this gateway's own routes answer with. `error.code` can also hold a c
 - `web_page_not_text`
 - `web_search_busy`
 - `web_search_failed`
+- `web_search_key`
+- `web_search_limit`
 - `web_search_no_json`
 - `web_search_not_configured`
 - `web_search_unreachable`

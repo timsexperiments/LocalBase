@@ -7,6 +7,8 @@ export type Reason =
   | "web_search_unreachable"
   | "web_search_no_json"
   | "web_search_busy"
+  | "web_search_key"
+  | "web_search_limit"
   | "web_search_failed"
   | "web_page_not_a_result"
   | "web_page_blocked"

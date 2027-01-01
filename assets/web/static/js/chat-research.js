@@ -178,7 +178,7 @@ function cardOf({ id, stop, look }) {
     renumber();
     show("planned",
       make("div", "grid gap-1", make("p", "font-semibold", "This is what it will look into"),
-        make("p", "text-sm text-muted", `Change what you like. It then searches the web by itself, up to ${most.searches} times, and reads up to ${most.pages} pages. What it finds decides what it searches for next, without asking you again.`)),
+        make("p", "text-sm text-muted", `Change what you like. It then searches the web by itself, up to ${most.searches} times${most.searches_left_today === undefined ? "" : ` of the ${most.searches_left_today} left today`}, and reads up to ${most.pages} pages. What it finds decides what it searches for next, without asking you again.`)),
       list, make("div", "flex flex-wrap gap-2", start, add, does("Cancel", stop)));
   };
 

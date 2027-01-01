@@ -15,19 +15,24 @@ interface Case {
   readonly sends?: readonly [call: string, body: object]
   readonly status?: number
   readonly says?: ReadonlyArray<string>
+  readonly hides?: ReadonlyArray<string>
 }
 
 const sendForms = (cases: Record<string, Case>) =>
-  test.each(Object.entries(cases))("%s", async (_, { app: options, post, form, sends, status = 200, says = [] }) => {
-    const app = openApp(options)
-    const answer = await app.post(post, form)
-    const [call] = app.api.changes
-    expect(answer.status).toBe(status)
-    expectText(answer.body, says)
-    if (sends === undefined) return expect(app.api.changes).toEqual([])
-    expect(`${call?.method} ${call?.path}`).toBe(sends[0])
-    expect(call?.json).toMatchObject(sends[1])
-  })
+  test.each(Object.entries(cases))(
+    "%s",
+    async (_, { app: options, post, form, sends, status = 200, says = [], hides = [] }) => {
+      const app = openApp(options)
+      const answer = await app.post(post, form)
+      const [call] = app.api.changes
+      expect(answer.status).toBe(status)
+      expectText(answer.body, says)
+      for (const text of hides) expect(answer.body).not.toContain(text)
+      if (sends === undefined) return expect(app.api.changes).toEqual([])
+      expect(`${call?.method} ${call?.path}`).toBe(sends[0])
+      expect(call?.json).toMatchObject(sends[1])
+    }
+  )
 
 const idle = await computer()
 const managed = await chatComputer(CHAT_MODEL)
@@ -292,6 +297,14 @@ describe("settings", () => {
   const TOKEN = "POST /_localbase/hf-token"
   const post = "/app/settings/hf-token"
   const SEARCH = "POST /_localbase/web-search"
+  const typed = {
+    ...{ service: "other", address: "https://a.test/s", method: "json", query_field: "q", key_in: "header" },
+    ...{ key_name: "", results_at: "", url_field: "", title_field: "", text_field: "", per_day: "50" }
+  }
+  const saved = {
+    ...{ ...typed, results_at: "web.items", url_field: "link", per_day: 50, has_key: true, sent_today: 7 },
+    ...{ results: 1, found: [{ title: "Ferry <b>times", url: "https://ferry.test/", snippet: "Hourly" }] }
+  }
   const change = "POST /_localbase/usage"
   const usage = "/app/usage/change"
   sendForms({
@@ -398,6 +411,52 @@ describe("settings", () => {
       form: { action: "save", address: "http://searx.test" },
       sends: [SEARCH, {}],
       says: [`role="alert">Its JSON format is off.`, `value="http://searx.test"`]
+    },
+    "another search service, whose key isn't shown again": {
+      app: { api: { [SEARCH]: saved, "GET /_localbase/web-search": saved } },
+      post: "/app/settings/web-search",
+      form: { action: "save", ...typed, key: " planted-key " },
+      sends: [SEARCH, { action: "save", ...typed, per_day: 50, key: "planted-key" }],
+      says: [
+        "Saved.",
+        "First results",
+        "Ferry &lt;b&gt;times",
+        "Leave empty to keep it",
+        "Sent today: 7",
+        "your account there"
+      ],
+      hides: ["planted-key", "hx-preserve"]
+    },
+    "a test of another search service, which shows what was worked out": {
+      app: { api: { [SEARCH]: saved, "GET /_localbase/web-search": { address: null } } },
+      post: "/app/settings/web-search",
+      form: { action: "test", ...typed, key: "planted-key" },
+      sends: [SEARCH, { action: "test", key: "planted-key", results_at: "" }],
+      says: [`name="results_at" value="web.items"`, `value="50"`, "hx-preserve", ">Off<"],
+      hides: ["planted-key"]
+    },
+    "another search service that fails keeps what was typed but the key": {
+      app: { api: { [SEARCH]: [502, refusal("It refused the key (401).")] } },
+      post: "/app/settings/web-search",
+      form: { action: "save", ...typed, query_field: "words", key: "planted-key" },
+      sends: [SEARCH, {}],
+      says: [`role="alert">It refused the key (401).`, `name="query_field" value="words"`, "hx-preserve"],
+      hides: ["planted-key"]
+    },
+    "a key typed for a service that wanted none so far": {
+      app: { api: { [SEARCH]: saved } },
+      post: "/app/settings/web-search",
+      form: { action: "save", ...typed, key_in: "none", key: "planted-key" },
+      sends: [SEARCH, { key_in: "header" }]
+    },
+    "choosing another search service, which asks nobody": {
+      post: "/app/settings/web-search",
+      form: { action: "choose", service: "kagi" },
+      says: [
+        `value="https://kagi.com/api/v1/search"`,
+        `name="results_at" value="data.search"`,
+        "ties them to your account"
+      ]
     },
     "an unknown web search action": { post: "/app/settings/web-search", form: { action: "drop" }, status: 400 },
     "the update check": {

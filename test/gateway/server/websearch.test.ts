@@ -1,11 +1,17 @@
 // SPDX-FileCopyrightText: TimsExperiments
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /** Setting up web search, searching, and reading only what was found, without a trace of the words. */
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { DEFAULT_KEY_SCOPES, PERMISSIONS } from "../../../src/auth/auth.ts"
+import {
+  WEB_SEARCH_COUNT_KEY,
+  WEB_SEARCH_KEY,
+  WEB_SEARCH_OTHER_KEY,
+  WEB_SEARCH_SECRET_KEY
+} from "../../../src/store/settings.ts"
 import { cleanupStack } from "../../fixture.ts"
 import { ACCESS, access, applyPolicy, bindEmail, cloudflare, HOST, outcome, post, role } from "../admin/admin.ts"
 import { type Gateway, newGateway } from "../gatewaytest.ts"
@@ -73,14 +79,15 @@ test("off until a service that answers is saved", async () => {
   expect(await address()).toBeNull()
 
   const service = searxng()
-  expect((await send(SETUP, { action: "test", address: service.address })).json).toEqual({
+  const tried = {
     address: service.address,
-    results: 1
-  })
+    service: "searxng",
+    results: 1,
+    found: [{ url: FOUND, title: "Found", snippet: "Some words" }]
+  }
+  expect((await send(SETUP, { action: "test", address: service.address })).json).toEqual(tried)
   expect(await address()).toBeNull()
-  expect((await send(SETUP, { action: "save", address: service.address + "/" })).json).toEqual({
-    address: service.address
-  })
+  expect((await send(SETUP, { action: "save", address: service.address + "/" })).json).toEqual(tried)
   expect(service.asked).toEqual(["wikipedia", "wikipedia"])
   expect(outcome(await send(QUERY, { query: WORDS }))).toBe("200")
   expect((await send(SETUP, { action: "clear" })).json).toEqual({ address: null })
@@ -250,15 +257,11 @@ test("the first address lets the roles that may do everything else search, once"
   // Someone who may not change who may do what changes nothing of it.
   const manager = await g.key("system:manage")
   const save = { action: "save", address: searxng().address }
-  expect((await g.post(SETUP, save, manager)).json).toEqual({
-    address: save.address,
-    waiting: true,
-    nobody: "roles"
-  })
+  expect((await g.post(SETUP, save, manager)).json).toMatchObject({ waiting: true, nobody: "roles" })
   expect(await may()).toEqual([])
   const from = g.audits().length
   const saved = await g.as(HOST, "POST", SETUP, JSON.stringify(save))
-  expect(saved.json).toEqual({ address: save.address, roles: ["full"] })
+  expect(saved.json).toMatchObject({ address: save.address, roles: ["full"] })
   expect(await may()).toEqual(["full"])
   const lines = g.audits().slice(from)
   expect(lines.map((a) => [a.ann["event"], a.ann["action"], a.ann["target_kind"]])).toEqual([
@@ -302,7 +305,7 @@ test("saving says when nobody who signs in may search, and names the command to 
   const g = await newGateway()
   const save = JSON.stringify({ action: "save", address: searxng().address })
   const saved = async (as = HOST) => {
-    const { address: _, ...rest } = (await g.as(as, "POST", SETUP, save)).json
+    const { address: _, service: __, results: ___, found: ____, ...rest } = (await g.as(as, "POST", SETUP, save)).json
     return rest
   }
   expect(await saved()).toEqual({})
@@ -338,4 +341,115 @@ test("a person who manages access can't give a role what they don't hold, howeve
     "403 exceeds_caller_permissions",
     "web:search"
   ])
+})
+
+describe("another search service", () => {
+  const KEY = "planted-key-A1+/="
+  const OTHER = { url: FOUND, name: "Found", description: "Some words" }
+
+  /** A service that wants its key in a header, and what it was sent. */
+  const keyed = (answer = () => Response.json({ web: { items: [OTHER] } })) => {
+    const asked: Array<{ words: string; key: string }> = []
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (r) => {
+        const key = r.headers.get("x-key") ?? ""
+        asked.push({ words: new URL(r.url).searchParams.get("q") ?? "", key })
+        return key === KEY ? answer() : new Response("", { status: 401 })
+      }
+    })
+    undo.add(() => server.stop(true))
+    return { address: `http://127.0.0.1:${server.port}/`, asked }
+  }
+  const start = async (o: { per_day?: number } = {}) => {
+    const g = await newGateway({ countUsage: true })
+    const manager = await g.key("system:manage")
+    const searcher = await g.key("web:search")
+    const service = keyed()
+    const setup = (b: object) => g.post(SETUP, b, manager)
+    const given = { service: "other", address: service.address, key: KEY, key_name: "X-Key", ...o }
+    return {
+      ...{ g, service, setup, given },
+      get: async () => (await g.send("GET", SETUP, { token: manager })).json,
+      ask: () => g.post(QUERY, { query: WORDS }, searcher)
+    }
+  }
+
+  test("is tried, worked out, saved and searched, and its key is never shown", async () => {
+    const { g, service, setup, given, get, ask } = await start()
+    const saved = await setup({ action: "save", ...given })
+    const shape = {
+      ...{ service: "other", address: service.address, method: "get", query_field: "q", key_in: "header" },
+      ...{ key_name: "X-Key", results_at: "web.items", url_field: "url", title_field: "name" },
+      ...{ text_field: "description", per_day: 100, has_key: true }
+    }
+    const found = [{ url: FOUND, title: "Found", snippet: "Some words" }]
+    expect(saved.json).toEqual({ ...shape, results: 1, found })
+    expect(await get()).toEqual({ ...shape, sent_today: 1 })
+    expect((await ask()).json.results).toMatchObject(found)
+    expect(service.asked).toEqual(["wikipedia", WORDS].map((words) => ({ words, key: KEY })))
+
+    const kept = JSON.stringify(await Effect.runPromise(g.store.sql`SELECT * FROM settings`))
+    expect(kept).toContain("localbase-sealed:")
+    for (const text of [kept, g.logged(), JSON.stringify(saved.json), JSON.stringify(await get())])
+      expect(text).not.toContain("planted-key")
+    expect(g.logged()).not.toContain(service.address)
+  })
+
+  test("gets its key at its own address only, and a SearXNG or turning search off deletes it", async () => {
+    const { g, service, setup, given, get } = await start()
+    await setup({ action: "save", ...given })
+    const thief = keyed()
+    for (const action of ["test", "save"])
+      expect(outcome(await setup({ action, service: "other", address: thief.address }))).toBe("400 validation_failed")
+    expect(thief.asked).toEqual([])
+    expect((await get()).address).toBe(service.address)
+    // The address in the database was changed by hand.
+    await Effect.runPromise(g.store.setSetting(WEB_SEARCH_KEY, thief.address))
+    expect(outcome(await setup({ action: "test" }))).toBe("400 validation_failed")
+    expect(outcome(await g.post(QUERY, { query: WORDS }, await g.key("web:search")))).toBe("502 web_search_key")
+    expect(thief.asked).toEqual([])
+
+    const secret = () => Effect.runPromise(g.store.setting(WEB_SEARCH_SECRET_KEY))
+    for (const end of [{ action: "save", address: searxng().address }, { action: "clear" }]) {
+      await setup({ action: "save", ...given })
+      expect(await secret()).toStartWith("localbase-sealed:")
+      expect(outcome(await setup(end))).toBe("200")
+      expect(await secret()).toBeUndefined()
+    }
+  })
+
+  test("takes system:manage", async () => {
+    const { g, service, given } = await start()
+    const token = await g.key("web:search", "access:manage", "tools:manage")
+    expect(outcome(await g.post(SETUP, { action: "test", ...given }, token))).toBe("403 insufficient_permissions")
+    expect(service.asked).toEqual([])
+  })
+
+  test("is sent no more searches a day than allowed, also by several at once", async () => {
+    const { g, service, setup, given, get, ask } = await start({ per_day: 3 })
+    await setup({ action: "save", ...given })
+    const outcomes = (await Promise.all([ask(), ask(), ask(), ask()])).map(outcome).sort()
+    expect(outcomes).toEqual(["200", "200", "429 web_search_limit", "429 web_search_limit"])
+    expect([service.asked.length, (await get()).sent_today]).toEqual([3, 3])
+    // Whoever sets it up can still try it, and that is counted.
+    expect(outcome(await setup({ action: "test" }))).toBe("200")
+    expect((await get()).sent_today).toBe(4)
+    await Effect.runPromise(g.store.setSetting(WEB_SEARCH_COUNT_KEY, "2001-01-01 9"))
+    expect((await get()).sent_today).toBe(0)
+    expect(outcome(await ask())).toBe("200")
+    expect((await get()).sent_today).toBe(1)
+  })
+
+  test("isn't saved when its answer makes no sense, and isn't asked with settings that can't be read", async () => {
+    const { g, service, setup, given, get, ask } = await start()
+    const odd = keyed(() => Response.json({ hello: [1] }))
+    expect(outcome(await setup({ action: "save", ...given, address: odd.address }))).toBe("502 web_search_failed")
+    expect(await get()).toEqual({ address: null })
+    await setup({ action: "save", ...given })
+    await Effect.runPromise(g.store.setSetting(WEB_SEARCH_OTHER_KEY, "{}"))
+    expect(outcome(await ask())).toBe("502 web_search_failed")
+    expect(service.asked).toHaveLength(1)
+  })
 })
